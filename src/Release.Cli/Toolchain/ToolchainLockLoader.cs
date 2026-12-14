@@ -3,35 +3,9 @@ using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Primitives;
 using Release.Cli.Serialization;
+using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Toolchain;
-
-internal sealed record ToolchainPlatformEntry(
-    string Platform,
-    string Executable,
-    string ExecutableSha256,
-    string Archive,
-    string ArchiveSha256,
-    string Source);
-
-internal sealed record ToolchainToolEntry(
-    string Tool,
-    string Version,
-    IReadOnlyList<ToolchainPlatformEntry> Platforms);
-
-internal sealed record ToolchainLockDocument(
-    int SchemaVersion,
-    IReadOnlyList<ToolchainToolEntry> Tools);
-
-internal sealed record ResolvedToolLockEntry(
-    string ToolName,
-    string Version,
-    string Platform,
-    string ExecutableName,
-    Sha256Digest ExecutableSha256,
-    string ArchiveName,
-    Sha256Digest ArchiveSha256,
-    Uri SourceUri);
 
 internal static class ToolchainLockLoader
 {

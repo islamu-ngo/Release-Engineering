@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Release.Cli.Abstractions;
+using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Toolchain;
 
@@ -220,6 +221,4 @@ internal sealed class ProcessRunner : IProcessRunner
             // Process terminating or inaccessible.
         }
     }
-
-    private sealed record StreamCaptureResult(string Text, bool LimitExceeded);
 }

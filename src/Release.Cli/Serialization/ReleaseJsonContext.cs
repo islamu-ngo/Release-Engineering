@@ -1,5 +1,5 @@
 using System.Text.Json.Serialization;
-using Release.Cli.Toolchain;
+using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Serialization;
 

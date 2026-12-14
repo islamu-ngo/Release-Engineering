@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using Release.Cli.Abstractions;
 using Release.Cli.Primitives;
+using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Toolchain;
 

@@ -1,12 +1,13 @@
 using System.Formats.Tar;
 using System.IO.Compression;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Primitives;
 using Release.Cli.Serialization;
+using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
+using Release.Cli.Toolchain.Models;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -286,19 +287,5 @@ public sealed class ToolchainStoreTests
         }
 
         return memory.ToArray();
-    }
-
-    private sealed class StubHttpMessageHandler(byte[] payload) : HttpMessageHandler
-    {
-        private readonly byte[] _payload = payload;
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            HttpResponseMessage response = new(HttpStatusCode.OK)
-            {
-                Content = new ByteArrayContent(_payload),
-            };
-            return Task.FromResult(response);
-        }
     }
 }
