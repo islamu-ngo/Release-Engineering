@@ -11,6 +11,48 @@ namespace Release.Cli.Tests.Policy;
 public sealed class CommitPolicyEvaluatorTests
 {
     [Test]
+    [Arguments("Changelog: skip", "commit_skip_reason_missing")]
+    [Arguments("Changelog: skip\nChangelog: include", "commit_skip_reason_missing")]
+    [Arguments("Changelog: skip\nChangelog-Reason:  ", "commit_skip_reason_missing")]
+    [Arguments("DO-NOT-PUBLISH", "release_embargo_violation")]
+    [Arguments("Contact alice@example.org", "release_pii_email_detected")]
+    public async Task EvaluateMessage_RejectsInvalidCommitBody(string body, string diagnostic)
+    {
+        CommitPolicyEvaluator evaluator = new(PolicyTestFixtures.CreateStandardPolicy(), PolicyTestFixtures.CreateCliScopeRegistry());
+
+        OperationResult<CommitEvaluation> result = evaluator.EvaluateMessage($"fix(cli): handle missing inputs\n\n{body}");
+
+        await Assert.That(result.IsSuccess).IsFalse();
+        await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
+    }
+
+    [Test]
+    public async Task EvaluateMessage_RequiresReasonEvenOnMerge()
+    {
+        CommitPolicyEvaluator evaluator = new(PolicyTestFixtures.CreateStandardPolicy(), PolicyTestFixtures.CreateCliScopeRegistry());
+
+        OperationResult<CommitEvaluation> result = evaluator.EvaluateMessage("Merge branch 'feature'\n\nChangelog: skip");
+
+        await Assert.That(result.IsSuccess).IsFalse();
+        await Assert.That(result.DiagnosticCode).IsEqualTo("commit_skip_reason_missing");
+    }
+
+    [Test]
+    [Arguments("fix(cli): update example\n\nChangelog: skip\nChangelog-Reason: duplicate", "Omitted")]
+    [Arguments("fix(cli): update example", "Public")]
+    [Arguments("Merge branch 'feature'", "MergeSkipped")]
+    public async Task EvaluateMessage_PreservesVisibilityWithGitAttribution(string message, string visibility)
+    {
+        CommitPolicyEvaluator evaluator = new(PolicyTestFixtures.CreateStandardPolicy(), PolicyTestFixtures.CreateCliScopeRegistry());
+
+        OperationResult<CommitEvaluation> result = evaluator.EvaluateMessage(
+            $"{message}\n\nCo-authored-by: Alice <alice@example.org>");
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value!.Visibility.ToString()).IsEqualTo(visibility);
+    }
+
+    [Test]
     public async Task EvaluateMessage_WhenPublicFeatureInternalBuildAndBreakingRefactor_ClassifiesVisibilityCorrectlyAsync()
     {
         CommitPolicyEvaluator evaluator = new(

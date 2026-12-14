@@ -8,8 +8,6 @@ using Release.Cli.Differs.Models;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
 using Release.Cli.Primitives;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
 using Release.Cli.Trust;
 
@@ -68,34 +66,32 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(policies);
             }
 
-            OperationResult<GitOid> headOid = await _gitValidator.ResolveCommitOidAsync(ctx.RepositoryRoot, "HEAD", cancellationToken);
-            if (!headOid.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(headOid);
-            }
-
             string releaseDir = ResolveReleaseDirectory(ctx, parseResult.GetValue(releaseDirOption), versionResult.Value);
-            OperationResult<ReleaseManifestInput> manifestResult = await LoadAndValidateInputsAsync(
-                ctx.RepositoryRoot, releaseDir, policies.Value.Policy, cancellationToken);
+            ReleaseInputValidator inputValidator = new(policies.Value.Policy);
+            OperationResult<ReleaseManifestInput> manifestResult = inputValidator.LoadAndValidate(releaseDir);
             if (!manifestResult.IsSuccess)
             {
                 return _contextLoader.EmitFailure(manifestResult);
             }
 
-            ReleaseManifestInput manifest = manifestResult.Value!;
-            string rangeSpec = manifest.PreviousPublishedTag is { } prevTag
-                ? $"{prevTag.TagName}..HEAD"
-                : $"{manifest.BaseCommitOid!.Value.Value}..HEAD";
-
-            OperationResult<IReadOnlyList<GitCommitRecord>> commits = await _gitValidator.ReadCommitRangeAsync(
-                ctx.RepositoryRoot, rangeSpec, cancellationToken);
-            if (!commits.IsSuccess)
+            if (manifestResult.Value!.Version != versionResult.Value)
             {
-                return _contextLoader.EmitFailure(commits);
+                return _contextLoader.EmitFailure(OperationResult.Fail(
+                    DiagnosticCodes.ReleaseVersionMismatch,
+                    $"release.yaml version '{manifestResult.Value.Version}' does not match --version '{versionResult.Value}'."));
             }
 
+            OperationResult<ReleaseRange> range = await ReleaseRange.ResolveAsync(
+                _gitValidator, ctx.RepositoryRoot, manifestResult.Value, cancellationToken);
+            if (!range.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(range);
+            }
+
+            ReleaseManifestInput manifest = range.Value!.Manifest;
+            GitOid head = range.Value.Head;
             CommitPolicyEvaluator commitEvaluator = new(policies.Value.Policy, policies.Value.Scopes);
-            OperationResult<IReadOnlyList<CommitEvaluation>> evaluatedCommits = commitEvaluator.EvaluateRange(commits.Value!);
+            OperationResult<IReadOnlyList<CommitEvaluation>> evaluatedCommits = commitEvaluator.EvaluateRange(range.Value.Commits);
             if (!evaluatedCommits.IsSuccess)
             {
                 return _contextLoader.EmitFailure(evaluatedCommits);
@@ -106,7 +102,7 @@ internal sealed class PrepareCommand(
                 ctx.RepositoryRoot,
                 ctx.Config.Contracts,
                 manifest.BaseCommitOid,
-                headOid.Value,
+                head,
                 manifest.BaselineStatus == BaselineStatus.InitialRelease,
                 overrideToolchainLockPath: lockOverride,
                 cancellationToken: cancellationToken);
@@ -123,15 +119,16 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(releaseContext);
             }
 
-            OperationResult<IReadOnlyList<RenderingImageEntry>> images = await LoadOptionalImagesAsync(
-                ctx, parseResult.GetValue(imageManifestOption), versionResult.Value, headOid.Value, cancellationToken);
+            RenderingManifestLoader manifests = new(ctx.Config.Deliverables, manifest.Version, head);
+            OperationResult<IReadOnlyList<RenderingImageEntry>> images = await manifests.LoadImagesAsync(
+                parseResult.GetValue(imageManifestOption), cancellationToken);
             if (!images.IsSuccess)
             {
                 return _contextLoader.EmitFailure(images);
             }
 
-            OperationResult<IReadOnlyList<RenderingPackageEntry>> packages = await LoadOptionalPackagesAsync(
-                ctx, parseResult.GetValue(packageManifestOption), versionResult.Value, headOid.Value, cancellationToken);
+            OperationResult<IReadOnlyList<RenderingPackageEntry>> packages = await manifests.LoadPackagesAsync(
+                parseResult.GetValue(packageManifestOption), cancellationToken);
             if (!packages.IsSuccess)
             {
                 return _contextLoader.EmitFailure(packages);
@@ -186,100 +183,6 @@ internal sealed class PrepareCommand(
         });
 
         return command;
-    }
-
-    private async Task<OperationResult<ReleaseManifestInput>> LoadAndValidateInputsAsync(
-        string repoRoot,
-        string releaseDir,
-        ReleasePolicy policy,
-        CancellationToken cancellationToken)
-    {
-        ReleaseInputValidator inputValidator = new(policy);
-        OperationResult<ReleaseManifestInput> initial = inputValidator.LoadAndValidate(releaseDir, []);
-        if (!initial.IsSuccess)
-        {
-            return initial;
-        }
-
-        string range = initial.Value!.PreviousPublishedTag is { } prev
-            ? $"{prev.TagName}..HEAD"
-            : $"{initial.Value.BaseCommitOid!.Value.Value}..HEAD";
-
-        OperationResult<IReadOnlyList<GitCommitRecord>> commits = await _gitValidator.ReadCommitRangeAsync(repoRoot, range, cancellationToken);
-        if (!commits.IsSuccess)
-        {
-            return OperationResult<ReleaseManifestInput>.FailFrom(commits);
-        }
-
-        return inputValidator.LoadAndValidate(releaseDir, commits.Value!);
-    }
-
-    private static async Task<OperationResult<IReadOnlyList<RenderingImageEntry>>> LoadOptionalImagesAsync(
-        LoadedCommandContext ctx,
-        string? imageManifestPath,
-        SemVerVersion version,
-        GitOid commitOid,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(imageManifestPath))
-        {
-            return OperationResult<IReadOnlyList<RenderingImageEntry>>.Ok([]);
-        }
-
-        string fullPath = Path.GetFullPath(imageManifestPath);
-        if (!File.Exists(fullPath))
-        {
-            return OperationResult<IReadOnlyList<RenderingImageEntry>>.Fail(
-                DiagnosticCodes.ImageManifestInvalid,
-                $"Image manifest not found at '{fullPath}'.");
-        }
-
-        string json = await File.ReadAllTextAsync(fullPath, cancellationToken);
-        ReleaseImageManifestValidator validator = new(ctx.Config.Deliverables);
-        OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json, version, commitOid);
-        if (!validated.IsSuccess)
-        {
-            return OperationResult<IReadOnlyList<RenderingImageEntry>>.FailFrom(validated);
-        }
-
-        IReadOnlyList<RenderingImageEntry> projected = validated.Value!.Images
-            .Select(i => new RenderingImageEntry(i.ImageName, i.Digest, i.CanonicalReferences))
-            .ToList();
-        return OperationResult<IReadOnlyList<RenderingImageEntry>>.Ok(projected);
-    }
-
-    private static async Task<OperationResult<IReadOnlyList<RenderingPackageEntry>>> LoadOptionalPackagesAsync(
-        LoadedCommandContext ctx,
-        string? packageManifestPath,
-        SemVerVersion version,
-        GitOid commitOid,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(packageManifestPath))
-        {
-            return OperationResult<IReadOnlyList<RenderingPackageEntry>>.Ok([]);
-        }
-
-        string fullPath = Path.GetFullPath(packageManifestPath);
-        if (!File.Exists(fullPath))
-        {
-            return OperationResult<IReadOnlyList<RenderingPackageEntry>>.Fail(
-                DiagnosticCodes.PackageManifestInvalid,
-                $"Package manifest not found at '{fullPath}'.");
-        }
-
-        string json = await File.ReadAllTextAsync(fullPath, cancellationToken);
-        ReleasePackageManifestBuilder builder = new(ctx.Config.Deliverables);
-        OperationResult<ReleasePackageManifestDocument> validated = builder.ParseAndValidateSchema(json, version, commitOid);
-        if (!validated.IsSuccess)
-        {
-            return OperationResult<IReadOnlyList<RenderingPackageEntry>>.FailFrom(validated);
-        }
-
-        IReadOnlyList<RenderingPackageEntry> projected = validated.Value!.Packages
-            .Select(p => new RenderingPackageEntry(p.Id, p.Surface, p.Rid, p.Format, p.FileName, p.Sha256, p.SizeBytes, p.SbomFileName))
-            .ToList();
-        return OperationResult<IReadOnlyList<RenderingPackageEntry>>.Ok(projected);
     }
 
     private static async Task<OperationResult<string>> ResolveCliffTomlAsync(

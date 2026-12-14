@@ -247,7 +247,13 @@ embargoKeywords:
 
 - `releaseVisibleTypes` and `internalTypes` must be disjoint.
 - Any commit carrying `Changelog: skip` must also provide a non-empty `Changelog-Reason:` trailer.
-- Any commit or optional `CHG-YYYY-NNNN.yaml` release fragment containing an `embargoKeywords` token, private key material, token literal, or raw email address fails `preflight-*` and `prepare` closed (`IVSD-M003`).
+- `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. `prepare` checks the summary, impact entries, and change fragment prose separately (`IVSD-M003`).
+
+### Choosing the release range for `prepare`
+
+`--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, set `previousPublishedTag` to the previous release tag, for example `v0.1.0`. The CLI uses that local tag's target commit. If you also supply `baseCommitOid`, it must match the target.
+
+The range excludes the base commit and includes the commit at `HEAD`. A missing tag, conflicting base, or mismatched version stops preparation before it writes artifacts.
 
 ---
 

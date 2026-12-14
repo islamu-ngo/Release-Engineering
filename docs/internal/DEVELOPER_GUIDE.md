@@ -94,5 +94,7 @@ When editing `docs/`, `README.md`, `CONTRIBUTING.md`, or `dev/`:
 Every capability added to `Release.Cli` (`ISLAMU.Release`) or `actions/*` is exercised by `Release-Engineering` itself before downstream consumer repositories (`Configurator`, `Event`) adopt it:
 
 - `Release-Engineering` validates its own commits with `.githooks/commit-msg` and `islamu-release preflight-commit` / `preflight-range`.
+- `prepare` reads release inputs once and checks `--version` against `release.yaml`. `ReleaseRange` resolves `HEAD` and the previous tag's commit (or the required initial `baseCommitOid`) once. An explicit base that disagrees with the tag fails with `git_tag_target_mismatch`. The same commit IDs drive the policy range, contract diff and release context.
+- `CommitPolicyEvaluator` applies the same checks to preflight and preparation. It rejects embargo markers and detected secrets even in omitted commits, requires a reason for explicit skips, and rejects email addresses in public or breaking prose. Git co-author attribution stays out of the rendering context.
 - `Release-Engineering` seals its own NuGet `.nupkg` and self-contained single-file binaries in `release-packages.v1.json` and `SHA256SUMS`.
 - `Release-Engineering` signs its own tags and `SHA256SUMS.sig` under `eng/release/trust/allowed-signers` (`islamu.release-engineering.release-checksums`).

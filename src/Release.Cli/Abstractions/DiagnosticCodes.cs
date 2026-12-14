@@ -35,6 +35,7 @@ internal static class DiagnosticCodes
     public const string CommitBreakingMismatch = "commit_breaking_mismatch";
     public const string CommitBreakingDescriptionEmpty = "commit_breaking_description_empty";
     public const string CommitBreakingCannotSkip = "commit_breaking_cannot_skip";
+    public const string CommitSkipReasonMissing = "commit_skip_reason_missing";
     public const string ChangeIdInvalid = "commit_change_id_invalid";
 
     public const string ReleaseEmbargoViolation = "release_embargo_violation";
@@ -42,6 +43,7 @@ internal static class DiagnosticCodes
     public const string ReleasePiiEmailDetected = "release_pii_email_detected";
     public const string ReleaseRequiredImpactMissing = "release_required_impact_missing";
     public const string ReleaseBaselineMissing = "release_baseline_missing";
+    public const string ReleaseVersionMismatch = "release_version_mismatch";
     public const string ReleaseVersionNotMonotonic = "release_version_not_monotonic";
     public const string ReleaseSemVerBumpMismatch = "release_semver_bump_mismatch";
     public const string ReleaseDateInvalid = "release_date_invalid";

@@ -7,7 +7,7 @@ using TUnit.Core;
 
 namespace Release.Cli.Tests.Commands;
 
-public sealed class CliEndToEndTests
+public sealed partial class CliEndToEndTests
 {
     [Test]
     public async Task RunAsync_WhenUnknownOptionPassed_ReturnsUsageExitCode64Async()

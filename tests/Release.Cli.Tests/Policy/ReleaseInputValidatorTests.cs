@@ -25,13 +25,11 @@ public sealed class ReleaseInputValidatorTests
             """;
 
         ReleaseInputValidator validator = new(PolicyTestFixtures.CreateStandardPolicy());
-        GitCommitRecord[] commits = [new(new GitOid(SampleBaseOid), "feat(cli): initial release platform")];
 
         OperationResult<ReleaseManifestInput> result = validator.Validate(
             initialReleaseYaml,
             "Initial v0.1.0 release of the ISLAMU shared release platform.",
-            [],
-            commits);
+            []);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.BaselineStatus).IsEqualTo(BaselineStatus.InitialRelease);
@@ -51,20 +49,15 @@ public sealed class ReleaseInputValidatorTests
             """;
 
         ReleaseInputValidator validator = new(PolicyTestFixtures.CreateStandardPolicy());
-        GitCommitRecord[] cleanCommits = [new(new GitOid(SampleBaseOid), "feat(cli): clean commit")];
+        CommitPolicyEvaluator evaluator = new(PolicyTestFixtures.CreateStandardPolicy(), PolicyTestFixtures.CreateCliScopeRegistry());
         GitCommitRecord[] embargoCommits = [new(new GitOid(SampleBaseOid), "fix(security): patch CVE DO-NOT-PUBLISH")];
 
         OperationResult<ReleaseManifestInput> summaryEmbargo = validator.Validate(
             releaseYaml,
             "This summary contains an EMBARGOED advisory.",
-            [],
-            cleanCommits);
+            []);
 
-        OperationResult<ReleaseManifestInput> commitEmbargo = validator.Validate(
-            releaseYaml,
-            "Clean maintainer summary.",
-            [],
-            embargoCommits);
+        OperationResult<IReadOnlyList<CommitEvaluation>> commitEmbargo = evaluator.EvaluateRange(embargoCommits);
 
         await Assert.That(summaryEmbargo.IsSuccess).IsFalse();
         await Assert.That(summaryEmbargo.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseEmbargoViolation);
@@ -85,20 +78,17 @@ public sealed class ReleaseInputValidatorTests
             """;
 
         ReleaseInputValidator validator = new(PolicyTestFixtures.CreateStandardPolicy());
-        GitCommitRecord[] commits = [new(new GitOid(SampleBaseOid), "feat(cli): add sealing")];
 
         string syntheticToken = string.Concat("ghp_", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
         OperationResult<ReleaseManifestInput> secretResult = validator.Validate(
             releaseYaml,
             $"Leaked credential {syntheticToken} in notes.",
-            [],
-            commits);
+            []);
 
         OperationResult<ReleaseManifestInput> emailResult = validator.Validate(
             releaseYaml,
             "Contact alice@example.org for deployment credentials.",
-            [],
-            commits);
+            []);
 
         await Assert.That(secretResult.IsSuccess).IsFalse();
         await Assert.That(secretResult.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseSecretDetected);

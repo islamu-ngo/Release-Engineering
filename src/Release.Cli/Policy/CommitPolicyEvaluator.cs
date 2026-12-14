@@ -40,9 +40,23 @@ internal sealed partial class CommitPolicyEvaluator
                 $"Commit message exceeds maximum allowed {_policy.MaximumCommitMessageBytes} UTF-8 bytes.");
         }
 
+        OperationResult safety = ContentSafetyScanner.CheckContent(rawMessage, _policy.EmbargoKeywords, "commit message");
+        if (!safety.IsSuccess)
+        {
+            return OperationResult<CommitEvaluation>.FailFrom(safety);
+        }
+
         string[] lines = normalized.Split('\n');
         string header = lines[0];
-        if (header.StartsWith("Merge ", StringComparison.Ordinal))
+        bool isMerge = header.StartsWith("Merge ", StringComparison.Ordinal);
+        OperationResult<ParsedCommitTrailers> trailersResult = ParseTrailers(lines.AsSpan(1), isMerge);
+        if (!trailersResult.IsSuccess)
+        {
+            return OperationResult<CommitEvaluation>.FailFrom(trailersResult);
+        }
+
+        ParsedCommitTrailers trailers = trailersResult.Value!;
+        if (isMerge)
         {
             return OperationResult<CommitEvaluation>.Ok(new CommitEvaluation(
                 oid, "merge", "git", header, false, null, null, false, null, null, CommitVisibility.MergeSkipped));
@@ -53,7 +67,7 @@ internal sealed partial class CommitPolicyEvaluator
         {
             return OperationResult<CommitEvaluation>.Fail(
                 DiagnosticCodes.CommitFormatInvalid,
-                $"Commit header '{header}' must follow '<type>(<scope>)[!]: <subject>'.");
+                "Commit header must follow '<type>(<scope>)[!]: <subject>'.");
         }
 
         string type = headerMatch.Groups["type"].Value;
@@ -67,13 +81,6 @@ internal sealed partial class CommitPolicyEvaluator
             return OperationResult<CommitEvaluation>.FailFrom(typeScopeCheck);
         }
 
-        OperationResult<ParsedCommitTrailers> trailersResult = ParseTrailers(lines.AsSpan(1));
-        if (!trailersResult.IsSuccess)
-        {
-            return OperationResult<CommitEvaluation>.FailFrom(trailersResult);
-        }
-
-        ParsedCommitTrailers trailers = trailersResult.Value!;
         OperationResult breakingCheck = ValidateBreakingSignals(hasBang, trailers);
         if (!breakingCheck.IsSuccess)
         {
@@ -81,14 +88,16 @@ internal sealed partial class CommitPolicyEvaluator
         }
 
         bool isBreaking = hasBang || trailers.HasBreakingFooter;
-        if (isBreaking && trailers.ExplicitSkip)
+        CommitVisibility visibility = DetermineVisibility(type, scope, isBreaking, trailers.ExplicitSkip);
+        if (visibility is CommitVisibility.Public or CommitVisibility.Breaking
+            && lines.Any(line => !line.StartsWith("Co-authored-by:", StringComparison.OrdinalIgnoreCase)
+                && ContentSafetyScanner.ContainsEmail(line)))
         {
             return OperationResult<CommitEvaluation>.Fail(
-                DiagnosticCodes.CommitBreakingCannotSkip,
-                "Breaking commits cannot be omitted with a skip trailer.");
+                DiagnosticCodes.ReleasePiiEmailDetected,
+                "Email addresses are prohibited in release-visible commit prose.");
         }
 
-        CommitVisibility visibility = DetermineVisibility(type, scope, isBreaking, trailers.ExplicitSkip);
         string? group = DetermineGroup(type, scope, isBreaking, visibility);
 
         return OperationResult<CommitEvaluation>.Ok(new CommitEvaluation(
@@ -139,7 +148,7 @@ internal sealed partial class CommitPolicyEvaluator
         return OperationResult.Ok();
     }
 
-    private OperationResult<ParsedCommitTrailers> ParseTrailers(ReadOnlySpan<string> bodyLines)
+    private OperationResult<ParsedCommitTrailers> ParseTrailers(ReadOnlySpan<string> bodyLines, bool isMerge)
     {
         bool hasBreakingFooter = false;
         string? breakingDescription = null;
@@ -154,7 +163,7 @@ internal sealed partial class CommitPolicyEvaluator
         foreach (string rawLine in bodyLines)
         {
             string line = rawLine.TrimEnd();
-            if (line.StartsWith(breakingPrefix, StringComparison.Ordinal))
+            if (!isMerge && line.StartsWith(breakingPrefix, StringComparison.Ordinal))
             {
                 hasBreakingFooter = true;
                 breakingDescription = line[breakingPrefix.Length..].Trim();
@@ -164,7 +173,7 @@ internal sealed partial class CommitPolicyEvaluator
             if (line.StartsWith(skipPrefix, StringComparison.Ordinal))
             {
                 string val = line[skipPrefix.Length..].Trim();
-                explicitSkip = string.Equals(val, _policy.SkipValue, StringComparison.Ordinal);
+                explicitSkip |= string.Equals(val, _policy.SkipValue, StringComparison.Ordinal);
                 continue;
             }
 
@@ -174,7 +183,7 @@ internal sealed partial class CommitPolicyEvaluator
                 continue;
             }
 
-            if (line.StartsWith("Change-Id:", StringComparison.Ordinal))
+            if (!isMerge && line.StartsWith("Change-Id:", StringComparison.Ordinal))
             {
                 string rawId = line["Change-Id:".Length..].Trim();
                 OperationResult<ChangeId> parsedId = ChangeId.Parse(rawId);
@@ -185,6 +194,20 @@ internal sealed partial class CommitPolicyEvaluator
 
                 changeId = parsedId.Value;
             }
+        }
+
+        if (explicitSkip && hasBreakingFooter)
+        {
+            return OperationResult<ParsedCommitTrailers>.Fail(
+                DiagnosticCodes.CommitBreakingCannotSkip,
+                "Breaking commits cannot be omitted with a skip trailer.");
+        }
+
+        if (explicitSkip && string.IsNullOrWhiteSpace(skipReason))
+        {
+            return OperationResult<ParsedCommitTrailers>.Fail(
+                DiagnosticCodes.CommitSkipReasonMissing,
+                $"'{_policy.SkipTrailer}: {_policy.SkipValue}' requires a non-empty '{_policy.SkipReasonTrailer}:' trailer.");
         }
 
         return OperationResult<ParsedCommitTrailers>.Ok(new ParsedCommitTrailers(

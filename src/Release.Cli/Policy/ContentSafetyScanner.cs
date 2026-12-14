@@ -7,7 +7,13 @@ internal static partial class ContentSafetyScanner
 {
     private const int RegexTimeoutMs = 100;
 
-    public static OperationResult CheckEmbargo(string content, IReadOnlyList<string> embargoKeywords, string surface)
+    public static OperationResult CheckContent(string text, IReadOnlyList<string> embargoKeywords, string surface)
+    {
+        OperationResult embargo = CheckEmbargo(text, embargoKeywords, surface);
+        return embargo.IsSuccess ? CheckSecrets(text, surface) : embargo;
+    }
+
+    private static OperationResult CheckEmbargo(string content, IReadOnlyList<string> embargoKeywords, string surface)
     {
         if (string.IsNullOrEmpty(content) || embargoKeywords.Count == 0)
         {
@@ -25,7 +31,7 @@ internal static partial class ContentSafetyScanner
             : OperationResult.Ok();
     }
 
-    public static OperationResult CheckSecrets(string content, string surface)
+    private static OperationResult CheckSecrets(string content, string surface)
     {
         if (string.IsNullOrEmpty(content))
         {

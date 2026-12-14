@@ -21,9 +21,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
     private readonly ReleasePolicy _policy = policy;
 
-    public OperationResult<ReleaseManifestInput> LoadAndValidate(
-        string releaseDirectory,
-        IReadOnlyList<GitCommitRecord> commits)
+    public OperationResult<ReleaseManifestInput> LoadAndValidate(string releaseDirectory)
     {
         string fullDir = Path.GetFullPath(releaseDirectory);
         string releaseYamlPath = Path.Combine(fullDir, "release.yaml");
@@ -59,14 +57,13 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             return OperationResult<ReleaseManifestInput>.FailFrom(fragments);
         }
 
-        return Validate(File.ReadAllText(releaseYamlPath), summary, fragments.Value!, commits);
+        return Validate(File.ReadAllText(releaseYamlPath), summary, fragments.Value!);
     }
 
     public OperationResult<ReleaseManifestInput> Validate(
         string releaseYamlContent,
         string maintainerSummary,
-        IReadOnlyList<ChangeFragment> fragments,
-        IReadOnlyList<GitCommitRecord> commits)
+        IReadOnlyList<ChangeFragment> fragments)
     {
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(releaseYamlContent, "release.yaml");
         if (!parsed.IsSuccess)
@@ -114,7 +111,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
                 "Initial release (previousPublishedTag: null) requires baseCommitOid.");
         }
 
-        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, commits, impacts.Value!);
+        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, impacts.Value!);
         if (!safetyCheck.IsSuccess)
         {
             return OperationResult<ReleaseManifestInput>.FailFrom(safetyCheck);
@@ -161,7 +158,6 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
     private OperationResult ValidateContentSafety(
         string maintainerSummary,
         IReadOnlyList<ChangeFragment> fragments,
-        IReadOnlyList<GitCommitRecord> commits,
         IReadOnlyList<ChangeImpactEntry> impacts)
     {
         OperationResult summaryCheck = ScanPublicProse(maintainerSummary, "maintainer summary");
@@ -188,36 +184,15 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             }
         }
 
-        foreach (GitCommitRecord commit in commits)
-        {
-            OperationResult embargo = ContentSafetyScanner.CheckEmbargo(commit.RawMessage, _policy.EmbargoKeywords, $"commit {commit.Oid.ShortValue}");
-            if (!embargo.IsSuccess)
-            {
-                return embargo;
-            }
-
-            OperationResult secret = ContentSafetyScanner.CheckSecrets(commit.RawMessage, $"commit {commit.Oid.ShortValue}");
-            if (!secret.IsSuccess)
-            {
-                return secret;
-            }
-        }
-
         return OperationResult.Ok();
     }
 
     private OperationResult ScanPublicProse(string text, string surface)
     {
-        OperationResult embargo = ContentSafetyScanner.CheckEmbargo(text, _policy.EmbargoKeywords, surface);
-        if (!embargo.IsSuccess)
+        OperationResult safety = ContentSafetyScanner.CheckContent(text, _policy.EmbargoKeywords, surface);
+        if (!safety.IsSuccess)
         {
-            return embargo;
-        }
-
-        OperationResult secret = ContentSafetyScanner.CheckSecrets(text, surface);
-        if (!secret.IsSuccess)
-        {
-            return secret;
+            return safety;
         }
 
         if (ContentSafetyScanner.ContainsEmail(text))
