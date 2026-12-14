@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Release.Cli.Differs.Models;
 using Release.Cli.Policy.Models;
+using Release.Cli.Sealing.Models;
 using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Serialization;
@@ -15,5 +16,8 @@ namespace Release.Cli.Serialization;
 [JsonSerializable(typeof(IReadOnlyList<ReleaseRenderingContextEntry>))]
 [JsonSerializable(typeof(ContractDiffDocument))]
 [JsonSerializable(typeof(OasDiffChangelogItem[]))]
+[JsonSerializable(typeof(ReleaseImageManifestDocument))]
+[JsonSerializable(typeof(ReleasePackageManifestDocument))]
+[JsonSerializable(typeof(ReleaseArtifactManifestDocument))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class ReleaseJsonContext : JsonSerializerContext;
