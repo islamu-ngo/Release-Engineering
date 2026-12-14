@@ -1,0 +1,19 @@
+# Enforce consistent LF line endings across platforms (critical for shell scripts,
+# deterministic SHA-256 manifests, and cross-platform OpenSSH signature verification).
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.cs text eol=lf
+*.csproj text eol=lf
+*.props text eol=lf
+*.slnx text eol=lf
+eng/release/trust/allowed-signers text eol=lf
+
+*.png binary
+*.ico binary
+*.webp binary
+*.svg text eol=lf

@@ -1,0 +1,5 @@
+[extend]
+useDefault = true
+
+# Do not add blanket directory allowlists for docs, tests, or fixtures.
+# False positives require bounded, reviewed, line-specific evidence.

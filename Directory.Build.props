@@ -1,0 +1,61 @@
+<Project>
+  <PropertyGroup>
+    <!-- Greenfield strict compiler & analyzer baseline: zero legacy suppressions -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>10.0</AnalysisLevel>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- MinVer derives package and assembly versions directly from signed v* Git tags -->
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
+    <!--
+      Intentional Architectural Suppressions:
+      - CA1014: CLSCompliantAttribute is obsolete for modern .NET tooling.
+      - CA1859: Returning IReadOnlyList<T> / IReadOnlyDictionary<TKey, TValue> across layer
+                boundaries is intentional to preserve immutability.
+    -->
+    <NoWarn>$(NoWarn);CA1014;CA1859</NoWarn>
+    <Authors>Amir Akrari, ISLAMU Team, and Contributors</Authors>
+    <Company>ISLAMU (ASBL en formation)</Company>
+    <Copyright>Copyright (c) 2026 ISLAMU (ASBL en formation). Licensed under MIT.</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/islamu-ngo/Release-Engineering</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/islamu-ngo/Release-Engineering</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <!-- CI builds enforce locked restore (deterministic, lock files committed to repo) -->
+  <PropertyGroup Condition="'$(TF_BUILD)' == 'true' or '$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+
+  <!-- Opt-in resource-bounded MSBuild/Roslyn settings for constrained local or remote sessions -->
+  <PropertyGroup Condition="'$(ISLAMU_EXECUTION_PROFILE)' == 'constrained'">
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <BuildInParallel>false</BuildInParallel>
+  </PropertyGroup>
+
+  <!-- Test Projects: standard BDD test method naming (Method_When_Should) and assertion ergonomics -->
+  <PropertyGroup Condition="$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/').Contains('/tests/')) or '$(IsTestProject)' == 'true'">
+    <EnableMicrosoftTestingPlatformExtensions>true</EnableMicrosoftTestingPlatformExtensions>
+    <!--
+      Test-Specific Policy Suppressions:
+      - CA1707: Test method names use underscores per BDD naming conventions.
+      - CA1307: Ordinal string comparison in test assertions.
+      - CA1861: Constant array arguments in test assertions.
+      - CA1829: Use Count property instead of Enumerable.Count() in assertions.
+      - CA1860: Avoid Any() on Count-bearing types in assertions.
+      - CA1875: Use Regex.Count instead of Regex.Matches().Count in assertions.
+    -->
+    <NoWarn>$(NoWarn);CA1707;CA1307;CA1861;CA1829;CA1860;CA1875</NoWarn>
+  </PropertyGroup>
+</Project>

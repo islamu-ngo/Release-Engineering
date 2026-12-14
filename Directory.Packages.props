@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Git-tag semantic versioning (build-time only; reference with PrivateAssets="all") -->
+    <PackageVersion Include="MinVer" Version="8.0.0" />
+
+    <!-- Static analysis -->
+    <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.31.0.145097" />
+
+    <!-- Policy, release config, and fragment YAML deserialization -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+
+    <!-- Testing (Microsoft.Testing.Platform + TUnit) -->
+    <PackageVersion Include="TUnit" Version="1.63.0" />
+    <PackageVersion Include="TUnit.Core" Version="1.63.0" />
+    <PackageVersion Include="Verify.TUnit" Version="31.28.0" />
+  </ItemGroup>
+</Project>
