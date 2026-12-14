@@ -1,0 +1,11 @@
+using Release.Cli.Abstractions;
+
+namespace Release.Cli.Commands;
+
+internal static class ExitCodes
+{
+    public const int Success = (int)ExitCodeCategory.Success;
+    public const int NotConfigured = (int)ExitCodeCategory.NotConfigured;
+    public const int Rejected = (int)ExitCodeCategory.Rejected;
+    public const int Usage = (int)ExitCodeCategory.Usage;
+}

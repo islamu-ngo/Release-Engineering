@@ -1,0 +1,48 @@
+schemaVersion: 1
+repository:
+  slug: islamu-ngo/Release-Engineering
+  displayName: ISLAMU Release Engineering
+  defaultBranch: main
+  publicationBase: https://github.com/islamu-ngo/Release-Engineering/blob/
+trust:
+  allowedSignersPath: eng/release/trust/allowed-signers
+  checksumNamespace: islamu.release-engineering.release-checksums
+policy:
+  releasePolicyPath: eng/release/policy/release-policy.yaml
+  scopeRegistryPath: eng/release/policy/scope-registry.yaml
+  toolchainLockPath: eng/release/toolchain.lock.json
+  cliffConfigPath: null
+deliverables:
+  images: []
+  packages:
+    - id: cli-linux-x64
+      surface: cli
+      rid: linux-x64
+      format: tar.gz
+      sbom: cyclonedx-json
+    - id: cli-linux-arm64
+      surface: cli
+      rid: linux-arm64
+      format: tar.gz
+      sbom: cyclonedx-json
+    - id: cli-osx-arm64
+      surface: cli
+      rid: osx-arm64
+      format: tar.gz
+      sbom: cyclonedx-json
+    - id: cli-win-x64
+      surface: cli
+      rid: win-x64
+      format: zip
+      sbom: cyclonedx-json
+    - id: nuget-tool
+      surface: nuget
+      rid: any
+      format: nupkg
+      sbom: none
+contracts:
+  differs: []
+changelog:
+  publicPage: docs/public/changelog/README.md
+  manifestPath: docs/public/changelog/publication-manifest.v1.json
+  archiveRoot: docs/internal/releases

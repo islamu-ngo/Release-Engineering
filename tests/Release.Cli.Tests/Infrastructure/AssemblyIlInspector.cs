@@ -257,64 +257,64 @@ internal static class AssemblyIlInspector
         switch (handle.Kind)
         {
             case HandleKind.TypeReference:
-            {
-                string typeFullName = ResolveTypeReferenceFullName(reader, (TypeReferenceHandle)handle);
-                references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, typeFullName, "<type>"));
-                break;
-            }
+                {
+                    string typeFullName = ResolveTypeReferenceFullName(reader, (TypeReferenceHandle)handle);
+                    references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, typeFullName, "<type>"));
+                    break;
+                }
             case HandleKind.TypeDefinition:
-            {
-                (_, string fullName) = ResolveEnclosingType(reader, (TypeDefinitionHandle)handle);
-                references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, fullName, "<type>"));
-                break;
-            }
+                {
+                    (_, string fullName) = ResolveEnclosingType(reader, (TypeDefinitionHandle)handle);
+                    references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, fullName, "<type>"));
+                    break;
+                }
             case HandleKind.TypeSpecification:
-            {
-                TypeSpecification typeSpec = reader.GetTypeSpecification((TypeSpecificationHandle)handle);
-                string decoded = typeSpec.DecodeSignature(TypeNameSignatureProvider.Instance, genericContext: null);
-                RecordSignatureTypes(references, sourceNamespace, sourceFullTypeName, sourceMethodName, decoded);
-                break;
-            }
+                {
+                    TypeSpecification typeSpec = reader.GetTypeSpecification((TypeSpecificationHandle)handle);
+                    string decoded = typeSpec.DecodeSignature(TypeNameSignatureProvider.Instance, genericContext: null);
+                    RecordSignatureTypes(references, sourceNamespace, sourceFullTypeName, sourceMethodName, decoded);
+                    break;
+                }
             case HandleKind.MemberReference:
-            {
-                MemberReference memberRef = reader.GetMemberReference((MemberReferenceHandle)handle);
-                string memberName = reader.GetString(memberRef.Name);
-                string parentType = ResolveParentTypeFullName(reader, memberRef.Parent);
-                foreach (string typeToken in parentType.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, typeToken, memberName));
-                }
+                    MemberReference memberRef = reader.GetMemberReference((MemberReferenceHandle)handle);
+                    string memberName = reader.GetString(memberRef.Name);
+                    string parentType = ResolveParentTypeFullName(reader, memberRef.Parent);
+                    foreach (string typeToken in parentType.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, typeToken, memberName));
+                    }
 
-                break;
-            }
+                    break;
+                }
             case HandleKind.MethodDefinition:
-            {
-                MethodDefinition targetMethod = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
-                string memberName = reader.GetString(targetMethod.Name);
-                (_, string declaringFullName) = ResolveEnclosingType(reader, targetMethod.GetDeclaringType());
-                references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, declaringFullName, memberName));
-                break;
-            }
-            case HandleKind.FieldDefinition:
-            {
-                FieldDefinition targetField = reader.GetFieldDefinition((FieldDefinitionHandle)handle);
-                string memberName = reader.GetString(targetField.Name);
-                (_, string declaringFullName) = ResolveEnclosingType(reader, targetField.GetDeclaringType());
-                references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, declaringFullName, memberName));
-                break;
-            }
-            case HandleKind.MethodSpecification:
-            {
-                MethodSpecification methodSpec = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
-                RecordHandleReference(reader, references, sourceNamespace, sourceFullTypeName, sourceMethodName, methodSpec.Method);
-                ImmutableArray<string> typeArgs = methodSpec.DecodeSignature(TypeNameSignatureProvider.Instance, genericContext: null);
-                foreach (string typeArg in typeArgs)
                 {
-                    RecordSignatureTypes(references, sourceNamespace, sourceFullTypeName, sourceMethodName, typeArg);
+                    MethodDefinition targetMethod = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
+                    string memberName = reader.GetString(targetMethod.Name);
+                    (_, string declaringFullName) = ResolveEnclosingType(reader, targetMethod.GetDeclaringType());
+                    references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, declaringFullName, memberName));
+                    break;
                 }
+            case HandleKind.FieldDefinition:
+                {
+                    FieldDefinition targetField = reader.GetFieldDefinition((FieldDefinitionHandle)handle);
+                    string memberName = reader.GetString(targetField.Name);
+                    (_, string declaringFullName) = ResolveEnclosingType(reader, targetField.GetDeclaringType());
+                    references.Add(new IlReference(sourceNamespace, sourceFullTypeName, sourceMethodName, declaringFullName, memberName));
+                    break;
+                }
+            case HandleKind.MethodSpecification:
+                {
+                    MethodSpecification methodSpec = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+                    RecordHandleReference(reader, references, sourceNamespace, sourceFullTypeName, sourceMethodName, methodSpec.Method);
+                    ImmutableArray<string> typeArgs = methodSpec.DecodeSignature(TypeNameSignatureProvider.Instance, genericContext: null);
+                    foreach (string typeArg in typeArgs)
+                    {
+                        RecordSignatureTypes(references, sourceNamespace, sourceFullTypeName, sourceMethodName, typeArg);
+                    }
 
-                break;
-            }
+                    break;
+                }
         }
     }
 
