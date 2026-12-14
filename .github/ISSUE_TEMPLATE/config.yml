@@ -1,0 +1,18 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: "🤔 Questions and Community Support"
+    url: https://discord.gg/wrkY824Yv5
+    about: Reach out to us on Discord inside the "#support" channel.
+
+  - name: "💡 Feature Request (ISLAMU Scope Only)"
+    url: https://github.com/islamu-ngo/Release-Engineering/discussions/categories/feature-requests
+    about: Propose a capability directly needed by an islamu-ngo/* repository. This repo is open-source internal tooling for ISLAMU, not a general-purpose release product. Feature PRs branch from and target `main`.
+
+  - name: "🔧 Improvements"
+    url: https://github.com/islamu-ngo/Release-Engineering/discussions/categories/improvements
+    about: Suggest improvements to existing workflows, CLI commands, or verification guides.
+
+  - name: "🛡️ Report a security vulnerability"
+    url: https://github.com/islamu-ngo/Release-Engineering/security/advisories/new
+    about: Do not open a public issue. Report supply-chain or workflow vulnerabilities privately here (see SECURITY.md).

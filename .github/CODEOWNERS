@@ -1,0 +1,27 @@
+# GitHub Actions, Composite Actions, issue/PR templates, CODEOWNERS, and Dependabot.
+.github/** @amirakrari
+actions/** @amirakrari
+
+# Supply-chain trust root, release policy, and toolchain digest pins.
+eng/** @amirakrari
+
+# Core CLI implementation and deterministic .NET build/package configuration.
+src/** @amirakrari
+Directory.Build.props @amirakrari
+Directory.Packages.props @amirakrari
+NuGet.Config @amirakrari
+global.json @amirakrari
+**/*.csproj @amirakrari
+**/packages.lock.json @amirakrari
+
+# Security, release governance, and legal/licensing boundaries.
+SECURITY.md @amirakrari
+LICENSE @amirakrari
+THIRD-PARTY-NOTICES.md @amirakrari
+AGENTS.md @amirakrari
+CONTRIBUTING.md @amirakrari
+docs/internal/SECURITY_MODEL.md @amirakrari
+docs/internal/RELEASE_POLICY.md @amirakrari
+docs/internal/RELEASE_RUNBOOK.md @amirakrari
+docs/internal/RELEASE_CHECKLIST.md @amirakrari
+docs/internal/IP_GOVERNANCE.md @amirakrari

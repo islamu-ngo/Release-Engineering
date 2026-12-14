@@ -1,0 +1,58 @@
+name: 📚 Documentation Issue
+description: Report stale, missing, confusing, or incorrect public or internal documentation.
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Documentation in ISLAMU Release Engineering is source-grounded and follows Dual-Documentation Parity (`docs/public/` and `docs/internal/`). Please include the exact doc path and, if known, the code/workflow/ADR anchor that proves the correction.
+
+  - type: input
+    id: doc-path
+    attributes:
+      label: Stale or incorrect doc path
+      placeholder: docs/public/getting-started.md
+    validations:
+      required: true
+
+  - type: textarea
+    id: issue
+    attributes:
+      label: What is wrong or missing?
+      description: Describe the stale claim, missing step, broken command, or mismatch between public and internal docs.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-correction
+    attributes:
+      label: Expected correction
+      description: What should the document say instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: source-anchor
+    attributes:
+      label: Source anchor if known
+      description: Name the CLI command, Composite Action, workflow, ADR, or config schema that proves the correction.
+      placeholder: actions/sign-and-attest/action.yml, docs/internal/SECURITY_MODEL.md
+  - type: dropdown
+    id: affected-audience
+    attributes:
+      label: Affected audience
+      multiple: true
+      options:
+        - Consumer repo maintainers
+        - Self-hosters / adopters verifying releases
+        - Release operators
+        - Contributors
+        - AI agents
+    validations:
+      required: true
+  - type: textarea
+    id: docs-impact
+    attributes:
+      label: Related docs impact
+      description: List paired docs (`docs/public/` or `docs/internal/`) that may also need updating, or write "Unknown".

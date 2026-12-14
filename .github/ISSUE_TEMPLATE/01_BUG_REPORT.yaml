@@ -1,0 +1,90 @@
+name: 🐞 Bug Report
+description: "File a reproducible bug report for ISLAMU.Release, Composite Actions, or reusable workflows."
+title: "[Bug]: "
+labels: ["🔍 Triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!IMPORTANT]
+        > **Please do NOT report security vulnerabilities, OIDC bypasses, or workflow injection flaws here.**
+        > Use [GitHub Security Advisories](https://github.com/islamu-ngo/Release-Engineering/security/advisories/new) or email `security@openislamu.org` instead (see `SECURITY.md`).
+        >
+        > If you plan to submit a fix, branch from `main` and target `main` with your pull request.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description and Error Message
+      description: Describe what happened and paste relevant CLI output, exit codes, or workflow logs (with secrets redacted).
+      placeholder: Describe what failed and paste exact error output.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: Describe what you expected to happen instead.
+      value: |
+        1.
+        2.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Provide minimal, step-by-step reproduction instructions from a clean checkout.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected Platform Surface
+      description: Which part of ISLAMU Release Engineering is affected?
+      options:
+        - "Layer 1: ISLAMU.Release CLI (islamu-release)"
+        - "Layer 2: Composite Action (actions/*)"
+        - "Layer 2: Reusable Workflow (_container-build.yml / _workflow-security.yml)"
+        - "External Toolchain Integration (git-cliff / oasdiff / nFPM / Syft / Trivy / cosign / MinVer)"
+        - "Offline Trust / Signature Verification (ssh-keygen -Y / allowed-signers)"
+        - "Other"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or Pinned Commit SHA
+      description: Provide the ISLAMU.Release version, release tag, or 40-character Action commit SHA.
+      placeholder: "v0.1.0, 40-char commit SHA, or main branch"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Runner, and .NET SDK Version
+      description: Include runner image (`ubuntu-24.04`, `macos-15`, etc.) or local OS and `dotnet --version`.
+      placeholder: "Ubuntu 24.04 LTS, .NET SDK 10.0.404"
+
+  - type: textarea
+    id: additional-info
+    attributes:
+      label: Additional Information
+      description: Consumer repository configuration snippets (`release.config.yaml`), workflow run URLs, or context.
+
+  - type: checkboxes
+    id: safety-checks
+    attributes:
+      label: Safety & Privacy Check
+      options:
+        - label: I have removed all private keys, tokens, secrets, emails, and private credentials from this report.
+          required: true
