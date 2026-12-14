@@ -1,0 +1,37 @@
+using Release.Cli.Abstractions;
+using Release.Cli.Configuration.Models;
+using Release.Cli.Differs;
+using Release.Cli.Primitives;
+using Release.Cli.Tests.Infrastructure;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+
+namespace Release.Cli.Tests.Differs;
+
+public sealed class ConfigurationContractDifferTests
+{
+    private static readonly GitOid BaseOid = new("1111111111111111111111111111111111111111");
+    private static readonly GitOid HeadOid = new("2222222222222222222222222222222222222222");
+
+    [Test]
+    public async Task DiffAsync_WhenEnvKeysRemovedAddedAndChanged_ClassifiesSeveritiesDeterministicallyAsync()
+    {
+        InMemoryGitObjectReader reader = new();
+        reader.AddFile(BaseOid, ".env.example", "# comment\nDB_HOST=localhost\nLEGACY_FLAG=true\nPORT=8080\n");
+        reader.AddFile(HeadOid, ".env.example", "DB_HOST=localhost\nPORT=9090\nOTEL_ENDPOINT=http://otel:4317\n");
+
+        ConfigurationContractDiffer differ = new(reader);
+        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(new ContractDiffRequest(
+            "/virtual",
+            BaseOid,
+            HeadOid,
+            false,
+            new ContractDifferConfig("configuration", [new SafeRelativePath(".env.example")])));
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Target == "LEGACY_FLAG" && e.Severity == "breaking")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Target == "OTEL_ENDPOINT" && e.Severity == "info")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Target == "PORT" && e.Severity == "warning")).IsTrue();
+    }
+}
