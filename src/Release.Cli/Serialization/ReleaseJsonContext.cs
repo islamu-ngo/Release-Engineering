@@ -3,6 +3,7 @@ using Release.Cli.Differs.Models;
 using Release.Cli.Policy.Models;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Toolchain.Models;
+using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Serialization;
 
@@ -19,5 +20,6 @@ namespace Release.Cli.Serialization;
 [JsonSerializable(typeof(ReleaseImageManifestDocument))]
 [JsonSerializable(typeof(ReleasePackageManifestDocument))]
 [JsonSerializable(typeof(ReleaseArtifactManifestDocument))]
+[JsonSerializable(typeof(PublicationManifestDocument))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class ReleaseJsonContext : JsonSerializerContext;
