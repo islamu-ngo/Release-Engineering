@@ -1,0 +1,50 @@
+# Testing Strategy
+
+Testing in **`islamu-ngo/Release-Engineering`** prioritizes **adversarial invariant verification** and **real-binary parity** over superficial mock coverage. Because this repository enforces cryptographic and supply-chain boundaries across every ISLAMU product, tests must prove that invalid or tampered inputs **fail closed**.
+
+---
+
+## 1. Framework & Conventions
+
+- **Runner:** `Microsoft.Testing.Platform` configured in [`global.json`](../../global.json) with **TUnit** (`TUnit`, `TUnit.Core`) and **`Verify.TUnit`** for snapshot verification of rendered release notes and canonical JSON manifests.
+- **Serial Execution:** Run one test project at a time in `Release` configuration under `ISLAMU_EXECUTION_PROFILE=constrained`.
+- **Naming:** Test names describe the exact scenario and expected fail-closed outcome clearly (e.g., `VerifyTag_WhenTagIsLightweight_RejectsWithoutSigningPass`, `VerifySignature_WhenNamespaceBelongsToAnotherRepo_FailsClosed`). Avoid meaningless `Test` / `Async` suffixes.
+- **No Tautological Tests:** Expected checksums, canonical JSON strings, and parsed policy outputs must derive from independent literal fixtures — never by calling the same production helper inside the assertion.
+- **No Mocking Internal Core Logic:** Test `Configuration`, `Policy`, `Sealing`, and `Trust` directly with real temporary directories and real synthetic Git repos. Mock only network boundaries when testing download-failure paths.
+
+---
+
+## 2. Three-Ring Verification Model
+
+| Ring | Scope | When to Run |
+|---|---|---|
+| **Ring 1 (Fast In-Memory & Synthetic Fixtures)** | Config parsing, scope routing, embargo scanning, `\z` regex boundaries, manifest serialization, path-traversal guards | Continuously during coding (`--treenode-filter`) |
+| **Ring 2 (Real-Binary & Real-Git Parity)** | Actual `git tag -s`, `ssh-keygen -Y sign/verify`, `git-cliff --no-exec`, `oasdiff`, `nfpm`, `syft` against ephemeral temp repos and synthetic keys | At every feature/phase exit |
+| **Ring 3 (Workflow & Supply-Chain Gate)** | `actionlint`, `zizmor .github/workflows actions`, 40-char SHA-pin audit, `gitleaks`, and full Release build + test run | Before every PR and release tag |
+
+---
+
+## 3. Mandatory Adversarial Invariant-Breaker Matrix
+
+Every security-critical subsystem must maintain explicit negative tests proving fail-closed behavior:
+
+1. **Tag & Signature Verification (`Trust/`):**
+   - Lightweight tag pointing to a signed commit → **rejected**.
+   - Valid `SHA256SUMS.sig` signed under `islamu.event.release-checksums` replayed against `islamu.configurator.release-checksums` → **rejected**.
+   - Valid signature from an unenrolled or revoked key → **rejected**.
+   - Tag name containing a trailing newline (`v0.1.0\n`) → **rejected** (`\z` anchor).
+2. **Artifact Sealing (`Sealing/`):**
+   - Single-byte tamper in any sealed file after `SHA256SUMS` generation → **detected & rejected**.
+   - Path traversal (`../escape.txt`) or symlink escaping staging directory → **rejected**.
+   - Non-deterministic map/file ordering across platforms → **normalized & identical bytes**.
+3. **Binary Toolchain Verification (`Toolchain/`):**
+   - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
+   - Missing lockfile entry for requested platform/architecture → **fails closed**.
+4. **Release Notes & Privacy (`Policy/`):**
+   - Commit trailer or author metadata containing email addresses (`user@example.com`) → **stripped from rendered context**.
+   - Commit or fragment containing embargoed markers (`EMBARGOED`, `DO-NOT-PUBLISH`) → **blocks release preparation**.
+   - `git-cliff` config attempting shell command execution → **blocked via `--no-exec`**.
+5. **Publishing & Workflow Actions (`actions/*`):**
+   - Existing published (non-draft) GitHub Release for target tag → **aborts without modifying release**.
+   - Existing draft release with mismatched `.tag_name`, `.prerelease`, or stale extra asset → **fails closed**.
+   - Untrusted tag/input containing shell metacharacters (`$(id)`, `; rm -rf`) → **treated as literal data via `env:` quoting**.

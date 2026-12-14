@@ -1,0 +1,62 @@
+# Security & Threat Model
+
+Because **`islamu-ngo/Release-Engineering`** is consumed by every ISLAMU repository during release builds, a single vulnerability here would amplify across the entire organization. Every design decision below assumes hostile inputs, fallible CI runners, and strict cryptographic verification.
+
+---
+
+## 1. Threat Actors & Trust Boundaries
+
+| Boundary | Assumed Risk | Control |
+|---|---|---|
+| **GitHub Actions CI Runner** | Ephemeral compromise, dependency confusion, workflow script injection, or stolen `GITHUB_TOKEN` | Split-trust model: human SSH key stays strictly offline; CI has zero long-lived signing secrets; `zizmor` + `actionlint` + 40-char SHA pinning + least-privilege per-job `permissions:`. |
+| **Shared Multi-Repo Orchestration** | Cross-repo OIDC identity collapse allowing one repo's workflow to sign artifacts masquerading as another repo | Signing and attestation run exclusively in **Composite Actions** inside the caller repo's job (`ADR-003`), preserving exact per-repo Fulcio `job_workflow_ref` identity. |
+| **Cross-Repo Replay of Offline Signatures** | Replaying a valid operator `SHA256SUMS.sig` from Repo A against Repo B | Domain-separated hierarchical OpenSSH namespaces (`islamu.<repo>.release-checksums`) enforced in `allowed-signers` and `release.config.yaml`. |
+| **Filesystem / Staging Race (`TOCTOU`)** | Artifact modified between hashing and upload or sealing | Single-read streaming hash & stage pass in `ISLAMU.Release`, followed by post-upload round-trip SHA-256 verification before flipping `draft: false`. |
+| **Tag Tampering / Release Clobbering** | Lightweight tag spoofing, moved/re-pushed tag, or overwriting an already-published release | `preflight-tag` validates annotated tag object type, OpenSSH signature under `git`, exact tag-object SHA vs. `refs/tags/v*`, and fails closed if a non-draft release exists. |
+| **Untrusted External Binaries** | Upstream download mirror compromise or MITM during CLI execution | `toolchain.lock.json` enforces exact SHA-256 verification before executing `git-cliff`, `oasdiff`, `nfpm`, or `syft`; `git-cliff` runs offline with `--no-exec`. |
+| **PII & Embargo Leakage** | Contributor email addresses, private tokens, or embargoed CVE details leaking into public changelogs | Allowlisted JSON context projection strips emails; embargo keyword guard fails closed; Model 2 contributor credits use public GitHub handles only. |
+
+---
+
+## 2. Per-Repo OIDC Identity Isolation (`ADR-003`)
+
+Sigstore Fulcio issues short-lived X.509 signing certificates containing the GitHub Actions OIDC `job_workflow_ref` claim as the certificate Subject Alternative Name (SAN).
+
+- **Unsafe pattern (rejected):** Placing `cosign sign-blob` inside a cross-repo reusable workflow (`uses: islamu-ngo/Release-Engineering/.github/workflows/_release.yml@...`) causes Fulcio to emit `job_workflow_ref = islamu-ngo/Release-Engineering/.github/workflows/_release.yml@...` rather than the consumer repository's workflow. Verifiers checking `--certificate-identity` can no longer distinguish an `Event` release from a `Configurator` release without complex custom claim checks.
+- **Required pattern (enforced):** `actions/sign-and-attest` is a **Composite Action** executed directly inside the calling repository's job. Fulcio binds the certificate directly to:
+  ```text
+  https://github.com/islamu-ngo/<CONSUMER-REPO>/.github/workflows/release.yml@refs/tags/v<VERSION>
+  ```
+
+---
+
+## 3. Offline SSH Key Management Rules
+
+1. **Dedicated Release Key:** Operators maintain a dedicated passphrase-hardened Ed25519 key (`ssh-keygen -t ed25519 -a 100`) or FIDO2 hardware key (`ssh-keygen -t ed25519-sk -O resident -O verify-required`) solely for release signing — separate from everyday Git login keys.
+2. **Storage Prohibition:** Private signing keys **never** exist inside any Git working tree, `.env`, Infisical runtime vault, or GitHub Actions secret.
+3. **Public Key Enrollment:** Only the public key enters `eng/release/trust/allowed-signers`, accompanied by an auditable entry (including verified SHA-256 fingerprint and effective date) in `eng/release/trust/rotation-history.md`.
+4. **Namespace Contract:** Every repository's `allowed-signers` entry scopes keys strictly to:
+   ```text
+   <principal> namespaces="git,islamu.<repo-slug>.release-checksums" <key-type> <public-key> <comment>
+   ```
+
+---
+
+## 4. Workflow Hardening Checklist
+
+Every workflow under `.github/workflows/` and every Composite Action under `actions/` must satisfy:
+
+- Top-level `permissions: { contents: read }` with explicit least-privilege elevation per job.
+- `concurrency:` guard preventing overlapping release runs on the same tag (`cancel-in-progress: false` for release pipelines so mid-publish jobs are never abruptly severed).
+- Every `uses:` pinned to a 40-character lowercase hex commit SHA with an inline version comment.
+- Zero `${{ ... }}` expressions referencing inputs, branch/tag names, PR titles, or commit messages inside `run:` scripts; bind through `env:` and expand strictly as `"$VAR"`.
+- Zero `continue-on-error: true` on security, verification, linting, or attestation steps.
+- Clean pass of `actionlint` and `zizmor .github/workflows actions`.
+
+---
+
+## 5. Regular-Expression & Parsing Hardening
+
+- Anchor all strict identifier, SemVer, tag, digest, and namespace regexes with `\A...\z` (never `^...$` where `.NET` `$` matches before a trailing `\n`).
+- Set explicit regex match timeouts on every compiled/generated regex to prevent catastrophic backtracking (`ReDoS`).
+- Reject relative path traversal (`..`), symlinks escaping staging directories, and non-normalized path separators when hashing or unpacking artifacts.

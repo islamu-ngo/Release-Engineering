@@ -1,0 +1,38 @@
+# ADR-002: Build-vs-Buy Permissive OSS Tooling Stack
+
+- **Status:** Accepted
+- **Date:** 2026-12-13
+- **Owners:** Amir Akrari (`@amirakrari`)
+
+## Context
+
+Extracting `ISLAMU Event`'s full custom release codebase verbatim would have carried **~15,378 LOC of custom C#**, including ~1,700 LOC of custom OpenAPI diffing (`OpenApiContractDiffer`, `OpenApiReferenceResolver`, `OpenApiSecurityPolicy`), while `ISLAMU Configurator` additionally required Linux distro packaging (`package-desktop-arch.sh` pinned to an Arch host with `makepkg`), binary SBOMs, and dynamic `.NET` versioning beyond hardcoded `<Version>0.0.1</Version>`.
+
+## Decision
+
+Adopt mature, permissively licensed (MIT / Apache-2.0), standalone OSS tools pinned by SHA-256 digest (`toolchain.lock.json` / `Directory.Packages.props`), reducing `ISLAMU.Release` to a lean **~4,000–5,000 LOC** governance and sealing core:
+
+| Capability | Adopted Tool | License | Replaces |
+|---|---|---|---|
+| Changelog & 3-persona rendering | **`git-cliff`** (`2.14.2`) | MIT / Apache-2.0 | Custom git log parsers & Markdown renderers |
+| OpenAPI 3.0 / 3.1 breaking-change diffing | **`oasdiff`** | Apache-2.0 | ~1,700 LOC of custom C# OpenAPI diffing & JSON Schema 2020-12 resolution |
+| Linux native packaging (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`) | **`nFPM`** | MIT | Arch-host-bound `makepkg` & distro-specific packaging shell scripts; runs natively on `ubuntu-24.04` |
+| `.NET` assembly & package versioning from `v*` Git tags | **`MinVer`** (`8.0.0`) | Apache-2.0 | Hardcoded `<Version>` properties across `.NET` repos |
+| Binary & directory CycloneDX/SPDX SBOMs | **`Syft`** | Apache-2.0 | Missing SBOM coverage for CLI, TUI, Desktop, and WASM archives |
+| Container CVE scanning | **`Trivy`** | Apache-2.0 | Ad-hoc scanner wiring |
+| Keyless signing & SLSA provenance | **`cosign`** & **`actions/attest`** | Apache-2.0 / MIT | Custom signing/provenance plumbing |
+| Workflow linting & security auditing | **`actionlint`** & **`zizmor`** | MIT | Manual YAML review |
+
+`ISLAMU.Release` retains **only** what no third-party tool provides: SHA-256 binary verification (`toolchain.lock.json`), ISLAMU commit/scope/embargo/fragment policy & zero-PII projection, narrow repo-specific differs (`.env.example`, JSON Schema, EF migrations, Configurator Definition Store), single-read `TOCTOU`-free sealing (`SHA256SUMS`, `release-images.v1.json`, `release-packages.v1.json`), offline OpenSSH namespace verification, and offline changelog sync.
+
+## Popular Alternatives Explicitly Skipped
+
+- **GoReleaser (OSS):** Has no `.NET` builder, and its `builder: prebuilt` capability (required to package `dotnet publish` artifacts from matrix builds) is gated behind paid commercial **GoReleaser Pro**. Using **`nFPM`** standalone (100% MIT, maintained by the GoReleaser team) plus `dotnet publish` + `Syft` + `cosign` + `actions/attest` provides superior `.NET` integration at zero license cost.
+- **Cocogitto (`cog`):** Overlaps heavily with `git-cliff` (with weaker templating), does not understand ISLAMU's `publicScopes`/`engineeringScopes` or embargo rules, and attempts to own tag creation (conflicting with offline human SSH tag signing).
+- **`release-please` / `semantic-release`:** Coupled to GitHub PR APIs and Node.js runtimes, violating offline provider neutrality and creating long-lived bot-token risks.
+- **`GitVersion`:** Heavy GitFlow branch-calculation heuristics unnecessary when offline-signed `v*` Git tags + `MinVer` are the single source of truth.
+
+## Consequences
+
+- **Positive:** ~60–70% smaller custom C# footprint; instant OpenAPI 3.1 support via `oasdiff`; multi-distro Linux packages built cleanly on `ubuntu-24.04` via `nFPM`; full SBOM parity across containers and native binaries; 100% permissive MIT/Apache-2.0 license stack.
+- **Trade-off:** External binaries must be pinned and verified strictly via `toolchain.lock.json` SHA-256 hashes and tested with real-binary parity suites.

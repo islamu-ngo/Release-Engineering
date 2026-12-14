@@ -1,0 +1,171 @@
+# Getting Started: Onboarding an ISLAMU Repository
+
+This guide walks ISLAMU repository maintainers through onboarding an **`islamu-ngo/*`** repository onto **ISLAMU Release Engineering** — without copying release tooling code or bloated workflow scripts.
+
+> **Scope Note:** ISLAMU Release Engineering is open-source (MIT) for full public auditability and trust, and is maintained strictly as internal tooling for ISLAMU repositories. Outside teams are welcome to fork and adapt it under MIT, without upstream support guarantees.
+
+> **Pre-Release Note:** Examples below use `<40-char-sha>` and `0.1.0` as target coordinates. Replace them with the actual published release version and 40-character commit SHA once `v0.1.0` of `islamu-ngo/Release-Engineering` is tagged.
+
+## Prerequisites
+
+- A Git repository with Conventional Commits enforced on `main` or `develop`.
+- An offline maintainer SSH key (`ssh-ed25519` or hardware-backed `ed25519-sk`) kept exclusively on your workstation or FIDO2 hardware key — **never** stored in the repository or GitHub Secrets.
+- For `.NET` repositories: `.NET 10` SDK and `MinVer` (`PrivateAssets="all"`) in `Directory.Build.props` so assembly/package versions derive automatically from signed `v*` tags.
+
+## Step 1: Install `ISLAMU.Release` (`islamu-release`)
+
+### Option A: `.NET` Repositories (NuGet.org Local Tool Manifest)
+
+Create or update `.config/dotnet-tools.json` so every developer and CI runner restores the exact pinned tool version anonymously from `nuget.org` (no PAT required):
+
+```json
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "islamu.release": {
+      "version": "0.1.0",
+      "commands": [
+        "islamu-release"
+      ]
+    }
+  }
+}
+```
+
+Restore locally:
+
+```bash
+dotnet tool restore
+dotnet tool run islamu-release -- --version
+```
+
+### Option B: Non-`.NET` ISLAMU Repositories (Docs, Static Sites, or Future Non-`.NET` Tools)
+
+Every `islamu-ngo/Release-Engineering` GitHub Release also publishes self-contained single-file binaries for Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`) alongside `SHA256SUMS` and Cosign signatures so future non-`.NET` ISLAMU repositories can run `islamu-release` without installing the `.NET` SDK. Composite Actions automatically download and SHA-256-verify the standalone binary when `.config/dotnet-tools.json` is absent.
+
+## Step 2: Wire the Local Commit-Message Hook
+
+Create `.githooks/commit-msg` (mode `0755`):
+
+```sh
+#!/usr/bin/env sh
+set -eu
+exec dotnet tool run islamu-release -- preflight-commit "$1"
+```
+
+Activate it locally:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+This validates every local commit message offline against your repository's `scope-registry.yaml` and `release-policy.yaml` before it ever reaches CI.
+
+## Step 3: Declare Your Repository Release Configuration
+
+Create four small files under `eng/release/`:
+
+1. **`eng/release/release.config.yaml`** — declares your repo's OpenSSH namespace, artifact catalog (containers, binary packages, or NuGet packages), enabled contract differs, and changelog target path.
+2. **`eng/release/policy/release-policy.yaml`** — defines SemVer bump rules, pre-release policies, and optional high-impact fragment (`CHG-*.yaml`) triggers.
+3. **`eng/release/policy/scope-registry.yaml`** — defines approved `publicScopes` (shown in User/Operator notes) and `engineeringScopes` (routed to Developer notes).
+4. **`eng/release/trust/allowed-signers`** + **`eng/release/trust/rotation-history.md`** — enrolls your maintainer public SSH key(s) scoped strictly to `git` and your repo's unique hierarchical namespace `islamu.<repo>.release-checksums`.
+
+Example `eng/release/trust/allowed-signers`:
+
+```text
+maintainer@example.org namespaces="git,islamu.my-repo.release-checksums" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
+```
+
+See the [Configuration Reference](configuration-reference.md) for complete examples covering both container-based services (`ISLAMU Event`) and cross-platform binary/WASM tools (`ISLAMU Configurator`).
+
+## Step 4: Add a Thin `.github/workflows/release.yml`
+
+Your repository owns **only** the job that builds its own artifacts. Tag verification, contract diffing, release-note rendering, SBOM generation, sealing, keyless Cosign/SLSA signing, and hardened GitHub Release publishing are delegated to SHA-pinned Composite Actions:
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      tag_object: ${{ steps.tag.outputs.tag_object }}
+    steps:
+      - uses: actions/checkout@<40-char-sha>
+        with:
+          fetch-depth: 0
+      - id: tag
+        uses: islamu-ngo/Release-Engineering/actions/preflight-tag@<40-char-sha> # v0.1.0
+
+  build:
+    needs: preflight
+    # Build ONLY what makes your product unique:
+    # - Call _container-build.yml for OCI images, OR
+    # - Run dotnet publish + nFPM for native CLI/Desktop/WASM packages.
+
+  prepare-and-seal:
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@<40-char-sha>
+        with:
+          fetch-depth: 0
+      - uses: islamu-ngo/Release-Engineering/actions/prepare-and-seal@<40-char-sha> # v0.1.0
+        with:
+          version: ${{ needs.preflight.outputs.version }}
+
+  sign-and-attest:
+    needs: [preflight, prepare-and-seal]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: write
+    steps:
+      - uses: islamu-ngo/Release-Engineering/actions/sign-and-attest@<40-char-sha> # v0.1.0
+        with:
+          version: ${{ needs.preflight.outputs.version }}
+
+  publish-release:
+    needs: [preflight, sign-and-attest]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: islamu-ngo/Release-Engineering/actions/publish-release@<40-char-sha> # v0.1.0
+        with:
+          version: ${{ needs.preflight.outputs.version }}
+          prerelease: ${{ needs.preflight.outputs.prerelease }}
+```
+
+> **Why Composite Actions instead of one giant reusable workflow?** Because Composite Actions run inside your repository's own job, Sigstore Fulcio binds the OIDC signing certificate directly to `https://github.com/islamu-ngo/<YOUR-REPO>/.github/workflows/release.yml@refs/tags/v<version>` instead of a generic shared URL.
+
+## Step 5: Enable Dependabot for Zero-Friction Upgrades
+
+Add `github-actions` and `nuget` ecosystems to `.github/dependabot.yml` (grouping updates weekly). Whenever `islamu-ngo/Release-Engineering` cuts a new release:
+
+1. Dependabot opens a small PR updating `.config/dotnet-tools.json` and the 40-character commit SHAs in `.github/workflows/release.yml`.
+2. CI validates the bump PR via `_workflow-security.yml` and your test suite.
+3. You review and merge — staying cryptographically pinned with zero manual copy-pasting and zero silent upstream drift.
+
+## Next Steps
+
+- Read the [Configuration Reference](configuration-reference.md) for every field in `release.config.yaml`.
+- Review [Actions & Reusable Workflows](actions-and-workflows.md) for container registry mirroring (`CONTAINER_REGISTRY`) and workflow security linting.
+- Walk through the [Verification & Trust Guide](verification-and-trust.md) before cutting your first signed tag.
