@@ -23,12 +23,16 @@ git pull --ff-only origin main
 git log -n 5 --oneline
 ```
 
-Verify local tests, workflow linting, and offline release preparation dry-run (once Wave 1–2 exist):
+Verify local tests, workflow linting, and offline release preparation dry-run:
 
 ```bash
 actionlint
-zizmor .github/workflows actions
-dotnet run --project src/ISLAMU.Release/ISLAMU.Release.csproj --configuration Release -- prepare --version "<VERSION>" --dry-run
+zizmor --offline --pedantic .github/workflows
+dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- \
+  prepare --version "<VERSION>" --tag "v<VERSION>" --commit "$(git rev-parse HEAD)" --output-dir "/tmp/release-dry-run-<VERSION>"
 ```
 
 ---
@@ -41,10 +45,13 @@ Replace `<VERSION>` (e.g., `0.1.0`):
 git -c gpg.format=ssh -c user.signingKey=~/.ssh/islamu_release_ed25519 \
   tag -s "v<VERSION>" "$(git rev-parse HEAD^{commit})" -m "Release v<VERSION>"
 
-# Verify locally BEFORE pushing
+# Verify locally BEFORE pushing (both native git and islamu-release)
 git -c gpg.format=ssh \
   -c gpg.ssh.allowedSignersFile=eng/release/trust/allowed-signers \
   verify-tag "v<VERSION>"
+
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- \
+  verify-release-tag --tag "v<VERSION>" --expected-commit "$(git rev-parse HEAD^{commit})"
 
 # Push the immutable signed tag to trigger .github/workflows/release.yml
 git push origin "v<VERSION>"
@@ -55,9 +62,9 @@ git push origin "v<VERSION>"
 ## 4. Monitor the Release Pipeline
 
 Watch `.github/workflows/release.yml` execute:
-1. `preflight` — verifies the signed annotated tag against `eng/release/trust/allowed-signers` and confirms no published release already exists for `v<VERSION>`.
-2. `build` — packs `ISLAMU.Release` NuGet tool (version stamped by `MinVer`) and builds self-contained single-file binaries (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`).
-3. `prepare-and-seal` — runs `git-cliff --no-exec`, generates `Syft` CycloneDX SBOMs, and seals `release-packages.v1.json`, `release-artifact-manifest.v1.json`, and `SHA256SUMS`.
+1. `preflight` — runs `islamu-release verify-release-tag` against `eng/release/trust/allowed-signers` and confirms no published release already exists for `v<VERSION>`.
+2. `build` — packs `ISLAMU.Release` NuGet tool (version stamped by `MinVer`) and publishes trimmed self-contained single-file binaries (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`).
+3. `prepare-and-seal` — runs `git-cliff --no-exec --offline`, generates `Syft` CycloneDX SBOMs, runs `build-package-manifest`, and executes two-tier streaming `seal-artifacts` to emit `release-packages.v1.json`, `release-artifact-manifest.v1.json`, and `SHA256SUMS`.
 4. `sign-and-attest` — signs `SHA256SUMS` with keyless Cosign OIDC under `https://github.com/islamu-ngo/Release-Engineering/.github/workflows/release.yml@refs/tags/v<VERSION>` and emits `actions/attest` SLSA attestations.
 5. `publish-nuget` — authenticates via NuGet Trusted Publishing OIDC (`NuGet/login`) and pushes `ISLAMU.Release.<VERSION>.nupkg` to `nuget.org`.
 6. `publish-release` — verifies uploaded asset round-trip SHA-256 digests and publishes the GitHub Release atomically.
@@ -90,18 +97,17 @@ After the GitHub Release is live:
      -n "islamu.release-engineering.release-checksums" \
      "docs/internal/releases/<VERSION>/SHA256SUMS"
 
-   # Verify offline signature immediately against allowed-signers
-   ssh-keygen -Y verify \
-     -f eng/release/trust/allowed-signers \
-     -I "amirakrari@openislamu.org" \
-     -n "islamu.release-engineering.release-checksums" \
-     -s "docs/internal/releases/<VERSION>/SHA256SUMS.sig" \
-     < "docs/internal/releases/<VERSION>/SHA256SUMS"
+   # Verify offline signature immediately via islamu-release verify-checksums
+   dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- \
+     verify-checksums --directory "docs/internal/releases/<VERSION>" --require-signature
    ```
 
-3. **Sync the public changelog ledger and open the post-release sync PR:**
-   - Update [`docs/public/changelog/README.md`](../public/changelog/README.md) with the verified release entry.
-   - Commit `docs/internal/releases/<VERSION>/**` (including `SHA256SUMS.sig`) and `docs/public/changelog/README.md` in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
+3. **Sync the public changelog ledger offline and open the post-release sync PR:**
+   ```bash
+   dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog
+   dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check
+   ```
+   - Commit `docs/internal/releases/<VERSION>/**` (including `SHA256SUMS.sig`), [`docs/public/changelog/README.md`](../public/changelog/README.md), and `docs/public/changelog/publication-manifest.v1.json` in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
 
 ---
 

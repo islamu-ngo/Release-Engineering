@@ -15,12 +15,13 @@ Operational governance standards for **`islamu-ngo/Release-Engineering`**.
 
 ## 2. Coding & Scripting Standards
 
-### C# / `.NET 10` (`src/`, `tests/`)
-- File-scoped namespaces (`namespace ISLAMU.Release.Sealing;`).
-- `Nullable=enable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `AnalysisMode=Recommended`, `AllowUnsafeBlocks=false`.
+### C# / `.NET 10` (`src/Release.Cli/`, `tests/Release.Cli.Tests/`)
+- Solution format: [`Release.slnx`](../../Release.slnx) with file-scoped namespaces (`namespace Release.Cli.Sealing;`).
+- **One top-level type per file:** Every `.cs` file declares exactly one top-level class, record, interface, struct, or enum (mechanically enforced via Embedded-PDB inspection in `ArchitectureBoundaryTests`).
+- **Strict layer direction & isolation:** `Console`, `System.CommandLine`, and `Environment.Exit` stay inside `Program.cs` / `Commands/`; `HttpClient` stays inside `Toolchain/ToolchainDownloader.cs`; zero hardcoded consumer names or namespaces anywhere in `Release.Cli`.
+- `Nullable=enable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `AnalysisMode=Recommended`, `AllowUnsafeBlocks=false`, `EnableTrimAnalyzer=true`, `EnableSingleFileAnalyzer=true`, `EnableAotAnalyzer=true`, `JsonSerializerIsReflectionEnabledByDefault=false`.
 - Central Package Management (`Directory.Packages.props`) with committed `packages.lock.json` and `RestoreLockedMode=true` in CI.
-- Explicit XML `<summary>` doc comments on public CLI command types, contracts, and configuration models.
-- Immutable data contracts (`sealed record` / `IReadOnlyList<T>` / `IReadOnlyDictionary<TKey, TValue>`) for policies, diffs, and manifests.
+- Immutable strongly typed domain primitives and data contracts (`readonly record struct`, `sealed record`, `IReadOnlyList<T>`, `IReadOnlyDictionary<TKey, TValue>`) instead of stringly typed APIs.
 - Zero `#pragma warning disable`, zero `[SuppressMessage]` workarounds, and zero `ABOUTME:` headers.
 
 ### POSIX Bash & GitHub Actions (`actions/`, `.github/workflows/`, `eng/`)
@@ -33,11 +34,14 @@ Operational governance standards for **`islamu-ngo/Release-Engineering`**.
 
 ## 3. Commit & PR Taxonomy
 
-All commits and PR titles follow Conventional Commits (`type(scope): subject`):
+All commits and PR titles follow Conventional Commits (`type(scope): subject`), mechanically enforced by [`eng/release/policy/release-policy.yaml`](../../eng/release/policy/release-policy.yaml), [`eng/release/policy/scope-registry.yaml`](../../eng/release/policy/scope-registry.yaml), and [`.githooks/commit-msg`](../../.githooks/commit-msg):
 
-- **Allowed types:** `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`, `deps`
-- **Public platform scopes:** `cli`, `actions`, `workflows`, `manifests`, `differs`, `packaging`, `signing`, `trust`, `config`, `toolchain`
-- **Engineering scopes:** `ci`, `dependencies`, `architecture`, `documentation`, `release`, `testing`, `build`, `security`
+- **Release-visible types (`releaseVisibleTypes`):** `feat`, `fix`, `perf`, `revert`, `docs`
+- **Internal types (`internalTypes`):** `test`, `refactor`, `style`, `build`, `ci`, `chore`
+- **Public platform scopes (`publicScopes`):** `cli`, `differs`, `manifests`, `trust`, `actions`, `workflows`, `security`
+- **Engineering scopes (`engineeringScopes`):** `ci`, `dependencies`, `architecture`, `documentation`, `release`, `testing`, `build`
+- **Breaking signals:** `!` in the header or a `BREAKING CHANGE:` footer.
+- **Changelog omission:** Explicit `Changelog: skip` trailer paired with a non-empty `Changelog-Reason:` trailer.
 
 ---
 
