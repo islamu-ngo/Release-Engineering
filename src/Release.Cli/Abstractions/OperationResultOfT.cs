@@ -16,6 +16,12 @@ internal sealed record OperationResult<T>(
         ExitCodeCategory category = ExitCodeCategory.Rejected) =>
         new(false, default, diagnosticCode, message, (int)category);
 
+    public static OperationResult<T> FailFrom(OperationResult failed) =>
+        new(false, default, failed.DiagnosticCode, failed.Message, failed.ExitCode);
+
+    public static OperationResult<T> FailFrom<TSource>(OperationResult<TSource> failed) =>
+        new(false, default, failed.DiagnosticCode, failed.Message, failed.ExitCode);
+
     public OperationResult ToNonGeneric() =>
         IsSuccess
             ? OperationResult.Ok()
