@@ -1,0 +1,17 @@
+schemaVersion: 1
+publicScopes:
+  - cli
+  - differs
+  - manifests
+  - trust
+  - actions
+  - workflows
+  - security
+engineeringScopes:
+  - ci
+  - dependencies
+  - architecture
+  - documentation
+  - release
+  - testing
+  - build

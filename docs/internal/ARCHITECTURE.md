@@ -10,9 +10,9 @@
 
 ```text
 +-----------------------------------------------------------------------------+
-| LAYER 3: Consumer Repositories (Event, Configurator, SecretKit, ...)        |
-|  - .config/dotnet-tools.json  (pins islamu.release version)                 |
-|  - .githooks/commit-msg       (3-line local preflight hook)                 |
+| LAYER 3: Consumer Repositories (Release-Engineering, Event, Configurator)   |
+|  - .config/dotnet-tools.json  (pins ISLAMU.Release version)                 |
+|  - .githooks/commit-msg       (local preflight hook)                        |
 |  - eng/release/release.config.yaml + policy/*.yaml + trust/allowed-signers  |
 |  - .github/workflows/release.yml (~120-180 lines; owns ONLY product build)  |
 +------------------------------------+----------------------------------------+
@@ -31,47 +31,70 @@
                                      | invokes offline CLI + pinned binaries
                                      v
 +-----------------------------------------------------------------------------+
-| LAYER 1: Lean Governance CLI (ISLAMU.Release / `islamu-release`, ~4-5k LOC) |
-|  - Verified Binary Store (`toolchain.lock.json` SHA-256 verification)       |
-|  - Commit, Scope, Embargo & Optional Fragment Policy Engine                 |
-|  - Repo-Specific Contract Differs (.env.example, JSON Schema, EF, Store)    |
-|  - Single-Read TOCTOU-Free Artifact Sealer & Manifest Emitter               |
-|  - Offline Tag, OpenSSH Namespace Signature & Changelog Verifiers           |
+| LAYER 1: Lean Governance CLI (src/Release.Cli / `ISLAMU.Release`)           |
+|  - Security Primitives & Strict YAML Parser (`Primitives/`, `Yaml/`)        |
+|  - Verified 4-Tool Binary Store (`Toolchain/` + `toolchain.lock.json` v2)   |
+|  - Commit, Scope, Embargo & Optional Fragment Policy Engine (`Policy/`)     |
+|  - Config-Driven Contract Differs (`Differs/`: oasdiff + 4 ISLAMU differs)  |
+|  - Two-Tier Streaming TOCTOU-Free Sealer & Manifests (`Sealing/`)           |
+|  - Offline Tag, OpenSSH Namespace Signature & Changelog Verifiers (`Trust/`)|
+|  - Pure-DI System.CommandLine 2.0.0 GA Surface (`Commands/`, 12 commands)   |
 +------------------------------------+----------------------------------------+
                                      | delegates heavy lifting via SHA-256 pins
                                      v
 +-----------------------------------------------------------------------------+
 | ADOPTED PERMISSIVE OSS TOOLCHAIN (MIT / Apache-2.0)                         |
-|  git-cliff (2.14.2) | oasdiff | nFPM | MinVer (8.0.0) | Syft | Trivy        |
-|  cosign | actions/attest | actionlint | zizmor | OpenSSH                    |
+|  git-cliff (2.14.2) | oasdiff (1.44.0) | nFPM (2.49.2) | Syft (1.57.2)      |
+|  MinVer (8.0.0) | Trivy | cosign | actions/attest | actionlint | zizmor     |
 +-----------------------------------------------------------------------------+
 ```
 
 ---
 
-## 2. Layer 1: Lean `ISLAMU.Release` CLI Design
+## 2. Layer 1: Lean `Release.Cli` (`ISLAMU.Release`) Design
 
-Extracting Event's hardened release code while delegating commodity parsing/packaging to mature OSS binaries reduces custom C# from ~15,378 LOC down to a focused **~4,000–5,000 LOC** core divided into six clean modules under `src/ISLAMU.Release/`:
+The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src/Release.Cli/` (`Release.Cli.*` namespaces, NuGet PackageId `ISLAMU.Release`, command name `islamu-release`) and tests under `tests/Release.Cli.Tests/`.
 
-1. **`Configuration/`**: Strongly typed loader and validator for `eng/release/release.config.yaml`, `release-policy.yaml`, and `scope-registry.yaml`. Enforces strict schema validation, `\z`-anchored regex checks for slugs/namespaces (`^islamu\.[a-z0-9-]+\.release-checksums\z`), and path-traversal rejection.
-2. **`Toolchain/`**: Offline-verifiable binary resolver backed by `toolchain.lock.json`. Verifies exact SHA-256 hashes of `git-cliff`, `oasdiff`, `nfpm`, and `syft` before execution and blocks untrusted binaries or mutable URLs.
-3. **`Policy/`**: Conventional Commit parser (`preflight-commit`), scope classification (`publicScopes` vs. `engineeringScopes`), embargo keyword scanner, optional high-impact `CHG-*.yaml` fragment reader, and allowlisted zero-PII JSON context projector for `git-cliff --no-exec`.
-4. **`Differs/`**:
-   - **`OpenApiContractDiffer`**: Thin adapter invoking pinned `oasdiff diff --format json` (native OpenAPI 3.0/3.1 + JSON Schema 2020-12) and mapping breaking/additive classifications into normalized contract-diff records.
-   - **`.NET` & Repo-Specific Differs**: Focused differs for `.env.example` keys, JSON Schema files (`schemas/`), EF Core migration ledgers, and Configurator Definition Store catalogs — surfaces where no universal standalone OSS binary exists.
-5. **`Sealing/`**: Single-read `TOCTOU`-free file hasher and deterministic canonical JSON emitter producing:
-   - `SHA256SUMS` (sorted lexicographically by normalized POSIX relative path, LF endings)
-   - `release-artifact-manifest.v1.json` (top-level release descriptor binding version, tag object, commit SHA, and all emitted manifests)
-   - `release-images.v1.json` (present when `artifacts.images` is non-empty: immutable `@sha256:...` digests and exact registry URLs per image)
-   - `release-packages.v1.json` (present when `artifacts.packages` is non-empty: platform/RID, package kind, SHA-256 digest, byte size, and paired CycloneDX SBOM digest per archive/installer/WASM bundle)
-6. **`Trust/`**: Offline OpenSSH verifiers (`verify-release-tag` validating annotated tag objects + `allowed-signers` under `git`, `SshBlobSignatureVerifier` validating `SHA256SUMS.sig` under `trust.checksumNamespace`) and `sync-public-changelog --check` verifying bounded `<!-- BEGIN GENERATED RELEASES -->` updates offline.
+### Structural Architecture Gates (Enforced via IL & Embedded PDB Tests)
+
+`tests/Release.Cli.Tests/ArchitectureBoundaryTests.cs` inspects the compiled `Release.Cli.dll` IL and embedded PDBs on every test run to enforce:
+
+1. **Zero Hardcoded Consumer Strings (`REL-INV-001`):** No consumer repository names, image names, or foreign namespaces (`islamu.event.*`, `islamu.configurator.*`) appear in `Release.Cli.dll` UserString metadata.
+2. **Strict Layer Boundaries:** `Console`, `System.CommandLine`, and `Environment.Exit` are confined exclusively to `Release.Cli.Program` and `Release.Cli.Commands.*`; `HttpClient` is confined exclusively to `Release.Cli.Toolchain.ToolchainDownloader`.
+3. **Acyclic Layer Direction:** Lower layers never reference higher layers (`Abstractions` / `Primitives` / `Yaml` -> `Configuration` / `Toolchain` -> `Policy` / `Differs` / `Sealing` / `Trust` -> `Commands`).
+4. **Strict One-Top-Level-Type-Per-File Layout:** Every `.cs` file in `src/Release.Cli` declares exactly one top-level type (record, class, interface, struct, or enum).
+
+### Core Modules (`src/Release.Cli/`)
+
+1. **`Abstractions/`, `Primitives/`, `Yaml/`, `Serialization/`**:
+   - Strongly typed value objects (`SemVerVersion`, `GitOid`, `Sha256Digest`, `OpenSshNamespace`, `SafeRelativePath`, `ChangeId`, `DiagnosticCodes`, `OperationResult<T>`), path-traversal/symlink guards (`PathSafety`), strict fail-closed YAML parser (`StrictYamlParser`), and AOT/trim-safe source-generated `ReleaseJsonContext` (`JsonSerializerIsReflectionEnabledByDefault=false`).
+2. **`Configuration/`**:
+   - Strongly typed `ReleaseConfigLoader` for `eng/release/release.config.yaml` (`schemaVersion: 1`). Enforces strict allowed keys, `\A...\z`-anchored regex validation (`\Aislamu\.[a-z0-9-]+\.release-checksums\z`), symlink rejection, and zero defaults for consumer identity.
+3. **`Toolchain/`**:
+   - Offline-verifiable binary store backed by unified 4-tool `toolchain.lock.json` v2 (`git-cliff 2.14.2`, `oasdiff 1.44.0`, `nfpm 2.49.2`, `syft 1.57.2` across `linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`). Verifies archive SHA-256 before safe extraction and executable SHA-256 before atomic cache promotion and before every offline execution.
+4. **`Policy/`**:
+   - `ReleasePolicyLoader`, `CommitPolicyEvaluator` (`preflight-commit`, `preflight-range`), `ChangeIdPolicy` (`create-change`), `ContentSafetyScanner` (emails, tokens, private keys, embargo markers), `ReleaseInputValidator`, `ReleaseContextEvaluator`, `GitCliffConfigSynthesizer` (dynamically generates `cliff.toml` from `scope-registry.yaml` + neutral bundled Tera template), `GitCliffContextEnricher` (allowlisted zero-PII JSON projection), and `GitCliffRenderer` (strictly `--no-exec --offline`).
+5. **`Differs/`**:
+   - Config-driven `ContractDiffPipeline` supporting initial-release baselines (`baselineStatus: initial-release` vs `compared`).
+   - `OasDiffContractDiffer`: thin adapter invoking SHA-256-verified `oasdiff changelog --format json` (native OpenAPI 3.0/3.1 + JSON Schema 2020-12) with fail-closed exit-code handling (exit `0`/`1` valid diff; exit `102` / parse failure fails closed).
+   - Parameterized ISLAMU differs: `ConfigurationContractDiffer` (`.env.example`), `JsonSchemaContractDiffer` (JSON Schema 2020-12 files), `EfMigrationContractDiffer` (EF Core migrations), and `DefinitionStoreContractDiffer` (Configurator Definition Store manifests).
+6. **`Sealing/`**:
+   - `ReleaseImageManifestValidator` (`release-images.v1.json` for 0/1/N configured container images with immutable `@sha256:` digests across registries).
+   - `ReleasePackageManifestBuilder` (`release-packages.v1.json` streaming hashes for binary archives, `nFPM` Linux packages, WASM bundles, `.nupkg`, and paired `Syft` CycloneDX SBOMs).
+   - `ReleaseArtifactSealer`: two-tier streaming single-read `TOCTOU`-free sealer (`ArrayPool<byte>` + `IncrementalHash` + `FileShare.Read` + atomic output staging):
+     - Tier 1 (`Metadata`, <= 16 MiB) and Tier 2 (`BinaryPackage`, <= 1 GiB per file)
+     - Emits lexicographically sorted LF-terminated `SHA256SUMS` and canonical `release-artifact-manifest.v1.json`, rejecting symlinks, non-NFC filenames, traversal, extra unsealed files, ceiling breaches, and output clobber.
+7. **`Trust/`**:
+   - `GitRepositoryValidator`, `GitTagSignatureVerifier` (`verify-release-tag`: annotated tag object check + `git verify-tag --raw` OpenSSH signature verification against `allowed-signers`), `SshBlobSignatureVerifier` (`verify-checksums`: offline `SHA256SUMS` byte checks + `ssh-keygen -Y verify` strictly bound to `trust.checksumNamespace`), and `PublicChangelogSynchronizer` (`sync-public-changelog [--check]`).
+8. **`Commands/`**:
+   - Pure-DI `CliApplication` built on `System.CommandLine 2.0.0` GA wiring all 12 subcommands (`preflight-commit`, `preflight-range`, `create-change`, `ensure-tools`, `verify-tools`, `verify-release-tag`, `diff-contracts`, `build-package-manifest`, `prepare`, `seal-artifacts`, `verify-checksums`, `sync-public-changelog`) with deterministic exit codes (`0`, `1`, `2`, `64`).
 
 ### Dual Distribution Strategy
 
 Every release of `islamu-ngo/Release-Engineering` distributes `ISLAMU.Release` in two complementary forms:
 
 - **NuGet.org `.NET` Tool (`ISLAMU.Release`, command `islamu-release`):** Published via **NuGet Trusted Publishing (OIDC)** using `NuGet/login` (zero stored NuGet API keys). Chosen over GitHub Packages because NuGet.org allows **anonymous `dotnet tool restore`** for every developer and CI runner without requiring a personal access token.
-- **Self-Contained Single-File Binaries on GitHub Releases:** Built for `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64`, sealed in `SHA256SUMS`, signed with Cosign, and attested via `actions/attest` so any future non-`.NET` ISLAMU repository (such as documentation or web repos) can execute `islamu-release` with zero `.NET` SDK installed.
+- **Trimmed Self-Contained Single-File Binaries on GitHub Releases:** Built for `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64` (`PublishSingleFile=true`, `PublishTrimmed=true`, `JsonSerializerIsReflectionEnabledByDefault=false`), sealed in `SHA256SUMS`, signed with Cosign, and attested via `actions/attest` so any future non-`.NET` ISLAMU repository can execute `islamu-release` with zero `.NET` SDK installed.
 
 ---
 
@@ -85,14 +108,14 @@ Every release of `islamu-ngo/Release-Engineering` distributes `ISLAMU.Release` i
 5. `actions/append-contributors` — Model 2 email-free mutable contributor credit updater.
 
 ### Reusable Workflows (`.github/workflows/*`)
-1. `_container-build.yml` — Multi-arch Buildx build, digest-only publishing to GHCR (default) + optional variable-driven secondary mirror (`CONTAINER_REGISTRY` / `CONTAINER_REGISTRY_USER` / `CONTAINER_REGISTRY_PASSWORD`), Buildx SBOM, and `Trivy` CVE scan gate.
-2. `_workflow-security.yml` — `actionlint`, `zizmor`, 40-char Action SHA-pin audit, and Dockerfile `@sha256:` base-image audit.
+1. `_container-build.yml` — Multi-arch Buildx build, digest-only publishing to GHCR (default) + optional variable-driven secondary mirror (`CONTAINER_REGISTRY` / `CONTAINER_REGISTRY_USER` / `CONTAINER_REGISTRY_PASSWORD`), Buildx SBOM, and `Trivy` CVE scan gate (`contents: read` + `packages: write` only; never holds OIDC signing permissions per `ADR-003`).
+2. `_workflow-security.yml` — SHA-256-verified `actionlint`, SHA-pinned `zizmor`, 40-char Action SHA-pin audit across `.github/workflows/**` and `actions/**`, and Dockerfile `@sha256:` base-image audit.
 
 ---
 
 ## 4. Delivery Roadmap (Waves 1–4)
 
-1. **Wave 1 (Core CLI Extraction & Dogfooding):** Implement lean `src/ISLAMU.Release/` (~4–5k LOC), `tests/ISLAMU.Release.Tests/` (`TUnit` + adversarial + real-binary parity tests), `toolchain.lock.json`, and self-CI.
-2. **Wave 2 (Shared Actions, Workflows & `v0.1.0` Self-Release):** Implement the 5 Composite Actions and 2 reusable workflows, pass `actionlint` + `zizmor`, configure NuGet Trusted Publishing, and cut `v0.1.0` via self-dogfooding.
+1. **Wave 1 (`PR-CLI-CORE` — Active):** Implemented `Release.slnx`, `src/Release.Cli/`, `tests/Release.Cli.Tests/` (`TUnit` + `Verify.TUnit` snapshots + IL boundary gates + Worst Break adversarial & real-binary parity tests), unified 4-tool `toolchain.lock.json` v2, self-dogfooding `eng/release/`, and self-CI (`.github/workflows/ci.yml`).
+2. **Wave 2 (`PR-ACTIONS-AND-RELEASE` — Next):** Implement the 5 Composite Actions, 2 reusable workflows, POSIX supply-chain validators, `.github/workflows/release.yml`, configure NuGet Trusted Publishing, and cut `v0.1.0` via self-dogfooding.
 3. **Wave 3 (`ISLAMU Configurator` Migration):** Delete Configurator's ~28.8k LOC legacy pre-PR1 release theater, retire stale `CHG-*.yaml` backlog, adopt `ISLAMU.Release`, `MinVer`, `nFPM`, `Syft`, and a thin ~160-line `release.yml`.
 4. **Wave 4 (`ISLAMU Event` Cutover & Org Rollout):** Migrate `ISLAMU Event` from its in-repo `eng/release/ISLAMU.ReleaseEngineering` to `.config/dotnet-tools.json` + SHA-pinned Actions, then onboard remaining ISLAMU repos (`SecretKit`, `Control-Plane`, `PaaSKit`, etc.).

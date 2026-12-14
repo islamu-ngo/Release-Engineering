@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: "1"
+  MSBUILDDISABLENODEREUSE: "1"
+
+jobs:
+  build-and-test:
+    name: Build, Test, Format & Packaging Smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build Release.Cli and Release.Cli.Tests (Release, locked restore)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+          dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+
+      - name: Provision SHA-256-verified OSS tools (git-cliff, oasdiff)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff
+
+      - name: Run full TUnit test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
+
+      - name: Verify whitespace formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet format whitespace Release.slnx --verify-no-changes --no-restore
+
+      - name: Validate repository commit history against self-dogfooding policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
+
+      - name: Smoke test anonymous NuGet .NET Tool pack and local restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$SMOKE_DIR/nupkg" --verbosity minimal
+          mkdir -p "$SMOKE_DIR/tool"
+          (
+            cd "$SMOKE_DIR/tool"
+            dotnet new tool-manifest --output . >/dev/null
+            dotnet tool install ISLAMU.Release --prerelease --add-source "$SMOKE_DIR/nupkg"
+            dotnet tool run islamu-release -- --version
+            dotnet tool run islamu-release -- --help >/dev/null
+          )
+
+      - name: Smoke test trimmed self-contained single-file linux-x64 binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          dotnet publish src/Release.Cli/Release.Cli.csproj \
+            --configuration Release \
+            -r linux-x64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:PublishTrimmed=true \
+            -p:PackAsTool=false \
+            -m:1 \
+            -nr:false \
+            --output "$SMOKE_DIR/singlefile" \
+            --verbosity minimal
+          "$SMOKE_DIR/singlefile/Release.Cli" --version
+          printf 'feat(cli): verify trimmed single-file binary\n' > "$SMOKE_DIR/commit.msg"
+          "$SMOKE_DIR/singlefile/Release.Cli" preflight-commit "$SMOKE_DIR/commit.msg"
+          "$SMOKE_DIR/singlefile/Release.Cli" verify-tools --tools git-cliff,oasdiff

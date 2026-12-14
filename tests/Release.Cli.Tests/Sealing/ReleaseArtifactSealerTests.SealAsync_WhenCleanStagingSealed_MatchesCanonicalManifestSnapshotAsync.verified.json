@@ -1,0 +1,51 @@
+﻿{
+  "schemaVersion": 1,
+  "repositorySlug": "islamu-ngo/sample-cli",
+  "version": "0.1.0",
+  "tagName": "v0.1.0",
+  "commitOid": "9d1588801234567890abcdef1234567890abcdef",
+  "artifacts": [
+    {
+      "fileName": "contract-diff.v1.json",
+      "tier": "metadata",
+      "sha256": "80f3d90666804a9335821cdb40782458835ffedaef33088bd1dc5eb3ef85ce61",
+      "sizeBytes": 20
+    },
+    {
+      "fileName": "release-context.v1.json",
+      "tier": "metadata",
+      "sha256": "80f3d90666804a9335821cdb40782458835ffedaef33088bd1dc5eb3ef85ce61",
+      "sizeBytes": 20
+    },
+    {
+      "fileName": "release-notes.md",
+      "tier": "metadata",
+      "sha256": "536806a440f39a5b858706083400c274d8b79e7b4854ec30c955daf9166457c5",
+      "sizeBytes": 16
+    },
+    {
+      "fileName": "release-packages.v1.json",
+      "tier": "metadata",
+      "sha256": "e283e6477f75d88c352b68ea28aee6712ad11814050d12e2c11c6e086c2ff950",
+      "sizeBytes": 626
+    },
+    {
+      "fileName": "release-rendering-context.v1.json",
+      "tier": "metadata",
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "sizeBytes": 3
+    },
+    {
+      "fileName": "sample-cli-0.1.0-linux-x64.tar.gz",
+      "tier": "binary",
+      "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      "sizeBytes": 5
+    },
+    {
+      "fileName": "sample-cli-0.1.0-linux-x64.tar.gz.cdx.json",
+      "tier": "metadata",
+      "sha256": "e3a851f1fa2cdc51abe1e2b9403fe108efeb7547bd9c1878fcbf4750ace837ed",
+      "sizeBytes": 26
+    }
+  ]
+}

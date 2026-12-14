@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Release.Cli</AssemblyName>
+    <RootNamespace>Release.Cli</RootNamespace>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>islamu-release</ToolCommandName>
+    <PackageId>ISLAMU.Release</PackageId>
+    <Description>Offline-first release governance, contract diffing, artifact sealing, and OpenSSH verification CLI for ISLAMU repositories.</Description>
+    <PackageTags>islamu;release-engineering;supply-chain;sigstore;slsa;cli</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <DebugType>embedded</DebugType>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!--
+    Standalone RID-specific self-contained single-file publishes resolve platform runtime packs
+    outside the RID-agnostic dotnet-tool lock file without mutating packages.lock.json.
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(PackAsTool)' == 'false'">
+    <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MinVer" PrivateAssets="all" />
+    <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
+    <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Release.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

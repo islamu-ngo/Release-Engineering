@@ -8,10 +8,11 @@ A 5-minute mental model for contributing to **`islamu-ngo/Release-Engineering`**
 
 Think of this repository as a **cryptographically verified release engine with zero product-specific knowledge**:
 
-- **`src/ISLAMU.Release/`** (Layer 1, planned Wave 1) is a lean `.NET 10` CLI (`islamu-release`) that reads a consumer repo's `eng/release/release.config.yaml` and runs offline governance, contract diffing, `git-cliff` note rendering, deterministic single-read sealing, and OpenSSH verification.
-- **`actions/*`** (Layer 2, planned Wave 2) are five SHA-pinned GitHub Composite Actions that wire `islamu-release`, `cosign`, and `actions/attest` directly inside a consumer repo's job so Fulcio binds OIDC certificates to the consumer repo's own identity.
-- **`.github/workflows/_*.yml`** (Layer 2, planned Wave 2) are reusable workflows for multi-arch container builds (`_container-build.yml`) and workflow security auditing (`_workflow-security.yml`).
-- **`eng/release/`** is this repository's **own** consumer configuration — `Release-Engineering` dogfoods its own CLI and trust model when cutting `vX.Y.Z` releases of itself!
+- **`src/Release.Cli/`** (Layer 1, active — NuGet PackageId `ISLAMU.Release`, command `islamu-release`) is a lean `.NET 10` CLI bound by [`Release.slnx`](../../Release.slnx) that reads a consumer repo's `eng/release/release.config.yaml` and runs offline governance, contract diffing, `git-cliff` note rendering, deterministic two-tier streaming sealing, and OpenSSH verification.
+- **`tests/Release.Cli.Tests/`** (active) enforces behavioral contracts, IL/Embedded-PDB architecture boundaries (1-type-per-file, acyclic layer direction, zero consumer hardcoding), `Verify.TUnit` snapshots, Worst Break adversarial invariants, and real-binary parity (`git-cliff`, `oasdiff`, `git`, `ssh-keygen -Y`).
+- **`actions/*`** (Layer 2, planned `PR-ACTIONS-AND-RELEASE`) are five SHA-pinned GitHub Composite Actions that wire `islamu-release`, `cosign`, and `actions/attest` directly inside a consumer repo's job so Fulcio binds OIDC certificates to the consumer repo's own identity.
+- **`.github/workflows/_*.yml`** (Layer 2, planned `PR-ACTIONS-AND-RELEASE`) are reusable workflows for multi-arch container builds (`_container-build.yml`) and workflow security auditing (`_workflow-security.yml`).
+- **`eng/release/`** is this repository's **own** consumer configuration — `Release-Engineering` dogfoods its own CLI and trust model when validating commits and cutting `vX.Y.Z` releases of itself.
 
 ---
 
@@ -20,7 +21,7 @@ Think of this repository as a **cryptographically verified release engine with z
 - **`.NET 10` SDK** matching [`global.json`](../../global.json) (`10.0.404`).
 - **Git** (`>= 2.34` for OpenSSH `gpg.format=ssh` tag signing and verification).
 - **OpenSSH** (`ssh-keygen -Y` support for offline `SHA256SUMS.sig` verification).
-- **Workflow linters** (when editing `.github/` or `actions/`): `actionlint` and `zizmor`.
+- **Workflow linters** (when editing `.github/` or `actions/`): `actionlint` (`1.7.12`) and `zizmor` (`1.33.1`).
 
 ---
 
@@ -38,25 +39,45 @@ export TMPDIR="$HOME/.cache/agent-tmp" ISLAMU_EXECUTION_PROFILE=constrained \
 mkdir -p "$TMPDIR"
 ```
 
-### Targeted Build, Test & Format (Wave 1+)
+### Targeted Build, Test, Tool Provisioning & Format
+
+Never run `.NET` builds or test suites in parallel. Always build one project at a time in `Release` mode:
 
 ```bash
-# Build single project in Release mode (TreatWarningsAsErrors=true)
-dotnet build src/ISLAMU.Release/ISLAMU.Release.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+# Build CLI and test project serially in Release mode (TreatWarningsAsErrors=true)
+dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 
-# Run TUnit test suite (or filter a single test class)
-dotnet test --project tests/ISLAMU.Release.Tests/ISLAMU.Release.Tests.csproj --configuration Release --verbosity quiet
-dotnet test --project tests/ISLAMU.Release.Tests/ISLAMU.Release.Tests.csproj --configuration Release --no-build -- --treenode-filter "/*/*/*<TestClass>/*"
+# Provision SHA-256-verified pinned OSS tools (git-cliff 2.14.2, oasdiff 1.44.0) for real-binary parity tests
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
 
-# Check formatting against .editorconfig
-dotnet format whitespace --verify-no-changes
+# Run full TUnit test suite (or filter a single test class)
+dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
+dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter "/*/*/*<TestClass>/*"
+
+# Verify formatting against .editorconfig
+dotnet format whitespace Release.slnx --verify-no-changes --no-restore
+
+# Validate repository commits against self-dogfooding policy
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
 ```
 
-### Workflow & Action Linting (Wave 2+)
+### Dual Packaging Verification (NuGet Tool + Trimmed Single-File Binary)
+
+```bash
+# Pack NuGet .NET tool (ISLAMU.Release.*.nupkg)
+dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$TMPDIR/nupkg"
+
+# Publish trimmed self-contained single-file linux-x64 binary (does not touch packages.lock.json)
+dotnet publish src/Release.Cli/Release.Cli.csproj --configuration Release -r linux-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:PublishTrimmed=true -p:PackAsTool=false -m:1 -nr:false --output "$TMPDIR/singlefile"
+```
+
+### Workflow & Action Linting
 
 ```bash
 actionlint
-zizmor .github/workflows actions
+zizmor --offline --pedantic .github/workflows
 ```
 
 ### Documentation Verification
@@ -64,14 +85,16 @@ zizmor .github/workflows actions
 When editing `docs/`, `README.md`, `CONTRIBUTING.md`, or `dev/`:
 - Confirm every relative link resolves to an existing file.
 - Verify `git diff --check` reports zero trailing whitespace or conflict markers.
-- Confirm dual-track parity between `docs/public/` and `docs/internal/` per [`DOCUMENTATION_ARCHITECTURE.md`](DOCUMENTATION_ARCHITECTURE.md).
+- Confirm zero `ABOUTME:` headers exist and dual-track parity between `docs/public/` and `docs/internal/` holds per [`DOCUMENTATION_ARCHITECTURE.md`](DOCUMENTATION_ARCHITECTURE.md).
 
 ---
 
 ## 4. Self-Dogfooding Rule
 
-Every capability added to `ISLAMU.Release` or `actions/*` should be exercised by `Release-Engineering` itself before downstream consumer repositories (`Configurator`, `Event`) adopt it:
+Every capability added to `Release.Cli` (`ISLAMU.Release`) or `actions/*` is exercised by `Release-Engineering` itself before downstream consumer repositories (`Configurator`, `Event`) adopt it:
 
-- `Release-Engineering` validates its own commits with `islamu-release preflight-commit`.
+- `Release-Engineering` validates its own commits with `.githooks/commit-msg` and `islamu-release preflight-commit` / `preflight-range`.
+- `prepare` reads release inputs once and checks `--version` against `release.yaml`. `ReleaseRange` resolves `HEAD` and the previous tag's commit (or the required initial `baseCommitOid`) once. An explicit base that disagrees with the tag fails with `git_tag_target_mismatch`. The same commit IDs drive the policy range, contract diff and release context.
+- `CommitPolicyEvaluator` applies the same checks to preflight and preparation. It rejects embargo markers and detected secrets even in omitted commits, requires a reason for explicit skips, and rejects email addresses in public or breaking prose. Git co-author attribution stays out of the rendering context.
 - `Release-Engineering` seals its own NuGet `.nupkg` and self-contained single-file binaries in `release-packages.v1.json` and `SHA256SUMS`.
 - `Release-Engineering` signs its own tags and `SHA256SUMS.sig` under `eng/release/trust/allowed-signers` (`islamu.release-engineering.release-checksums`).

@@ -1,146 +1,201 @@
 # Configuration Reference
 
-Every consumer repository declares its release surface in **`eng/release/release.config.yaml`**, its commit governance in **`eng/release/policy/`**, and its offline operator trust root in **`eng/release/trust/`**. No product-specific constants live inside `ISLAMU.Release`.
+Every consumer repository declares its release surface in **`eng/release/release.config.yaml`**, its commit governance in **`eng/release/policy/`**, its SHA-256 external tool lock in **`eng/release/toolchain.lock.json`** (or relies on the bundled lock embedded inside `Release.Cli`), and its offline operator trust root in **`eng/release/trust/`**. No product-specific constants live inside `ISLAMU.Release` (`Release.Cli`).
+
+`ReleaseConfigLoader` parses YAML strictly: unknown keys, duplicate keys, YAML anchors/aliases, merge keys (`<<`), symlinks, and path traversal segments (`..`) fail closed immediately.
 
 ---
 
 ## 1. `eng/release/release.config.yaml`
 
-Top-level declarative manifest describing how `ISLAMU.Release` prepares, diffs, seals, and verifies releases for a single repository.
+Top-level declarative manifest describing how `islamu-release` validates commits, diffs contracts, prepares 3-persona release notes, seals deliverables, and verifies offline trust roots for a single repository.
 
-### Schema Overview
+### Schema Overview (`schemaVersion: 1`)
 
-| Key | Required | Description |
-|---|---|---|
-| `schemaVersion` | Yes | Currently `"1"`. |
-| `product.name` | Yes | Human-readable product name used in release note headings (e.g., `"ISLAMU Event"`). |
-| `product.slug` | Yes | Lowercase repository slug used in manifest IDs and validation (e.g., `"event"`, `"configurator"`). |
-| `product.repository` | Yes | Canonical `owner/repo` identifier (e.g., `"islamu-ngo/Event"`). |
-| `trust.allowedSignersPath` | Yes | Path to the OpenSSH `allowed-signers` file (default: `"eng/release/trust/allowed-signers"`). |
-| `trust.checksumNamespace` | Yes | Domain-separated OpenSSH blob-signing namespace in hierarchical dot format: `islamu.<repo>.release-checksums`. |
-| `changelog.publicPath` | Yes | Path to the entries-only public changelog ledger (default: `"docs/public/changelog/README.md"`). |
-| `changelog.archiveRoot` | Yes | Path for immutable per-version sealed release archives (default: `"docs/internal/releases"`). |
-| `changelog.cliffConfigPath` | No | Optional custom `cliff.toml` override; defaults to the built-in 3-persona template bundled in `ISLAMU.Release`. |
-| `artifacts.images` | No | List of OCI container image definitions sealed into `release-images.v1.json`. Leave `[]` for non-container repos. |
-| `artifacts.packages` | No | List of binary archive, WASM bundle, Linux native package (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), or NuGet package patterns sealed into `release-packages.v1.json`. |
-| `artifacts.sbom.binaryTool` | No | `"syft"` (default when `packages` is non-empty) or `"none"`. Generates CycloneDX JSON SBOMs offline for binary directories/archives. |
-| `differs` | No | Ordered list of enabled contract differs: `openapi` (delegated to pinned `oasdiff`), `env-example`, `json-schemas`, `ef-migrations`, `definition-store`. |
-| `fragments.directory` | No | Optional path for high-impact release fragments (`CHG-*.yaml`) when manual upgrade/migration commentary is needed. |
+| Key | Required | Type / Values | Description |
+|---|---|---|---|
+| `schemaVersion` | Yes | Integer (`1`) | Strict schema version accepted by `ReleaseConfigLoader`. |
+| `repository.slug` | Yes | `<owner>/<repo>` | Canonical repository identifier (e.g., `islamu-ngo/Release-Engineering`, `islamu-ngo/Event`). |
+| `repository.displayName` | Yes | Non-empty string | Human-readable display name rendered in release note headings and manifests (e.g., `ISLAMU Event`). |
+| `repository.defaultBranch` | Yes | Non-empty string | Default integration branch name (e.g., `main` or `develop`). |
+| `repository.publicationBase` | Yes | `https://...` URL | Base HTTPS URL used for linking published release documentation and archives. |
+| `trust.allowedSignersPath` | Yes | Safe relative path | Path to the OpenSSH `allowed-signers` file (typically `eng/release/trust/allowed-signers`). |
+| `trust.checksumNamespace` | Yes | `\Aislamu\.[a-z0-9-]+\.release-checksums\z` | Domain-separated OpenSSH blob-signing namespace preventing cross-repository signature replay. |
+| `policy.releasePolicyPath` | Yes | Safe relative path | Path to `release-policy.yaml` governing commit types, breaking signals, skip trailers, and embargo keywords. |
+| `policy.scopeRegistryPath` | Yes | Safe relative path | Path to `scope-registry.yaml` partitioning allowed scopes into `publicScopes` and `engineeringScopes`. |
+| `policy.toolchainLockPath` | No | Safe relative path or `null` | Optional repository override for `toolchain.lock.json` v2; defaults to the embedded lock inside `Release.Cli`. |
+| `policy.cliffConfigPath` | No | Safe relative path or `null` | Optional custom `cliff.toml` override; defaults to dynamic synthesis from the bundled neutral 3-persona template. |
+| `deliverables.images` | No | List of lowercase IDs (`[a-z0-9][a-z0-9-]*`) | Container image identifiers validated in `release-images.v1.json` (e.g., `[api, blazor, standalone, migration]`). Leave `[]` for non-container repositories. |
+| `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |
+| `contracts.differs` | No | List of differ entries | Ordered contract differs executed by `diff-contracts` and `prepare`. Allowed `kind` values: `oasdiff`, `configuration`, `json-schemas`, `ef-migrations`, `definition-store`. Each entry accepts `kind`, optional `paths` (list), `path`, `root`, and `baselineArchiveFile`. |
+| `changelog.publicPage` | Yes | Safe relative path | Entries-only public changelog ledger containing bounded `<!-- BEGIN GENERATED RELEASES -->` ... `<!-- END GENERATED RELEASES -->` markers. |
+| `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. |
+| `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
 
 ---
 
-### Example A: Container-First Multi-Service Platform (`ISLAMU Event`)
+### Example A: Self-Dogfooding CLI Repository (`islamu-ngo/Release-Engineering`)
 
 ```yaml
-schemaVersion: "1"
-
-product:
-  name: "ISLAMU Event"
-  slug: "event"
-  repository: "islamu-ngo/Event"
-
+schemaVersion: 1
+repository:
+  slug: islamu-ngo/Release-Engineering
+  displayName: ISLAMU Release Engineering
+  defaultBranch: main
+  publicationBase: https://github.com/islamu-ngo/Release-Engineering/blob/
 trust:
-  allowedSignersPath: "eng/release/trust/allowed-signers"
-  checksumNamespace: "islamu.event.release-checksums"
-
+  allowedSignersPath: eng/release/trust/allowed-signers
+  checksumNamespace: islamu.release-engineering.release-checksums
+policy:
+  releasePolicyPath: eng/release/policy/release-policy.yaml
+  scopeRegistryPath: eng/release/policy/scope-registry.yaml
+  toolchainLockPath: eng/release/toolchain.lock.json
+  cliffConfigPath: null
+deliverables:
+  images: []
+  packages:
+    - id: cli-linux-x64
+      surface: cli
+      rid: linux-x64
+      format: tar.gz
+      sbom: cyclonedx-json
+    - id: cli-linux-arm64
+      surface: cli
+      rid: linux-arm64
+      format: tar.gz
+      sbom: cyclonedx-json
+    - id: cli-osx-arm64
+      surface: cli
+      rid: osx-arm64
+      format: tar.gz
+      sbom: cyclonedx-json
+    - id: cli-win-x64
+      surface: cli
+      rid: win-x64
+      format: zip
+      sbom: cyclonedx-json
+    - id: nuget-tool
+      surface: nuget
+      rid: any
+      format: nupkg
+      sbom: none
+contracts:
+  differs: []
 changelog:
-  publicPath: "docs/public/changelog/README.md"
-  archiveRoot: "docs/internal/releases"
-
-artifacts:
-  images:
-    - id: "api"
-      nameSuffix: "islamu-event-api"
-      dockerfile: "src/Explore.API/Dockerfile"
-      platforms: ["linux/amd64", "linux/arm64"]
-    - id: "blazor"
-      nameSuffix: "islamu-event-blazor"
-      dockerfile: "src/Explore.Blazor/Dockerfile"
-      platforms: ["linux/amd64", "linux/arm64"]
-    - id: "standalone"
-      nameSuffix: "islamu-event-standalone"
-      dockerfile: "src/Event.Standalone/Dockerfile"
-      platforms: ["linux/amd64", "linux/arm64"]
-    - id: "migration"
-      nameSuffix: "islamu-event-migration"
-      dockerfile: "src/Explore.MigrationRunner/Dockerfile"
-      platforms: ["linux/amd64", "linux/arm64"]
-  packages: []
-
-differs:
-  - kind: "openapi"
-    tool: "oasdiff"
-    currentSpec: "artifacts/openapi/current.json"
-    baselineArchiveFile: "openapi-baseline.json"
-  - kind: "env-example"
-    path: ".env.example"
-  - kind: "ef-migrations"
-    root: "src"
+  publicPage: docs/public/changelog/README.md
+  manifestPath: docs/public/changelog/publication-manifest.v1.json
+  archiveRoot: docs/internal/releases
 ```
 
 ---
 
-### Example B: Multi-Target Binary, Desktop, Linux Package & Browser Utility (`ISLAMU Configurator`)
+### Example B: Container-First Multi-Service Platform (`ISLAMU Event`)
 
 ```yaml
-schemaVersion: "1"
-
-product:
-  name: "ISLAMU Configurator"
-  slug: "configurator"
-  repository: "islamu-ngo/Configurator"
-
+schemaVersion: 1
+repository:
+  slug: islamu-ngo/Event
+  displayName: ISLAMU Event
+  defaultBranch: main
+  publicationBase: https://github.com/islamu-ngo/Event/blob/
 trust:
-  allowedSignersPath: "eng/release/trust/allowed-signers"
-  checksumNamespace: "islamu.configurator.release-checksums"
-
-changelog:
-  publicPath: "docs/public/changelog/README.md"
-  archiveRoot: "docs/internal/releases"
-
-artifacts:
+  allowedSignersPath: eng/release/trust/allowed-signers
+  checksumNamespace: islamu.event.release-checksums
+policy:
+  releasePolicyPath: eng/release/policy/release-policy.yaml
+  scopeRegistryPath: eng/release/policy/scope-registry.yaml
+  toolchainLockPath: eng/release/toolchain.lock.json
+  cliffConfigPath: null
+deliverables:
   images:
-    - id: "browser"
-      nameSuffix: "islamu-configurator-browser"
-      dockerfile: "src/Configurator.Browser/Dockerfile"
-      platforms: ["linux/amd64", "linux/arm64"]
-  packages:
-    - id: "cli"
-      glob: "dist/islamu-configurator-cli-*.{tar.gz,zip}"
-      kind: "archive"
-    - id: "terminal"
-      glob: "dist/islamu-configurator-terminal-*.{tar.gz,zip}"
-      kind: "archive"
-    - id: "desktop"
-      glob: "dist/islamu-configurator-desktop-*.{tar.gz,zip,pkg.tar.zst,deb,rpm}"
-      kind: "native-package"
-    - id: "browser-wasm"
-      glob: "dist/islamu-configurator-browser-wasm-*.tar.gz"
-      kind: "static-bundle"
-  sbom:
-    binaryTool: "syft"
-    format: "cyclonedx-json"
+    - api
+    - blazor
+    - standalone
+    - migration
+  packages: []
+contracts:
+  differs:
+    - kind: oasdiff
+      path: artifacts/openapi/current.json
+      baselineArchiveFile: openapi-baseline.json
+    - kind: configuration
+      path: .env.example
+    - kind: ef-migrations
+      root: src
+changelog:
+  publicPage: docs/public/changelog/README.md
+  manifestPath: docs/public/changelog/publication-manifest.v1.json
+  archiveRoot: docs/internal/releases
+```
 
-differs:
-  - kind: "json-schemas"
-    directory: "schemas"
-  - kind: "definition-store"
-    directory: "store"
+---
+
+### Example C: Multi-Target Binary, Desktop, Linux Package & Browser Utility (`ISLAMU Configurator`)
+
+```yaml
+schemaVersion: 1
+repository:
+  slug: islamu-ngo/Configurator
+  displayName: ISLAMU Configurator
+  defaultBranch: main
+  publicationBase: https://github.com/islamu-ngo/Configurator/blob/
+trust:
+  allowedSignersPath: eng/release/trust/allowed-signers
+  checksumNamespace: islamu.configurator.release-checksums
+policy:
+  releasePolicyPath: eng/release/policy/release-policy.yaml
+  scopeRegistryPath: eng/release/policy/scope-registry.yaml
+  toolchainLockPath: eng/release/toolchain.lock.json
+  cliffConfigPath: null
+deliverables:
+  images:
+    - browser
+  packages:
+    - id: cli-linux-x64
+      surface: cli
+      rid: linux-x64
+      format: tar.gz
+      sbom: cyclonedx-json
+      filePattern: islamu-configurator-cli-linux-x64.tar.gz
+    - id: desktop-linux-deb
+      surface: desktop
+      rid: linux-x64
+      format: deb
+      sbom: cyclonedx-json
+      filePattern: islamu-configurator-desktop-linux-x64.deb
+    - id: browser-wasm
+      surface: browser
+      rid: wasm
+      format: tar.gz
+      sbom: cyclonedx-json
+      filePattern: islamu-configurator-browser-wasm.tar.gz
+contracts:
+  differs:
+    - kind: json-schemas
+      root: schemas
+    - kind: definition-store
+      root: store
+changelog:
+  publicPage: docs/public/changelog/README.md
+  manifestPath: docs/public/changelog/publication-manifest.v1.json
+  archiveRoot: docs/internal/releases
 ```
 
 ---
 
 ## 2. `eng/release/policy/scope-registry.yaml`
 
-Controls which Conventional Commit scopes are accepted by `.githooks/commit-msg` and how `git-cliff` routes entries across User, Operator, and Developer release note sections:
+Controls which Conventional Commit scopes are accepted by `.githooks/commit-msg` (`preflight-commit` / `preflight-range`) and how `GitCliffConfigSynthesizer` routes entries across User, Operator, and Developer release note sections:
 
 ```yaml
-schemaVersion: "1"
+schemaVersion: 1
 publicScopes:
   - cli
-  - desktop
-  - browser
-  - self-hosting
+  - differs
+  - manifests
+  - trust
+  - actions
+  - workflows
   - security
 engineeringScopes:
   - ci
@@ -152,31 +207,68 @@ engineeringScopes:
   - build
 ```
 
-- Commits with a scope outside both lists fail `preflight-commit` immediately.
-- `publicScopes` surface in Operator and User notes; `engineeringScopes` surface in Developer notes.
+- Commits with a scope outside both lists fail `preflight-commit` and `preflight-range` immediately.
+- `publicScopes` and `engineeringScopes` must be disjoint.
+- `publicScopes` surface in Operator and User notes (for release-visible commit types); `engineeringScopes` route to Developer notes.
 
 ---
 
 ## 3. `eng/release/policy/release-policy.yaml`
 
-Governs SemVer enforcement, embargo checks, and optional high-impact fragment rules:
+Governs Conventional Commit types, breaking-change rules, skip trailers, message byte limits, and embargo keyword rejection:
 
 ```yaml
-schemaVersion: "1"
-tagPrefix: "v"
-requireSignedAnnotatedTags: true
-forbidEmailAddressesInNotes: true
-embargo:
-  forbidKeywords: ["EMBARGOED", "DO-NOT-PUBLISH"]
-fragments:
-  mode: "optional-high-impact" # Commits drive routine notes; CHG-*.yaml used only for breaking upgrades or security advisories
+schemaVersion: 1
+maximumCommitMessageBytes: 8192
+releaseVisibleTypes:
+  - feat
+  - fix
+  - perf
+  - revert
+  - docs
+internalTypes:
+  - test
+  - refactor
+  - style
+  - build
+  - ci
+  - chore
+requiredBreakingSignals:
+  bang: true
+  footer: BREAKING CHANGE
+skipTrailer: Changelog
+skipValue: skip
+skipReasonTrailer: Changelog-Reason
+embargoKeywords:
+  - EMBARGOED
+  - DO-NOT-PUBLISH
+  - CONFIDENTIAL-ADVISORY
 ```
+
+- `releaseVisibleTypes` and `internalTypes` must be disjoint.
+- Any commit carrying `Changelog: skip` must also provide a non-empty `Changelog-Reason:` trailer.
+- `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. `prepare` checks the summary, impact entries, and change fragment prose separately (`IVSD-M003`).
+
+### Choosing the release range for `prepare`
+
+`--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, set `previousPublishedTag` to the previous release tag, for example `v0.1.0`. The CLI uses that local tag's target commit. If you also supply `baseCommitOid`, it must match the target.
+
+The range excludes the base commit and includes the commit at `HEAD`. A missing tag, conflicting base, or mismatched version stops preparation before it writes artifacts.
 
 ---
 
-## 4. Linux Native Packaging via `nFPM` (`eng/packaging/nfpm.yaml`)
+## 4. `eng/release/toolchain.lock.json` (Schema v2)
 
-For repositories shipping Linux native binaries (such as `ISLAMU Configurator` Desktop or CLI), define one declarative `nfpm.yaml` instead of maintaining distro-specific `PKGBUILD` or `dpkg-deb` shell scripts. Running `nFPM` on standard `ubuntu-24.04` runners outputs Arch Linux `.pkg.tar.zst`, Debian/Ubuntu `.deb`, Fedora `.rpm`, and Alpine `.apk` packages deterministically:
+Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft`) across `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64` with immutable HTTPS download URLs, exact archive SHA-256 digests, and exact extracted executable SHA-256 digests.
+
+- `islamu-release ensure-tools --tools git-cliff,oasdiff` downloads archives over TLS, verifies archive SHA-256 before extraction, prevents Zip Slip / symlink archive escapes, verifies the extracted executable's SHA-256 before promoting it atomically into the tool cache, and fails closed on any mismatch.
+- `islamu-release verify-tools` verifies cached binaries 100% offline with zero network access.
+
+---
+
+## 5. Linux Native Packaging via `nFPM` (`eng/packaging/nfpm.yaml`)
+
+For repositories shipping Linux native binaries (such as `ISLAMU Configurator` Desktop or CLI), define one declarative `nfpm.yaml` instead of maintaining distro-specific `PKGBUILD` or `dpkg-deb` shell scripts. Running SHA-256-verified `nFPM` on standard `ubuntu-24.04` runners outputs Arch Linux `.pkg.tar.zst`, Debian/Ubuntu `.deb`, Fedora `.rpm`, and Alpine `.apk` packages deterministically:
 
 ```yaml
 name: "islamu-configurator"
@@ -194,4 +286,4 @@ contents:
       mode: 0755
 ```
 
-Every emitted package is automatically hashed into `release-packages.v1.json`, scanned for SBOM metadata with `Syft`, sealed in `SHA256SUMS`, signed with Cosign, and attested with `actions/attest`.
+Every emitted package is hashed into `release-packages.v1.json` via `build-package-manifest`, paired with its offline `Syft` CycloneDX SBOM, sealed in a single streaming pass into `SHA256SUMS` via `seal-artifacts`, signed with Cosign, and attested with `actions/attest`.

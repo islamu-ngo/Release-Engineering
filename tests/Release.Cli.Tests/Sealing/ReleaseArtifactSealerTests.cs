@@ -1,0 +1,267 @@
+using System.Text;
+using System.Text.Json;
+using Release.Cli.Abstractions;
+using Release.Cli.Configuration.Models;
+using Release.Cli.Primitives;
+using Release.Cli.Sealing;
+using Release.Cli.Sealing.Models;
+using Release.Cli.Serialization;
+using Release.Cli.Tests.Infrastructure;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+using static VerifyTUnit.Verifier;
+
+namespace Release.Cli.Tests.Sealing;
+
+public sealed class ReleaseArtifactSealerTests
+{
+    private const string SampleCommit = "9d1588801234567890abcdef1234567890abcdef";
+    private const int LargeBinaryBytes = (17 * 1024 * 1024) + 123;
+
+    [Test]
+    public async Task SealAsync_WorstBreak2_StreamsLargeBinaryOver16MiBAndVerifiesRoundTripAsync()
+    {
+        string tempRoot = CreateTempDirectory();
+        string stageDir = Path.Combine(tempRoot, "stage");
+        string outputDir = Path.Combine(tempRoot, "sealed");
+        Directory.CreateDirectory(stageDir);
+
+        try
+        {
+            ReleaseConfig config = CreateHybridConfig();
+            string largePkgPath = Path.Combine(stageDir, "sample-desktop-0.1.0-linux-x64.tar.gz");
+            await WriteDeterministicLargeFileAsync(largePkgPath, LargeBinaryBytes);
+            await File.WriteAllTextAsync(Path.Combine(stageDir, "sample-desktop-0.1.0-linux-x64.tar.gz.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}");
+
+            ReleasePackageManifestBuilder pkgBuilder = new(config.Deliverables);
+            OperationResult<ReleasePackageManifestDocument> pkgManifest = await pkgBuilder.BuildAsync(
+                stageDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit));
+            await Assert.That(pkgManifest.IsSuccess).IsTrue();
+
+            await WriteRequiredMetadataFilesAsync(stageDir, pkgManifest.Value!, includeImages: true);
+
+            ReleaseArtifactSealer sealer = new(config);
+            OperationResult<SealedReleaseOutcome> sealedOutcome = await sealer.SealAsync(
+                stageDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit),
+                outputDir);
+
+            await Assert.That(sealedOutcome.IsSuccess).IsTrue();
+            await Assert.That(sealedOutcome.Value!.Sha256SumsContent.Contains("\r\n", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(sealedOutcome.Value.Manifest.Artifacts.Any(a =>
+                a.FileName == "sample-desktop-0.1.0-linux-x64.tar.gz"
+                && a.Tier == "binary"
+                && a.SizeBytes == LargeBinaryBytes)).IsTrue();
+
+            OperationResult<ReleaseArtifactManifestDocument> verified = await sealer.VerifySealedDirectoryAsync(
+                outputDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit));
+            await Assert.That(verified.IsSuccess).IsTrue();
+
+            // Verify existing output clobber fails closed.
+            OperationResult<SealedReleaseOutcome> clobberAttempt = await sealer.SealAsync(
+                stageDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit),
+                outputDir);
+            await Assert.That(clobberAttempt.IsSuccess).IsFalse();
+            await Assert.That(clobberAttempt.DiagnosticCode).IsEqualTo(DiagnosticCodes.OutputExistsNoClobber);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task SealAsync_WorstBreak2_RejectsOneByteTamperExtraFileSymlinkAndMetadataCeilingAsync()
+    {
+        string tempRoot = CreateTempDirectory();
+        string stageDir = Path.Combine(tempRoot, "stage");
+        string outsideFile = Path.Combine(tempRoot, "outside.txt");
+        Directory.CreateDirectory(stageDir);
+        await File.WriteAllTextAsync(outsideFile, "outside");
+
+        try
+        {
+            ReleaseConfig config = CreatePackageOnlyConfig();
+            string pkgPath = Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz");
+            await File.WriteAllBytesAsync(pkgPath, Encoding.UTF8.GetBytes("original-binary-payload"));
+            await File.WriteAllTextAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}");
+
+            ReleasePackageManifestBuilder pkgBuilder = new(config.Deliverables);
+            OperationResult<ReleasePackageManifestDocument> pkgManifest = await pkgBuilder.BuildAsync(
+                stageDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit));
+            await Assert.That(pkgManifest.IsSuccess).IsTrue();
+
+            await WriteRequiredMetadataFilesAsync(stageDir, pkgManifest.Value!, includeImages: false);
+            ReleaseArtifactSealer sealer = new(config);
+            SemVerVersion version = SemVerVersion.Parse("0.1.0").Value;
+            GitOid commit = new(SampleCommit);
+
+            // 1. One-byte tamper against release-packages.v1.json
+            await File.WriteAllBytesAsync(pkgPath, Encoding.UTF8.GetBytes("original-binary-payloa!"));
+            OperationResult<SealedReleaseOutcome> tamperResult = await sealer.SealAsync(stageDir, version, commit, Path.Combine(tempRoot, "out1"));
+            await Assert.That(tamperResult.IsSuccess).IsFalse();
+            await Assert.That(tamperResult.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactDigestMismatch);
+
+            // Restore original bytes, inject undeclared extra file
+            await File.WriteAllBytesAsync(pkgPath, Encoding.UTF8.GetBytes("original-binary-payload"));
+            string extraPath = Path.Combine(stageDir, "rogue-extra.bin");
+            await File.WriteAllTextAsync(extraPath, "rogue");
+            OperationResult<SealedReleaseOutcome> extraResult = await sealer.SealAsync(stageDir, version, commit, Path.Combine(tempRoot, "out2"));
+            await Assert.That(extraResult.IsSuccess).IsFalse();
+            await Assert.That(extraResult.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactExtraFileRejected);
+            File.Delete(extraPath);
+
+            // Inject symlink escaping staging
+            string linkPath = Path.Combine(stageDir, "release-notes.md");
+            File.Delete(linkPath);
+            File.CreateSymbolicLink(linkPath, outsideFile);
+            OperationResult<SealedReleaseOutcome> symlinkResult = await sealer.SealAsync(stageDir, version, commit, Path.Combine(tempRoot, "out3"));
+            await Assert.That(symlinkResult.IsSuccess).IsFalse();
+            await Assert.That(symlinkResult.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSymlinkRejected);
+
+            // Exceed metadata ceiling with small custom limit
+            File.Delete(linkPath);
+            await File.WriteAllTextAsync(linkPath, new string('x', 2048));
+            ReleaseArtifactSealer tightSealer = new(config, maximumMetadataFileBytes: 1024);
+            OperationResult<SealedReleaseOutcome> ceilingResult = await tightSealer.SealAsync(stageDir, version, commit, Path.Combine(tempRoot, "out4"));
+            await Assert.That(ceilingResult.IsSuccess).IsFalse();
+            await Assert.That(ceilingResult.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task SealAsync_WhenCleanStagingSealed_MatchesCanonicalManifestSnapshotAsync()
+    {
+        string tempRoot = CreateTempDirectory();
+        string stageDir = Path.Combine(tempRoot, "stage");
+        string outDir = Path.Combine(tempRoot, "sealed");
+        Directory.CreateDirectory(stageDir);
+
+        try
+        {
+            ReleaseConfig config = CreatePackageOnlyConfig();
+            await File.WriteAllBytesAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz"), Encoding.UTF8.GetBytes("hello"));
+            await File.WriteAllTextAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}\n");
+
+            ReleasePackageManifestBuilder pkgBuilder = new(config.Deliverables);
+            OperationResult<ReleasePackageManifestDocument> pkgManifest = await pkgBuilder.BuildAsync(
+                stageDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit));
+            await Assert.That(pkgManifest.IsSuccess).IsTrue();
+
+            await WriteRequiredMetadataFilesAsync(stageDir, pkgManifest.Value!, includeImages: false);
+
+            ReleaseArtifactSealer sealer = new(config);
+            OperationResult<SealedReleaseOutcome> sealedOutcome = await sealer.SealAsync(
+                stageDir,
+                SemVerVersion.Parse("0.1.0").Value,
+                new GitOid(SampleCommit),
+                outDir);
+
+            await Assert.That(sealedOutcome.IsSuccess).IsTrue();
+            string manifestJson = JsonSerializer.Serialize(sealedOutcome.Value!.Manifest, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
+            await Verify(manifestJson, extension: "json");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    private static ReleaseConfig CreateHybridConfig()
+    {
+        ReleaseConfig baseCfg = PolicyTestFixtures.CreateSampleReleaseConfig(
+            "islamu-ngo/sample-hybrid",
+            "Sample Hybrid",
+            "islamu.sample-hybrid.release-checksums");
+
+        return baseCfg with
+        {
+            Deliverables = new DeliverablesConfig(
+                ["browser"],
+                [new("desktop-linux-x64", "desktop", "linux-x64", "tar.gz", "cyclonedx-json")]),
+        };
+    }
+
+    private static ReleaseConfig CreatePackageOnlyConfig()
+    {
+        ReleaseConfig baseCfg = PolicyTestFixtures.CreateSampleReleaseConfig(
+            "islamu-ngo/sample-cli",
+            "Sample CLI",
+            "islamu.sample-cli.release-checksums");
+
+        return baseCfg with
+        {
+            Deliverables = new DeliverablesConfig(
+                [],
+                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", "cyclonedx-json")]),
+        };
+    }
+
+    private static async Task WriteRequiredMetadataFilesAsync(
+        string stageDir,
+        ReleasePackageManifestDocument pkgManifest,
+        bool includeImages)
+    {
+        await File.WriteAllTextAsync(Path.Combine(stageDir, "release-notes.md"), "# Release 0.1.0\n");
+        await File.WriteAllTextAsync(Path.Combine(stageDir, "release-context.v1.json"), "{\"schemaVersion\":1}\n");
+        await File.WriteAllTextAsync(Path.Combine(stageDir, "release-rendering-context.v1.json"), "[]\n");
+        await File.WriteAllTextAsync(Path.Combine(stageDir, "contract-diff.v1.json"), "{\"schemaVersion\":1}\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(stageDir, "release-packages.v1.json"),
+            JsonSerializer.Serialize(pkgManifest, ReleaseJsonContext.Default.ReleasePackageManifestDocument) + "\n");
+
+        if (includeImages)
+        {
+            const string digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            ReleaseImageManifestDocument imgDoc = new(
+                1,
+                "0.1.0",
+                SampleCommit,
+                [new("browser", digest, [$"ghcr.io/islamu-ngo/sample-hybrid-browser@{digest}"])]);
+            await File.WriteAllTextAsync(
+                Path.Combine(stageDir, "release-images.v1.json"),
+                JsonSerializer.Serialize(imgDoc, ReleaseJsonContext.Default.ReleaseImageManifestDocument) + "\n");
+        }
+    }
+
+    private static async Task WriteDeterministicLargeFileAsync(string path, int totalBytes)
+    {
+        byte[] chunk = new byte[64 * 1024];
+        for (int i = 0; i < chunk.Length; i++)
+        {
+            chunk[i] = (byte)(i % 251);
+        }
+
+        await using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        int remaining = totalBytes;
+        while (remaining > 0)
+        {
+            int toWrite = Math.Min(remaining, chunk.Length);
+            await stream.WriteAsync(chunk.AsMemory(0, toWrite));
+            remaining -= toWrite;
+        }
+    }
+
+    private static string CreateTempDirectory()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"islamu-sealer-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(path);
+        return path;
+    }
+}
