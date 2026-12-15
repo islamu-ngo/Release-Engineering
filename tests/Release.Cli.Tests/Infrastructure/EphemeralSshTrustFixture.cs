@@ -1,5 +1,4 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Toolchain;
 
 namespace Release.Cli.Tests.Infrastructure;
 

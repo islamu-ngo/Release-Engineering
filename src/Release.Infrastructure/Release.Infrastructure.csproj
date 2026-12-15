@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+    <ProjectReference Include="../Release.Application/Release.Application.csproj" />
+    <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
+    <ProjectReference Include="../Release.Core/Release.Core.csproj" />
+    <InternalsVisibleTo Include="Release.Cli.Tests" />
+    <Using Include="Release.Core.Collections" />
+    <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Infrastructure.FileSystem" />
+    <Using Include="Release.Infrastructure.Git" />
+    <Using Include="Release.Infrastructure.OpenSsh" />
+    <Using Include="Release.Infrastructure.Processes" />
+    <Using Include="Release.Infrastructure.Tools" />
+    <Using Include="Release.Infrastructure.Json" />
+    <Using Include="Release.Infrastructure.Yaml" />
+    <Using Include="Release.Core.Models" />
+    <Using Include="Release.Core.Rules" />
+    <Using Include="Release.Core.Values" />
+    <Using Include="Release.Application.Inputs" />
+    <Using Include="Release.Application.Operations" />
+    <Using Include="Release.Application.Outputs" />
+    <Using Include="Release.Application.Ports" />
+    <Using Include="Release.Application.Strategies" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources/cliff.base.toml" LogicalName="Release.Cli.Resources.cliff.base.toml" />
+    <EmbeddedResource Include="../../eng/release/toolchain.lock.json" Link="Resources/toolchain.lock.json"
+                      LogicalName="Release.Cli.Resources.toolchain.lock.json" />
+  </ItemGroup>
+</Project>

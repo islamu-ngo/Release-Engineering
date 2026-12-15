@@ -1,10 +1,5 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Policy;
-using Release.Cli.Policy.Models;
-using Release.Cli.Toolchain;
-using Release.Cli.Trust;
 
 namespace Release.Cli.Commands;
 
@@ -162,7 +157,7 @@ internal sealed class CommandContextLoader(
         // A disabled differ must not conceal a broken explicit lock.
         try
         {
-            var loaded = ToolchainLockLoader.LoadFromFile(resolved.Value!);
+            var loaded = ReleaseWorkspace.ValidateToolchainLock(resolved.Value!);
             return loaded.IsSuccess
                 ? OperationResult.Ok<string?>(resolved.Value)
                 : OperationResult.FailFrom<string?>(loaded);

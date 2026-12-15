@@ -1,8 +1,6 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
 using Release.Core.Values;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
 
 namespace Release.Cli.Commands;
 

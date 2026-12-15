@@ -1,12 +1,6 @@
 using System.CommandLine;
-using System.Text;
-using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
 using Release.Core.Values;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
-using Release.Cli.Serialization;
 
 namespace Release.Cli.Commands;
 
@@ -62,12 +56,8 @@ internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLo
                 return _contextLoader.EmitFailure(built);
             }
 
-            string json = JsonSerializer.Serialize(built.Value!, ReleaseJsonContext.Default.ReleasePackageManifestDocument)
-                .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                outPath, new UTF8Encoding(false).GetBytes(json), overwrite: true, cancellationToken);
+            OperationResult write = await ReleaseWorkspace.WriteAsync(outPath, built.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);

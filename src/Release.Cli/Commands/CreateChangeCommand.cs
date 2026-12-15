@@ -1,8 +1,5 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
-using Release.Cli.Infrastructure;
-using Release.Cli.Policy;
-using Release.Cli.Policy.Models;
 using Release.Core.Values;
 
 namespace Release.Cli.Commands;

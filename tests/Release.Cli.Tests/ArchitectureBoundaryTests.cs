@@ -8,6 +8,21 @@ namespace Release.Cli.Tests;
 public sealed class ArchitectureBoundaryTests
 {
     [Test]
+    public async Task Distribution_EmbedsEachOfflineResourceOnlyInInfrastructure()
+    {
+        string[] required = ["Release.Cli.Resources.toolchain.lock.json", "Release.Cli.Resources.cliff.base.toml"];
+        foreach (string resource in required)
+        {
+            string[] owners = Distribution.Value
+                .Where(subject => System.Reflection.Assembly.Load(subject.AssemblyName).GetManifestResourceNames()
+                    .Contains(resource, StringComparer.Ordinal))
+                .Select(subject => subject.AssemblyName).ToArray();
+            await Assert.That(owners.Length).IsEqualTo(1);
+            await Assert.That(owners.Single()).IsEqualTo("Release.Infrastructure");
+        }
+    }
+
+    [Test]
     public async Task Preparation_IsOwnedByApplicationWithoutAdapterDependencies()
     {
         var application = Distribution.Value.SingleOrDefault(assembly => assembly.AssemblyName == "Release.Application");
@@ -48,20 +63,7 @@ public sealed class ArchitectureBoundaryTests
     private static readonly Lazy<IReadOnlyList<AssemblyInspectionResult>> Distribution = new(DependencyGraph.InspectDistribution);
 
     private static readonly string[] CoreNamespaces =
-    [
-        "Release.Application",
-        "Release.Cli.Infrastructure",
-        "Release.Cli.Abstractions",
-        "Release.Core",
-        "Release.Cli.Serialization",
-        "Release.Cli.Yaml",
-        "Release.Cli.Configuration",
-        "Release.Cli.Toolchain",
-        "Release.Cli.Policy",
-        "Release.Cli.Differs",
-        "Release.Cli.Sealing",
-        "Release.Cli.Trust",
-    ];
+        ["Release.Core", "Release.Application", "Release.Infrastructure", "Release.Cli.Abstractions"];
 
     private static readonly string[] ForbiddenConsumerLiterals =
     [
@@ -76,44 +78,10 @@ public sealed class ArchitectureBoundaryTests
     private static readonly IReadOnlyDictionary<string, string[]> ForbiddenLayerDependencies =
         new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
-            ["Release.Cli.Abstractions"] =
-            [
-                "Release.Cli.Configuration",
-                "Release.Cli.Differs",
-                "Release.Cli.Policy",
-                "Release.Cli.Toolchain",
-                "Release.Cli.Sealing",
-                "Release.Cli.Trust",
-                "Release.Cli.Commands",
-            ],
             ["Release.Core"] = ["Release.Cli", "Release.Application", "Release.Infrastructure"],
-            ["Release.Cli.Yaml"] =
-            [
-                "Release.Cli.Configuration",
-                "Release.Cli.Toolchain",
-                "Release.Cli.Policy",
-                "Release.Cli.Differs",
-                "Release.Cli.Sealing",
-                "Release.Cli.Trust",
-                "Release.Cli.Commands",
-            ],
-            ["Release.Cli.Configuration"] =
-            [
-                "Release.Cli.Toolchain",
-                "Release.Cli.Policy",
-                "Release.Cli.Differs",
-                "Release.Cli.Sealing",
-                "Release.Cli.Trust",
-                "Release.Cli.Commands",
-            ],
-            ["Release.Cli.Toolchain"] =
-            [
-                "Release.Cli.Policy",
-                "Release.Cli.Differs",
-                "Release.Cli.Sealing",
-                "Release.Cli.Trust",
-                "Release.Cli.Commands",
-            ],
+            ["Release.Application"] = ["Release.Cli", "Release.Infrastructure"],
+            ["Release.Infrastructure"] = ["Release.Cli"],
+            ["Release.Cli.Abstractions"] = ["Release.Cli.Commands", "Release.Infrastructure"],
         };
 
     [Test]
@@ -206,7 +174,7 @@ public sealed class ArchitectureBoundaryTests
                 continue;
             }
 
-            if (!string.Equals(entry.SourceFullTypeName, "Release.Cli.Toolchain.ToolchainDownloader", StringComparison.Ordinal))
+            if (!string.Equals(entry.SourceFullTypeName, "Release.Infrastructure.Tools.ToolchainDownloader", StringComparison.Ordinal))
             {
                 violations.Add($"{entry.SourceFullTypeName}.{entry.SourceMethodName} -> {entry.TargetTypeFullName}::{entry.TargetMemberName}");
             }

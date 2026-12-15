@@ -1,4 +1,3 @@
-using Release.Cli.Policy.Models;
 using Release.Core.Values;
 
 namespace Release.Cli.Tests.Infrastructure;

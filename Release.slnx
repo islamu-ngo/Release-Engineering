@@ -6,6 +6,7 @@
     <Project Path="src/Release.Application/Release.Application.csproj" />
     <Project Path="src/Release.Cli/Release.Cli.csproj" />
     <Project Path="src/Release.Core/Release.Core.csproj" />
+    <Project Path="src/Release.Infrastructure/Release.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Release.Cli.Tests/Release.Cli.Tests.csproj" />

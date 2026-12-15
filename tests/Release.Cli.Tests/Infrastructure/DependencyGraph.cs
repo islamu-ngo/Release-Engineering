@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
 using Release.Cli.Abstractions;
-using Release.Cli.Toolchain;
 
 namespace Release.Cli.Tests.Infrastructure;
 
@@ -18,10 +17,11 @@ internal static class DependencyGraph
     [
         new("src/Release.Core/Release.Core.csproj", "core", [], []),
         new("src/Release.Application/Release.Application.csproj", "application", ["Release.Core"], []),
-        new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core", "Release.Application"], []),
+        new("src/Release.Infrastructure/Release.Infrastructure.csproj", "adapters", ["Release.Core", "Release.Application"], []),
+        new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
         new("eng/automation/Release.Build/Release.Build.csproj", "build", [], []),
         new("tests/TestChild/TestChild.csproj", "peer", [], []),
-        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core", "Release.Application"], ["Release.Build", "TestChild"]),
+        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core", "Release.Application", "Release.Infrastructure"], ["Release.Build", "TestChild"]),
     ];
 
     internal static IReadOnlyList<AssemblyInspectionResult> InspectDistribution() =>
@@ -133,9 +133,13 @@ internal static class DependencyGraph
         }
 
         string[] parts = declaration.Split('.');
-        if (parts.Length < 4 || parts[0] != "Release" || parts[1] != "Cli"
-            || parts[2] is not ("Abstractions" or "Commands" or "Configuration" or "Differs" or "Infrastructure"
-                or "Policy" or "Presentation" or "Sealing" or "Serialization" or "Toolchain" or "Trust" or "Yaml"))
+        bool known = parts.Length >= 4 && parts[0] == "Release" && parts[1] switch
+        {
+            "Cli" => parts[2] is "Abstractions" or "Commands" or "Presentation",
+            "Infrastructure" => parts[2] is "FileSystem" or "Git" or "OpenSsh" or "Processes" or "Tools" or "Json" or "Yaml",
+            _ => false,
+        };
+        if (!known)
         {
             throw new InvalidDataException($"Unclassified declaration: {declaration}");
         }

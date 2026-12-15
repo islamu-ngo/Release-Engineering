@@ -1,10 +1,6 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
 using Release.Core.Values;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
-using Release.Cli.Trust;
 
 namespace Release.Cli.Commands;
 

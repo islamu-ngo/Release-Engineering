@@ -1,6 +1,5 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
-using Release.Cli.Policy;
 using Release.Core.Values;
 
 namespace Release.Cli.Commands;

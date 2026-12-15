@@ -31,13 +31,20 @@
     <PackageReference Include="MinVer" PrivateAssets="all" />
     <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
     <PackageReference Include="System.CommandLine" />
-    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Release.Cli.Tests" />
     <ProjectReference Include="../Release.Core/Release.Core.csproj" />
     <ProjectReference Include="../Release.Application/Release.Application.csproj" />
+    <ProjectReference Include="../Release.Infrastructure/Release.Infrastructure.csproj" />
+    <Using Include="Release.Infrastructure.FileSystem" />
+    <Using Include="Release.Infrastructure.Git" />
+    <Using Include="Release.Infrastructure.OpenSsh" />
+    <Using Include="Release.Infrastructure.Processes" />
+    <Using Include="Release.Infrastructure.Tools" />
+    <Using Include="Release.Infrastructure.Json" />
+    <Using Include="Release.Infrastructure.Yaml" />
     <Using Include="Release.Core.Diagnostics" />
     <Using Include="Release.Application.Inputs" />
     <Using Include="Release.Application.Operations" />
@@ -47,13 +54,6 @@
     <Using Include="Release.Core.Models" />
     <Using Include="Release.Core.Rules" />
     <Using Include="Release.Core.Collections" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="Resources\**" />
-    <EmbeddedResource Include="..\..\eng\release\toolchain.lock.json"
-                      Link="Resources\toolchain.lock.json"
-                      LogicalName="Release.Cli.Resources.toolchain.lock.json" />
   </ItemGroup>
 
   <ItemGroup>

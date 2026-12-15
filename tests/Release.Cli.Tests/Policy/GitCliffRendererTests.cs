@@ -1,11 +1,7 @@
 using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Policy;
-using Release.Cli.Policy.Models;
 using Release.Core.Values;
-using Release.Cli.Serialization;
 using Release.Cli.Tests.Infrastructure;
-using Release.Cli.Toolchain;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -45,7 +41,7 @@ public sealed class GitCliffRendererTests
             context.Evaluate(manifest, commits, []).Value!, manifest, commits, contractDiff: null, images: [], packages: []);
         var config = new GitCliffConfigSynthesizer(policy, scopes).SynthesizeDefaultConfig();
         var notes = await new GitCliffRenderer(new ToolchainStore(), new ProcessRunner()).RenderReleaseNotesAsync(
-            config.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(projection.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            config.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(projection.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
         await Assert.That(notes.IsSuccess).IsTrue();
         await Assert.That(notes.Value!).Contains("### Changes");
@@ -170,7 +166,7 @@ public sealed class GitCliffRendererTests
 
         await Assert.That(contextResult.IsSuccess).IsTrue();
 
-        string json = JsonSerializer.Serialize(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
+        string json = JsonSerializer.Serialize(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
         await Assert.That(json).DoesNotContain("alice@example.org");
         await Assert.That(json).DoesNotContain("@example.org");
     }
@@ -253,7 +249,7 @@ public sealed class GitCliffRendererTests
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
-            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
@@ -338,7 +334,7 @@ public sealed class GitCliffRendererTests
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
-            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
@@ -414,7 +410,7 @@ public sealed class GitCliffRendererTests
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
-            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();

@@ -1,6 +1,4 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Differs;
-using Release.Cli.Differs.Models;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;

@@ -1,12 +1,6 @@
 using System.CommandLine;
-using System.Text;
-using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Differs;
-using Release.Cli.Differs.Models;
 using Release.Core.Values;
-using Release.Cli.Serialization;
 
 namespace Release.Cli.Commands;
 
@@ -82,12 +76,8 @@ internal sealed class DiffContractsCommand(
                 return _contextLoader.EmitFailure(diffResult);
             }
 
-            string json = JsonSerializer.Serialize(diffResult.Value!, ReleaseJsonContext.Default.ContractDiffDocument)
-                .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                outPath, new UTF8Encoding(false).GetBytes(json), overwrite: true, cancellationToken);
+            OperationResult write = await ReleaseWorkspace.WriteAsync(outPath, diffResult.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);

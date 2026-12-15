@@ -1,12 +1,5 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Differs;
-using Release.Cli.Infrastructure;
-using Release.Cli.Policy;
-using Release.Cli.Sealing;
-using Release.Cli.Toolchain;
-using Release.Cli.Trust;
 
 namespace Release.Cli.Commands;
 

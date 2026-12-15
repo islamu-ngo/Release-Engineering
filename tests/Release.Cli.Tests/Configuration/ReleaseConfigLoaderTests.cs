@@ -1,5 +1,4 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
 using Release.Core.Values;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
@@ -21,7 +20,7 @@ public sealed class ReleaseConfigLoaderTests
     [Arguments("kind: configuration\n    - kind: configuration")]
     public async Task DifferPlan_RejectsInertOrAmbiguousSettings(string entry)
     {
-        var runner = new Release.Cli.Toolchain.ProcessRunner();
+        var runner = new ProcessRunner();
         var source = await runner.RunAsync(new ProcessExecutionRequest(
             "git", ["rev-parse", "--show-toplevel"], AppContext.BaseDirectory));
         string config = await File.ReadAllTextAsync(Path.Combine(source.Value!.StandardOut.Trim(), "eng/release/release.config.yaml"));
