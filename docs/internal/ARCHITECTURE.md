@@ -59,7 +59,9 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 
 ### Structural Architecture Gates (Enforced via IL & Embedded PDB Tests)
 
-`ArchitectureBoundaryTests` reconciles the solution, project files, evaluated Release compile inputs, project references, assembly metadata and first-party DLLs in a locally packed tool. Build and test-only executables have distinct roles and must not ship. Within the CLI assembly, `Release.Application.Inputs.ContractDiffRequest` and `Release.Application.Ports.IContractDiffer` belong to application orchestration, not the lower-level primitives or abstractions.
+`ArchitectureBoundaryTests` reconciles the solution, project files, evaluated Release compile inputs, project references, assembly metadata and first-party DLLs in a locally packed tool. Build and test-only executables have distinct roles and must not ship.
+
+`Release.Application` references only Core. `PrepareRelease` resolves history once through `IReleaseHistory`, checks links between commits and fragments, runs comparisons over those same endpoints and passes a neutral `PublicationProjection` to the renderer. The renderer returns the exact context bytes it used with the rendered notes; `IPreparedOutput` publishes those bytes without another serialization. Git, filesystem, YAML, the rendering template and CLI options stay outside that operation.
 
 The inspector uses IL, signatures and embedded PDB declaration records to check:
 

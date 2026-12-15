@@ -2,7 +2,6 @@ using System.CommandLine;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Trust;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Commands;
 

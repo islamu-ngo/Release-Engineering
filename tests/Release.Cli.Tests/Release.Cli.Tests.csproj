@@ -17,7 +17,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Release.Cli\Release.Cli.csproj" />
     <ProjectReference Include="..\..\src\Release.Core\Release.Core.csproj" />
+    <ProjectReference Include="../../src/Release.Application/Release.Application.csproj" />
     <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Application.Inputs" />
+    <Using Include="Release.Application.Operations" />
+    <Using Include="Release.Application.Outputs" />
+    <Using Include="Release.Application.Ports" />
+    <Using Include="Release.Application.Strategies" />
     <Using Include="Release.Core.Models" />
     <Using Include="Release.Core.Rules" />
     <Using Include="Release.Core.Collections" />

@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Core.Values;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Trust;
 

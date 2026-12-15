@@ -5,7 +5,6 @@ using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Trust;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Commands;
 

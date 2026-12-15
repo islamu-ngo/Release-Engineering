@@ -4,7 +4,6 @@ using Release.Cli.Sealing;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
 using Release.Cli.Trust;
-using Release.Cli.Trust.Models;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;

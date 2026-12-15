@@ -8,6 +8,18 @@ namespace Release.Cli.Tests;
 public sealed class ArchitectureBoundaryTests
 {
     [Test]
+    public async Task Preparation_IsOwnedByApplicationWithoutAdapterDependencies()
+    {
+        var application = Distribution.Value.SingleOrDefault(assembly => assembly.AssemblyName == "Release.Application");
+        await Assert.That(application).IsNotNull();
+        await Assert.That(application!.DeclaredTypes).Contains("Release.Application.Operations.PrepareRelease");
+        await Assert.That(application.DeclaredTypes).Contains("Release.Application.Outputs.PublicationProjection");
+        await Assert.That(application.TypeReferences.Where(entry =>
+            entry.TargetTypeFullName.StartsWith("Release.Cli.", StringComparison.Ordinal)
+            || entry.TargetTypeFullName.StartsWith("Release.Infrastructure.", StringComparison.Ordinal))).IsEmpty();
+    }
+
+    [Test]
     [NotInParallel]
     public async Task Distribution_AccountsForEveryProjectAssemblyAndCompileInput() =>
         await DependencyGraph.VerifyAsync();

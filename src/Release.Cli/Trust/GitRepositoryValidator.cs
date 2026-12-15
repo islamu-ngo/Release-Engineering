@@ -4,7 +4,7 @@ using Release.Core.Values;
 
 namespace Release.Cli.Trust;
 
-internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
+internal sealed class GitRepositoryValidator(IProcessRunner processRunner) : IReleaseHistory
 {
     private readonly IProcessRunner _processRunner = processRunner;
 

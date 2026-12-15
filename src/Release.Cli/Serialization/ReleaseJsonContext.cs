@@ -3,7 +3,6 @@ using Release.Cli.Differs.Models;
 using Release.Cli.Policy.Models;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Toolchain.Models;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Serialization;
 

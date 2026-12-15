@@ -20,48 +20,48 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
             : result;
     }
 
-    public async Task<OperationResult<IReadOnlyList<RenderingImageEntry>>> LoadImagesAsync(
+    public async Task<OperationResult<IReadOnlyList<PublicationImage>>> LoadImagesAsync(
         string? path, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            return OperationResult.Ok<IReadOnlyList<RenderingImageEntry>>([]);
+            return OperationResult.Ok<IReadOnlyList<PublicationImage>>([]);
         }
 
         var json = await LoadManifestAsync(path, cancellationToken);
         if (!json.IsSuccess)
         {
-            return OperationResult.FailFrom<IReadOnlyList<RenderingImageEntry>>(json);
+            return OperationResult.FailFrom<IReadOnlyList<PublicationImage>>(json);
         }
 
         ReleaseImageManifestValidator validator = new(deliverables);
         OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json.Value!.Text, version, head);
         return validated.IsSuccess
-            ? OperationResult.Ok<IReadOnlyList<RenderingImageEntry>>(validated.Value!.Images
-                .Select(i => new RenderingImageEntry(i.ImageName, i.Digest, i.CanonicalReferences)).ToList())
-            : OperationResult.FailFrom<IReadOnlyList<RenderingImageEntry>>(validated);
+            ? OperationResult.Ok<IReadOnlyList<PublicationImage>>(validated.Value!.Images
+                .Select(i => new PublicationImage(i.ImageName, i.Digest, i.CanonicalReferences)).ToList())
+            : OperationResult.FailFrom<IReadOnlyList<PublicationImage>>(validated);
     }
 
-    public async Task<OperationResult<IReadOnlyList<RenderingPackageEntry>>> LoadPackagesAsync(
+    public async Task<OperationResult<IReadOnlyList<PublicationPackage>>> LoadPackagesAsync(
         string? path, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            return OperationResult.Ok<IReadOnlyList<RenderingPackageEntry>>([]);
+            return OperationResult.Ok<IReadOnlyList<PublicationPackage>>([]);
         }
 
         var json = await LoadManifestAsync(path, cancellationToken);
         if (!json.IsSuccess)
         {
-            return OperationResult.FailFrom<IReadOnlyList<RenderingPackageEntry>>(json);
+            return OperationResult.FailFrom<IReadOnlyList<PublicationPackage>>(json);
         }
 
         ReleasePackageManifestBuilder builder = new(deliverables);
         OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!.Text, version, head);
         return validated.IsSuccess
-            ? OperationResult.Ok<IReadOnlyList<RenderingPackageEntry>>(validated.Value!.Packages
-                .Select(p => new RenderingPackageEntry(p.Id, p.Surface, p.Rid, p.Format, p.FileName, p.Sha256, p.SizeBytes, p.SbomFileName))
+            ? OperationResult.Ok<IReadOnlyList<PublicationPackage>>(validated.Value!.Packages
+                .Select(p => new PublicationPackage(p.Id, p.Surface, p.Rid, p.Format, p.FileName, p.Sha256, p.SizeBytes, p.SbomFileName))
                 .ToList())
-            : OperationResult.FailFrom<IReadOnlyList<RenderingPackageEntry>>(validated);
+            : OperationResult.FailFrom<IReadOnlyList<PublicationPackage>>(validated);
     }
 }

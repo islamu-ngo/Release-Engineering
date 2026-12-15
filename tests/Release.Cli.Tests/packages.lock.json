@@ -162,9 +162,16 @@
       "ISLAMU.Release": {
         "type": "Project",
         "dependencies": {
+          "Release.Application": "[1.0.0, )",
           "Release.Core": "[1.0.0, )",
           "System.CommandLine": "[2.0.0, )",
           "YamlDotNet": "[18.1.0, )"
+        }
+      },
+      "release.application": {
+        "type": "Project",
+        "dependencies": {
+          "Release.Core": "[1.0.0, )"
         }
       },
       "release.core": {

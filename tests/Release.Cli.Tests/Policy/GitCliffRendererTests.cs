@@ -45,7 +45,7 @@ public sealed class GitCliffRendererTests
             context.Evaluate(manifest, commits, []).Value!, manifest, commits, contractDiff: null, images: [], packages: []);
         var config = new GitCliffConfigSynthesizer(policy, scopes).SynthesizeDefaultConfig();
         var notes = await new GitCliffRenderer(new ToolchainStore(), new ProcessRunner()).RenderReleaseNotesAsync(
-            config.Value!, JsonSerializer.SerializeToUtf8Bytes(projection.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            config.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(projection.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
         await Assert.That(notes.IsSuccess).IsTrue();
         await Assert.That(notes.Value!).Contains("### Changes");
@@ -160,7 +160,7 @@ public sealed class GitCliffRendererTests
                 CommitVisibility.Public),
         ];
 
-        OperationResult<ReleaseRenderingContextEntry[]> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
             releaseContext,
             manifest,
             commits,
@@ -170,7 +170,7 @@ public sealed class GitCliffRendererTests
 
         await Assert.That(contextResult.IsSuccess).IsTrue();
 
-        string json = JsonSerializer.Serialize(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
+        string json = JsonSerializer.Serialize(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
         await Assert.That(json).DoesNotContain("alice@example.org");
         await Assert.That(json).DoesNotContain("@example.org");
     }
@@ -219,7 +219,7 @@ public sealed class GitCliffRendererTests
             new(new GitOid(SampleOid), "chore", "build", "internal build polish", false, null, null, false, null, null, CommitVisibility.Omitted),
         ];
 
-        RenderingImageEntry[] images =
+        PublicationImage[] images =
         [
             new(
                 "browser",
@@ -227,7 +227,7 @@ public sealed class GitCliffRendererTests
                 ["ghcr.io/islamu-ngo/sample-hybrid-browser@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]),
         ];
 
-        RenderingPackageEntry[] packages =
+        PublicationPackage[] packages =
         [
             new(
                 "cli-linux-x64",
@@ -240,11 +240,11 @@ public sealed class GitCliffRendererTests
                 "sample-hybrid-0.1.0-linux-x64.cdx.json"),
         ];
 
-        OperationResult<ReleaseRenderingContextEntry[]> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
             releaseContext,
             manifest,
             commits,
-            contractDiff: new RenderingContractDiffSummary("initial-release", null, SampleOid,
+            contractDiff: new PublicationDiff("initial-release", null, SampleOid,
                 [new("openapi", "no-baseline", 0), new("json-schemas", "disabled", 0)], []),
             images,
             packages);
@@ -253,7 +253,7 @@ public sealed class GitCliffRendererTests
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
-            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
@@ -308,7 +308,7 @@ public sealed class GitCliffRendererTests
             new(new GitOid(SampleOid), "feat", "ticketing", "add offline ticket verification", false, null, null, false, null, "Features", CommitVisibility.Public),
         ];
 
-        RenderingContractDiffSummary contractDiff = new(
+        PublicationDiff contractDiff = new(
             "tag-anchored",
             "1111111111111111111111111111111111111111",
             SampleOid,
@@ -318,7 +318,7 @@ public sealed class GitCliffRendererTests
                 ContractDiffEntry.Create(ContractDiffFamily.Configuration, ContractDiffSeverity.Info, "key-added", "TICKET_VERIFY_MODE", "Added optional verification mode key"),
             ]);
 
-        RenderingImageEntry[] images =
+        PublicationImage[] images =
         [
             new(
                 "api",
@@ -326,7 +326,7 @@ public sealed class GitCliffRendererTests
                 ["ghcr.io/islamu-ngo/sample-platform-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]),
         ];
 
-        OperationResult<ReleaseRenderingContextEntry[]> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
             releaseContext,
             manifest,
             commits,
@@ -338,7 +338,7 @@ public sealed class GitCliffRendererTests
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
-            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
@@ -390,7 +390,7 @@ public sealed class GitCliffRendererTests
             new(new GitOid(SampleOid), "fix", "security", "reject symlink escape during sealing", false, null, null, false, null, "Bug Fixes", CommitVisibility.Public),
         ];
 
-        RenderingPackageEntry[] packages =
+        PublicationPackage[] packages =
         [
             new(
                 "nuget-tool",
@@ -402,7 +402,7 @@ public sealed class GitCliffRendererTests
                 2048),
         ];
 
-        OperationResult<ReleaseRenderingContextEntry[]> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
             releaseContext,
             manifest,
             commits,
@@ -414,7 +414,7 @@ public sealed class GitCliffRendererTests
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
-            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(GitCliffRenderer.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
             embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();

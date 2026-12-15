@@ -22,7 +22,7 @@ public sealed class ReleaseConfigLoaderTests
     public async Task DifferPlan_RejectsInertOrAmbiguousSettings(string entry)
     {
         var runner = new Release.Cli.Toolchain.ProcessRunner();
-        var source = await runner.RunAsync(new Release.Cli.Abstractions.ProcessExecutionRequest(
+        var source = await runner.RunAsync(new ProcessExecutionRequest(
             "git", ["rev-parse", "--show-toplevel"], AppContext.BaseDirectory));
         string config = await File.ReadAllTextAsync(Path.Combine(source.Value!.StandardOut.Trim(), "eng/release/release.config.yaml"));
         var result = new ReleaseConfigLoader().Parse(config.Replace("differs: []", $"differs:\n    - {entry}", StringComparison.Ordinal));

@@ -17,10 +17,11 @@ internal static class DependencyGraph
     private static readonly Subject[] Subjects =
     [
         new("src/Release.Core/Release.Core.csproj", "core", [], []),
-        new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core"], []),
+        new("src/Release.Application/Release.Application.csproj", "application", ["Release.Core"], []),
+        new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core", "Release.Application"], []),
         new("eng/automation/Release.Build/Release.Build.csproj", "build", [], []),
         new("tests/TestChild/TestChild.csproj", "peer", [], []),
-        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core"], ["Release.Build", "TestChild"]),
+        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core", "Release.Application"], ["Release.Build", "TestChild"]),
     ];
 
     internal static IReadOnlyList<AssemblyInspectionResult> InspectDistribution() =>
@@ -123,6 +124,9 @@ internal static class DependencyGraph
             || declaration.StartsWith("Release.Core.Rules.", StringComparison.Ordinal)
             || declaration.StartsWith("Release.Core.Diagnostics.", StringComparison.Ordinal)
             || declaration == "Release.Cli.Program" || declaration.StartsWith("Release.Application.Inputs.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Application.Outputs.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Application.Strategies.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Application.Operations.", StringComparison.Ordinal)
             || declaration.StartsWith("Release.Application.Ports.", StringComparison.Ordinal))
         {
             return;

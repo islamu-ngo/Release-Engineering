@@ -6,7 +6,6 @@ using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Trust;
 

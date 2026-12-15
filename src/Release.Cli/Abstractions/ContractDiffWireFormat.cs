@@ -2,16 +2,7 @@ namespace Release.Cli.Abstractions;
 
 internal static class ContractDiffWireFormat
 {
-    public static string ToWireValue(ContractDiffFamily family) =>
-        family switch
-        {
-            ContractDiffFamily.OpenApi => "openapi",
-            ContractDiffFamily.Configuration => "configuration",
-            ContractDiffFamily.JsonSchemas => "json-schemas",
-            ContractDiffFamily.Migrations => "migrations",
-            ContractDiffFamily.DefinitionStore => "definition-store",
-            _ => throw new ArgumentOutOfRangeException(nameof(family), family, "Unsupported contract diff family."),
-        };
+    public static string ToWireValue(ContractDiffFamily family) => ContractDiffVocabulary.FamilyName(family);
 
     public static string ToWireValue(ContractDiffSeverity severity) =>
         severity switch

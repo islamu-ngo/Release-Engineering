@@ -10,6 +10,7 @@ namespace Release.Cli.Commands;
 internal sealed class CreateChangeCommand(
     CommandContextLoader contextLoader,
     ChangeFragmentStore changeStore,
+    IReleaseInputs inputs,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
@@ -69,7 +70,7 @@ internal sealed class CreateChangeCommand(
                 return _contextLoader.EmitFailure(version);
             }
 
-            var input = ReleaseInputDirectory.Resolve(ctx.Value!, version.Value, parseResult.GetValue(directoryOption));
+            var input = inputs.Resolve(ctx.Value!.RepositoryRoot, ctx.Value.Config, version.Value, parseResult.GetValue(directoryOption));
             if (!input.IsSuccess)
             {
                 return _contextLoader.EmitFailure(input);
