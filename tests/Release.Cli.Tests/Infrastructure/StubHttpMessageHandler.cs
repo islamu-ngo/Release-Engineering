@@ -2,15 +2,18 @@ using System.Net;
 
 namespace Release.Cli.Tests.Infrastructure;
 
-internal sealed class StubHttpMessageHandler(byte[] payload) : HttpMessageHandler
+internal sealed class StubHttpMessageHandler(Func<HttpContent> createContent) : HttpMessageHandler
 {
-    private readonly byte[] _payload = payload;
+    public StubHttpMessageHandler(byte[] payload)
+        : this(() => new ByteArrayContent(payload))
+    {
+    }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         HttpResponseMessage response = new(HttpStatusCode.OK)
         {
-            Content = new ByteArrayContent(_payload),
+            Content = createContent(),
         };
         return Task.FromResult(response);
     }

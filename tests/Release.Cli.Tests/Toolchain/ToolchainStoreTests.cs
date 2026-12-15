@@ -17,6 +17,77 @@ namespace Release.Cli.Tests.Toolchain;
 public sealed class ToolchainStoreTests
 {
     [Test]
+    [Arguments(false, "toolchain_download_timed_out")]
+    [Arguments(true, "toolchain_download_failed")]
+    public async Task EnsureTool_InterruptedBodyLeavesNoCacheEntry(bool disconnect, string diagnostic)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("download-");
+        try
+        {
+            string cache = Path.Combine(root.FullName, "cache");
+            string path = WriteSyntheticLockfile(root.FullName, "demo-tool", "1.0.0", "linux-x64",
+                "demo-tool", [1], [2], "demo.tar.gz");
+            using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(5));
+            await using ControlledBody body = new(disconnect);
+            using StubHttpMessageHandler handler = new(() => new StreamContent(body));
+            ToolchainDownloader downloader = new(new ToolchainStore(), handler, downloadTimeout: TimeSpan.FromMilliseconds(500));
+
+            var result = await downloader.EnsureToolAsync("demo-tool", cache, "linux-x64", path, watchdog.Token);
+            await Assert.That(body.ReadStarted).IsTrue();
+            await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
+            await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.NotConfigured);
+            await Assert.That(Directory.GetFileSystemEntries(cache).Length).IsEqualTo(0);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(true, "toolchain_archive_sha256_mismatch")]
+    [Arguments(false, "toolchain_sha256_mismatch")]
+    public async Task EnsureTool_RejectsEachIndependentDigestBeforePromotion(bool wrongArchive, string diagnostic)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("digest-");
+        try
+        {
+            string cache = Path.Combine(root.FullName, "cache");
+            byte[] binary = "candidate"u8.ToArray();
+            byte[] archive = CreateValidTarGz("demo-tool", binary);
+            string path = WriteSyntheticLockfile(root.FullName, "demo-tool", "1.0.0", "linux-x64",
+                "demo-tool", wrongArchive ? binary : [1], wrongArchive ? [2] : archive, "demo.tar.gz");
+            using StubHttpMessageHandler handler = new(archive);
+            ToolchainDownloader downloader = new(new ToolchainStore(), handler);
+            var result = await downloader.EnsureToolAsync("demo-tool", cache, "linux-x64", path);
+            await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
+            await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+            await Assert.That(Directory.GetFileSystemEntries(cache).Length).IsEqualTo(0);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private sealed class ControlledBody(bool disconnect) : MemoryStream
+    {
+        public bool ReadStarted { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted = true;
+            if (disconnect)
+            {
+                throw new IOException("Stream interrupted after response headers.");
+            }
+
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
+    [Test]
     public async Task EmbeddedLock_MatchesRepositoryBytesAndUsesWindowsPlatformName()
     {
         ProcessRunner runner = new();

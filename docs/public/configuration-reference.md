@@ -24,7 +24,7 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `policy.releasePolicyPath` | Yes | Safe relative path | Path to `release-policy.yaml` governing commit types, breaking signals, skip trailers, and embargo keywords. |
 | `policy.scopeRegistryPath` | Yes | Safe relative path | Path to `scope-registry.yaml` partitioning allowed scopes into `publicScopes` and `engineeringScopes`. |
 | `policy.toolchainLockPath` | No | Safe relative path or `null` | Optional repository override for `toolchain.lock.json` v2; defaults to the embedded lock inside `Release.Cli`. |
-| `policy.cliffConfigPath` | No | Safe relative path or `null` | Optional custom `cliff.toml` override; defaults to dynamic synthesis from the bundled neutral 3-persona template. |
+| `policy.cliffConfigPath` | No | Safe relative path or `null` | Custom UTF-8 `cliff.toml` (up to 1 MiB). Only omission or `null` selects the bundled template. An unreadable override stops preparation. |
 | `deliverables.images` | No | List of lowercase IDs (`[a-z0-9][a-z0-9-]*`) | Container image identifiers validated in `release-images.v1.json` (e.g., `[api, blazor, standalone, migration]`). Leave `[]` for non-container repositories. |
 | `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |
 | `contracts.differs` | No | List of mappings | Configure each `kind` once. `oasdiff` requires `path` or nonempty `paths` for committed specs. `configuration` uses those fields or defaults to `.env.example`. `json-schemas` accepts files or a `root` for recursive JSON discovery. `ef-migrations` accepts a migration search `root` or paths to directories. `definition-store` requires a single `root`. |
@@ -315,6 +315,8 @@ The extension must match `format`. A case-sensitive `filePattern` (`*` or `?`) n
 `build-package-manifest` records package and configured SBOM hashes in `release-packages.v1.json`. `seal-artifacts` checks them while streaming into the sealed set. The caller signs `SHA256SUMS` with Cosign and attests with `actions/attest`.
 
 ### Prepared and sealed directories
+
+Explicit image and package manifests must be readable UTF-8 files of at most 16 MiB each. Unreadable inputs, unavailable programs and failed tool transfers return exit `1`; invalid content or a digest mismatch returns `2`. `ensure-tools` allows three minutes per download, including the response body. An interrupted download does not install a tool.
 
 `prepare --output-dir <prepared>` writes all four metadata files together. Without `--output-dir`, only `--dry-run` is valid; it validates the output in temporary storage and discards it. Add `--output-dir` to retain the preview.
 

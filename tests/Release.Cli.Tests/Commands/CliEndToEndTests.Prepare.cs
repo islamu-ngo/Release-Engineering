@@ -10,6 +10,38 @@ namespace Release.Cli.Tests.Commands;
 public sealed partial class CliEndToEndTests
 {
     [Test]
+    [Arguments("template", "cliff_config_unreadable")]
+    [Arguments("package", "manifest_unreadable")]
+    [Arguments("image", "manifest_unreadable")]
+    public async Task Prepare_UnavailableExplicitInputsDoNotFallBack(string source, string diagnostic)
+    {
+        using var steward = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
+        await InitializeSyntheticRepoAsync(steward, repo);
+        await steward.RunGitAsync(repo, "commit", "-S", "--allow-empty", "-m", "fix(cli): handle missing inputs");
+        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
+            "schemaVersion: 1\nversion: 0.1.1\nreleaseDate: 2026-12-14\npreviousPublishedTag: v0.1.0\n");
+        string output = Path.Combine(steward.RootDirectory, "prepared");
+        List<string> args = ["--repo", repo, "prepare", "--release-dir", repo, "--version", "0.1.1", "--output-dir", output];
+        if (source == "template")
+        {
+            string path = Path.Combine(repo, "eng/release/release.config.yaml");
+            string config = await File.ReadAllTextAsync(path);
+            await File.WriteAllTextAsync(path, config.Replace("policy:\n", "policy:\n  cliffConfigPath: missing.toml\n", StringComparison.Ordinal));
+        }
+        else
+        {
+            args.AddRange([$"--{source}-manifest", Path.Combine(repo, "missing.json")]);
+        }
+
+        using BufferedCommandOutput console = new();
+        int exit = await CreateApp(console).RunAsync([.. args]);
+        await Assert.That(exit).IsEqualTo(ExitCodes.NotConfigured);
+        await Assert.That(console.ErrorText).Contains($"[{diagnostic}]");
+        await Assert.That(Directory.Exists(output)).IsFalse();
+    }
+
+    [Test]
     public async Task Prepare_RequiresFreshOutputUnlessPreviewing()
     {
         using var steward = await EphemeralSshTrustFixture.CreateAsync();

@@ -50,8 +50,12 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
                     Timeout: TimeSpan.FromSeconds(30)),
                 cancellationToken);
 
-            if (verifyProc.IsSuccess
-                && verifyProc.Value!.ExitCode == 0
+            if (!verifyProc.IsSuccess)
+            {
+                return OperationResult<VerifiedBlobSignatureInfo>.FailFrom(verifyProc);
+            }
+
+            if (verifyProc.Value!.ExitCode == 0
                 && verifyProc.Value.StandardOut.Contains($"Good \"{expectedNamespace.Value}\" signature", StringComparison.Ordinal))
             {
                 return OperationResult<VerifiedBlobSignatureInfo>.Ok(new VerifiedBlobSignatureInfo(

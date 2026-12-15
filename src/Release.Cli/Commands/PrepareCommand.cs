@@ -252,8 +252,18 @@ internal sealed class PrepareCommand(
             return customPath;
         }
 
-        string content = await File.ReadAllTextAsync(customPath.Value!, cancellationToken);
-        return synthesizer.ValidateCustomConfig(content, customPath.Value!);
+        const long maximumTemplateBytes = 1024 * 1024;
+        var template = await CapturedMetadata.ReadAsync(
+            customPath.Value!, ctx.RepositoryRoot, maximumTemplateBytes, cancellationToken);
+        if (!template.IsSuccess)
+        {
+            return template.DiagnosticCode == DiagnosticCodes.ArtifactMissing
+                ? OperationResult<string>.Fail("cliff_config_unreadable",
+                    "Cannot read the configured git-cliff template.", ExitCodeCategory.NotConfigured)
+                : OperationResult<string>.FailFrom(template);
+        }
+
+        return synthesizer.ValidateCustomConfig(template.Value!.Text, customPath.Value!);
     }
 
     private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>

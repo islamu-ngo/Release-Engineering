@@ -9,6 +9,18 @@ namespace Release.Cli.Commands;
 
 internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, SemVerVersion version, GitOid head)
 {
+    private const long MaximumManifestBytes = 16L * 1024 * 1024;
+
+    private static async Task<OperationResult<CapturedMetadata>> LoadManifestAsync(string path, CancellationToken cancellationToken)
+    {
+        string fullPath = Path.GetFullPath(path);
+        var result = await CapturedMetadata.ReadAsync(
+            fullPath, Path.GetDirectoryName(fullPath) ?? fullPath, MaximumManifestBytes, cancellationToken);
+        return result.DiagnosticCode == DiagnosticCodes.ArtifactMissing
+            ? OperationResult<CapturedMetadata>.Fail("manifest_unreadable", "Cannot read the selected manifest.", ExitCodeCategory.NotConfigured)
+            : result;
+    }
+
     public async Task<OperationResult<IReadOnlyList<RenderingImageEntry>>> LoadImagesAsync(
         string? path, CancellationToken cancellationToken)
     {
@@ -17,16 +29,14 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
             return OperationResult<IReadOnlyList<RenderingImageEntry>>.Ok([]);
         }
 
-        string fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath))
+        var json = await LoadManifestAsync(path, cancellationToken);
+        if (!json.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<RenderingImageEntry>>.Fail(
-                DiagnosticCodes.ImageManifestInvalid, $"Image manifest not found at '{fullPath}'.");
+            return OperationResult<IReadOnlyList<RenderingImageEntry>>.FailFrom(json);
         }
 
-        string json = await File.ReadAllTextAsync(fullPath, cancellationToken);
         ReleaseImageManifestValidator validator = new(deliverables);
-        OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json, version, head);
+        OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json.Value!.Text, version, head);
         return validated.IsSuccess
             ? OperationResult<IReadOnlyList<RenderingImageEntry>>.Ok(validated.Value!.Images
                 .Select(i => new RenderingImageEntry(i.ImageName, i.Digest, i.CanonicalReferences)).ToList())
@@ -41,16 +51,14 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
             return OperationResult<IReadOnlyList<RenderingPackageEntry>>.Ok([]);
         }
 
-        string fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath))
+        var json = await LoadManifestAsync(path, cancellationToken);
+        if (!json.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<RenderingPackageEntry>>.Fail(
-                DiagnosticCodes.PackageManifestInvalid, $"Package manifest not found at '{fullPath}'.");
+            return OperationResult<IReadOnlyList<RenderingPackageEntry>>.FailFrom(json);
         }
 
-        string json = await File.ReadAllTextAsync(fullPath, cancellationToken);
         ReleasePackageManifestBuilder builder = new(deliverables);
-        OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json, version, head);
+        OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!.Text, version, head);
         return validated.IsSuccess
             ? OperationResult<IReadOnlyList<RenderingPackageEntry>>.Ok(validated.Value!.Packages
                 .Select(p => new RenderingPackageEntry(p.Id, p.Surface, p.Rid, p.Format, p.FileName, p.Sha256, p.SizeBytes, p.SbomFileName))

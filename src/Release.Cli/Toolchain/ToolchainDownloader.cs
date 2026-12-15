@@ -17,10 +17,13 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
     private readonly ToolchainStore _store;
     private readonly HttpMessageHandler? _customHandler;
 
-    public ToolchainDownloader(ToolchainStore store, HttpMessageHandler? customHandler = null)
+    private readonly TimeSpan _downloadTimeout;
+
+    public ToolchainDownloader(ToolchainStore store, HttpMessageHandler? customHandler = null, TimeSpan? downloadTimeout = null)
     {
         _store = store;
         _customHandler = customHandler;
+        _downloadTimeout = downloadTimeout ?? TimeSpan.FromMinutes(3);
     }
 
     public async Task<OperationResult<ToolchainBinaryInfo>> EnsureToolAsync(
@@ -30,6 +33,7 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
         string? overrideLockPath = null,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         OperationResult<ToolchainBinaryInfo> existing = _store.VerifyTool(toolName, cacheDirectory, platform, overrideLockPath);
         if (existing.IsSuccess)
         {
@@ -58,7 +62,7 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
             OperationResult downloadResult = await DownloadAndVerifyArchiveAsync(entry, archivePath, cancellationToken);
             if (!downloadResult.IsSuccess)
             {
-                return OperationResult<ToolchainBinaryInfo>.Fail(downloadResult.DiagnosticCode!, downloadResult.Message!);
+                return OperationResult<ToolchainBinaryInfo>.FailFrom(downloadResult);
             }
 
             string extractedExePath = Path.Combine(stagingDir, entry.ExecutableName);
@@ -91,6 +95,7 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
             }
 
             string finalPath = ToolchainStore.ResolveExecutablePath(rootCache, entry);
+            cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
             File.Move(extractedExePath, finalPath, overwrite: true);
 
@@ -107,6 +112,30 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
         string archivePath,
         CancellationToken cancellationToken)
     {
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_downloadTimeout);
+        try
+        {
+            return await TransferArchiveAsync(entry, archivePath, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            return OperationResult.Fail("toolchain_download_timed_out",
+                $"Download of '{entry.ToolName}' exceeded {_downloadTimeout}.", ExitCodeCategory.NotConfigured);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return OperationResult.Fail("toolchain_download_failed",
+                $"Unable to transfer the archive for '{entry.ToolName}'.", ExitCodeCategory.NotConfigured);
+        }
+    }
+
+    private async Task<OperationResult> TransferArchiveAsync(
+        ResolvedToolLockEntry entry,
+        string archivePath,
+        CancellationToken cancellationToken)
+    {
         using SocketsHttpHandler? ownedHandler = _customHandler is null
             ? new SocketsHttpHandler
             {
@@ -119,7 +148,7 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
         HttpMessageHandler activeHandler = _customHandler ?? ownedHandler!;
         using HttpClient client = new(activeHandler, disposeHandler: false)
         {
-            Timeout = TimeSpan.FromMinutes(3),
+            Timeout = Timeout.InfiniteTimeSpan,
         };
 
         using HttpResponseMessage response = await client.GetAsync(
@@ -131,7 +160,8 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
         {
             return OperationResult.Fail(
                 "toolchain_download_failed",
-                $"Failed downloading '{entry.ToolName}' from '{entry.SourceUri}': HTTP {(int)response.StatusCode}.");
+                $"Failed downloading '{entry.ToolName}': HTTP {(int)response.StatusCode}.",
+                ExitCodeCategory.NotConfigured);
         }
 
         byte[] buffer = ArrayPool<byte>.Shared.Rent(StreamBufferBytes);

@@ -14,6 +14,31 @@ namespace Release.Cli.Tests.Trust;
 public sealed class SshBlobSignatureVerifierTests
 {
     [Test]
+    public async Task Verify_WhenVerifierBecomesUnavailable_PreservesLaunchFailure()
+    {
+        using var steward = await EphemeralSshTrustFixture.CreateAsync();
+        var scope = OpenSshNamespace.Parse("islamu.sample.release-checksums").Value;
+        string path = Path.Combine(steward.RootDirectory, "SHA256SUMS");
+        await File.WriteAllTextAsync(path, "captured\n");
+        string signature = await steward.SignBlobAsync(path, scope.Value);
+        string signers = await steward.WriteAllowedSignersAsync("allowed-signers", scope.Value);
+        var capture = await CapturedMetadata.ReadAsync(path, steward.RootDirectory, maximumBytes: 1024, CancellationToken.None);
+        SshBlobSignatureVerifier verifier = new(new UnavailableVerifier());
+        var result = await verifier.VerifyAsync(capture.Value!, signature, signers, scope);
+        await Assert.That(result.DiagnosticCode).IsEqualTo("process_start_failed");
+        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.NotConfigured);
+    }
+
+    private sealed class UnavailableVerifier : IProcessRunner
+    {
+        public Task<OperationResult<ProcessExecutionResult>> RunAsync(
+            ProcessExecutionRequest request, CancellationToken cancellationToken = default) =>
+            new ProcessRunner().RunAsync(request.Arguments.Contains("verify")
+                ? request with { FileName = "not-installed-test-verifier" }
+                : request, cancellationToken);
+    }
+
+    [Test]
     public async Task VerifyAsync_WorstBreak1_RejectsCrossRepoNamespaceReplayAndUnenrolledSignerAsync()
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync("steward@openislamu.invalid");
