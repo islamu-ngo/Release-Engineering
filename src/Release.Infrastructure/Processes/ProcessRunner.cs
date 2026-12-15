@@ -132,6 +132,16 @@ public sealed class ProcessRunner : IProcessRunner
     {
         cleanup.CancelAfter(CleanupTimeout);
         bool terminated = true;
+        IReadOnlyList<Task> descendants = [];
+        try
+        {
+            descendants = await DescendantExit.ObserveAsync(process, cleanup.Token);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            terminated = false;
+        }
+
         try
         {
             if (!process.HasExited)
@@ -150,10 +160,14 @@ public sealed class ProcessRunner : IProcessRunner
 
         try
         {
-            await completed.WaitAsync(cleanup.Token);
+            await Task.WhenAll(descendants.Append(completed)).WaitAsync(cleanup.Token);
             return terminated && process.HasExited;
         }
         catch (OperationCanceledException) when (cleanup.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
             return false;
         }
