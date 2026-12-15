@@ -16,6 +16,8 @@ Testing in **`islamu-ngo/Release-Engineering`** prioritizes **adversarial invari
 
 ## 2. Three-Ring Verification Model
 
+Tests are grouped by their execution needs under `tests/Release.Cli.Tests`: `Unit` exercises deterministic rules, `Contracts` checks external shapes and bytes, `Integration` uses local tools or Git, `EndToEnd` exercises command binding and `Architecture` checks compiled and CI boundaries. Shared fixtures live under `Fixtures`; reviewed snapshots remain beside their tests. Registry and rehearsal driver tests remain under `Commands` until those drivers migrate.
+
 Build `eng/automation/Release.Build/Release.Build.csproj` in Release. On Linux x64, run `dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- runtime-closure`. It checks cold and warm isolated package caches for each RID against `eng/release/standalone-dependencies.json`, including resolved IDs, versions, NuGet content hashes and raw package SHA-512 digests. The SDK supplies the native app host; downloaded packs are checked separately. Do not regenerate expectations as part of the gate.
 
 The non-packable `tests/TrimProbe` roots all three libraries to surface trim warnings in code not used by a particular CLI invocation. The architecture census checks the exact roots. Separately, `native-smoke <RID>` on the matching runner publishes the normal executable without those roots, provisions verified tools and exercises the embedded lock, the template and usage errors.
@@ -40,20 +42,20 @@ The pinned zizmor action forwards its token input to `GH_TOKEN`, even with onlin
 
 Every security-critical subsystem must maintain explicit negative tests proving fail-closed behavior:
 
-1. **Tag & Signature Verification (`Trust/`):**
+1. **Tag & Signature Verification (`Integration/`):**
    - Lightweight tag pointing to a signed commit → **rejected**.
    - Valid `SHA256SUMS.sig` signed under `islamu.event.release-checksums` replayed against `islamu.configurator.release-checksums` → **rejected**.
    - Valid signature from an unenrolled or revoked key → **rejected**.
    - Tag name containing a trailing newline (`v0.1.0\n`) → **rejected** (`\z` anchor).
-2. **Artifact Sealing (`Sealing/`):**
+2. **Artifact Sealing (`Contracts/`):**
    - Single-byte tamper in any sealed file after `SHA256SUMS` generation → **detected & rejected**.
    - Path traversal (`../escape.txt`) or symlink escaping staging directory → **rejected**.
    - Non-deterministic map/file ordering across platforms → **normalized & identical bytes**.
-3. **Binary Toolchain Verification (`Toolchain/`):**
+3. **Binary Toolchain Verification (`Integration/`):**
    - `ProcessLifetimeTests` starts the non-packable `tests/TestChild` peer. A named pipe reports the ready PID, including a descendant that inherits redirected streams. Check exit after cancellation and timeout, not just the runner diagnostic. Exercise independent stdout and stderr budgets. No shell is required.
    - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
    - Missing lockfile entry for requested platform/architecture → **fails closed**.
-4. **Release Notes & Privacy (`Policy/`):**
+4. **Release Notes & Privacy (`Unit/` and `Integration/`):**
    - Verify required breaking categories with both release and fragment guidance, including quoted names with surrounding spaces. Preparation trims policy and guidance names consistently.
    - `PublicProjectionTests` checks both impact sources, headings, contributor prose and custom template output with the real renderer. A rejection must leave all four prior files byte-identical, create no new output directory and omit the rejected text from both output streams. Clean guidance appears once per entry.
    - Commit trailer or author metadata containing email addresses (`user@example.com`) → **stripped from rendered context**.
