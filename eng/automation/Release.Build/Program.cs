@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Release.Build.Operations;
 
 namespace Release.Build;
@@ -56,8 +57,12 @@ internal sealed class BuildWorkspace : IDisposable
     public void Dispose() => _directory.Delete(recursive: true);
 }
 
-internal sealed class BuildProcess(string directory, IReadOnlyDictionary<string, string?> environment)
+internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary<string, string?> environment)
 {
+    // Surface build error codes without copying paths, feeds or caller content into logs.
+    [GeneratedRegex(@"\berror (?<code>[A-Z]{2,12}[0-9]{3,6})\b", RegexOptions.CultureInvariant, 100)]
+    private static partial Regex BuildError();
+
     public async Task<string> RunAsync(string executable, string[] arguments, int expectedExit = 0)
     {
         ProcessStartInfo start = new(executable)
@@ -113,7 +118,10 @@ internal sealed class BuildProcess(string directory, IReadOnlyDictionary<string,
 
         if (child.ExitCode != expectedExit)
         {
-            throw new InvalidOperationException($"{executable} {arguments[0]} exited {child.ExitCode}; expected {expectedExit}.");
+            string codes = string.Join(", ", BuildError().Matches(output.ToString())
+                .Select(match => match.Groups["code"].Value).Distinct(StringComparer.Ordinal).Take(5));
+            string diagnostic = codes.Length == 0 ? "" : $" Build errors: {codes}.";
+            throw new InvalidOperationException($"{executable} {arguments[0]} exited {child.ExitCode}; expected {expectedExit}.{diagnostic}");
         }
 
         return output.ToString().Trim();

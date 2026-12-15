@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Release.Cli.Abstractions;
@@ -51,6 +52,14 @@ public sealed class RehearsalConsumerTests
             File.Delete(package);
             ProcessExecutionResult rejected = await RunAsync(smoke, expectedExit: 1);
             await Assert.That(rejected.StandardOut).DoesNotContain("consumer_ok");
+            await using (ZipArchive malformed = await ZipFile.OpenAsync(package, ZipArchiveMode.Create))
+            {
+                await using Stream spec = await malformed.CreateEntry("ISLAMU.Release.nuspec").OpenAsync();
+                await spec.WriteAsync("<package>"u8.ToArray());
+            }
+
+            var invalid = await RunAsync(smoke, expectedExit: 1);
+            await Assert.That(invalid.StandardError).Contains("Invalid candidate package specification");
             await Assert.That(Directory.GetDirectories(parent.FullName, "release-build-*").Length).IsEqualTo(0);
             await Assert.That(File.Exists(decoy)).IsTrue();
 

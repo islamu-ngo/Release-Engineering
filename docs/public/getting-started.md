@@ -43,11 +43,13 @@ dotnet tool run islamu-release -- --version
 For an unpublished candidate, run the following from the Release Engineering checkout instead of adding a feed to your normal restore. Use the exact package path. The build host copies the SDK pin, uses an isolated CLI home and local-only feed, compares the restored package SHA-256 with the candidate and checks the invoked version.
 
 ```bash
+dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
 dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke /path/to/ISLAMU.Release.0.1.0.nupkg
 ```
 
-Provision `git-cliff` and `oasdiff` with the built CLI's `ensure-tools --tools git-cliff,oasdiff` before the smoke test. Both `consumer-smoke` and `binary-smoke /absolute/path/to/Release.Cli` run in a temporary Git repository, verify cached tools against embedded pins, render release notes with the bundled template and check that an invalid option returns 64. Neither publishes anything.
+Both `consumer-smoke` and `binary-smoke /absolute/path/to/Release.Cli` run in a temporary Git repository, verify cached tools against embedded pins, render release notes with the bundled template and check that an invalid option returns 64. Neither publishes anything.
 
 ### Option B: Non-`.NET` ISLAMU Repositories (Docs, Static Sites, or Future Non-`.NET` Tools)
 

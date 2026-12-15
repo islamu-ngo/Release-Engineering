@@ -129,7 +129,7 @@ After the GitHub Release is live:
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check
    ```
    - Stage `docs/internal/releases/<VERSION>/**` (including the `.nupkg` and `SHA256SUMS.sig`), [`docs/public/changelog/README.md`](../public/changelog/README.md), and `docs/public/changelog/publication-manifest.v1.json` normally. Never stage a private key.
-   - Export the index with `git checkout-index --all --prefix="<absolute-empty-directory>/"`. In that directory rerun `sync-public-changelog --check` with the already built CLI. Compare the exported file list and digests with the verified download, including detached evidence. Stop on any difference. Submit the archive and ledger together in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
+   - Export the index with `git checkout-index --all --prefix="<absolute-empty-directory>/"`. In that directory rerun `sync-public-changelog --check` with the already built CLI. Compare the exported file list and digests with the verified **local archive after countersigning**, including `SHA256SUMS.sig` and the downloaded Sigstore bundle. Stop on any difference. Submit the archive and ledger together in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
 
 ---
 

@@ -90,15 +90,16 @@ public sealed class ToolSelectionTests
         await CopyConfigurationAsync(fixture, Path.Combine(repo, "selected.yaml"));
         string release = Directory.CreateDirectory(Path.Combine(repo, "eng", "release")).FullName;
         const string digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-        string[] tools = ["git-cliff", "oasdiff", "nfpm", "syft"];
+        (string Name, string Key)[] tools =
+            [("git-cliff", "GIT_CLIFF_PATH"), ("oasdiff", "OASDIFF_PATH"), ("nfpm", "NFPM_PATH"), ("syft", "SYFT_PATH")];
         List<string> entries = [];
         List<string> paths = [];
-        foreach (string tool in tools)
+        foreach ((string tool, string key) in tools)
         {
             string directory = Directory.CreateDirectory(Path.Combine(repo, tool, "9.0.0", "linux-x64")).FullName;
             string binary = Path.Combine(directory, tool);
             await File.WriteAllTextAsync(binary, "hello");
-            paths.Add($"{tool.Replace('-', '_').ToUpperInvariant()}_PATH={binary}");
+            paths.Add($"{key}={binary}");
             entries.Add($$"""
                 {"tool":"{{tool}}","version":"9.0.0","platforms":[{"platform":"linux-x64",
                 "executable":"{{tool}}","executableSha256":"{{digest}}","archive":"tool.zip",
@@ -117,7 +118,7 @@ public sealed class ToolSelectionTests
         var verified = await InvokeAsync([.. options, "verify-tools", .. cache]);
         await Assert.That(verified.Exit).IsEqualTo(0);
         await Assert.That(verified.Output.TrimEnd()).IsEqualTo(string.Join(Environment.NewLine,
-            tools.Select(name => $"verified_tool: {name}@9.0.0 (linux-x64) sha256={digest}")));
+            tools.Select(tool => $"verified_tool: {tool.Name}@9.0.0 (linux-x64) sha256={digest}")));
     }
 
     private static async Task CopyConfigurationAsync(EphemeralSshTrustFixture fixture, string destination)

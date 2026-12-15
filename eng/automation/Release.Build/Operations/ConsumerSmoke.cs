@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Release.Build.Operations;
@@ -109,6 +110,7 @@ internal static partial class ConsumerSmoke
               archiveRoot: docs/internal/releases
             """);
 
+        string fixtureHooks = Directory.CreateDirectory(Path.Combine(directory, "fixture-hooks")).FullName;
         await process.RunAsync("git", ["init", "--quiet"]);
         await CommitAsync("chore(build): initialize sample");
         string baseline = await process.RunAsync("git", ["rev-parse", "HEAD"]);
@@ -137,16 +139,31 @@ internal static partial class ConsumerSmoke
         Console.WriteLine("resources_ok embedded_lock=verified default_template=rendered usage_exit=64");
 
         Task<string> CommitAsync(string message) => process.RunAsync("git",
-            ["-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "-c", "commit.gpgSign=false",
+            ["-c", $"core.hooksPath={fixtureHooks}", "-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "-c", "commit.gpgSign=false",
                 "commit", "--allow-empty", "--message", message]);
     }
 
     private static string ReadVersion(string path)
     {
         using ZipArchive archive = ZipFile.OpenRead(path);
-        using Stream stream = archive.GetEntry("ISLAMU.Release.nuspec")?.Open()
+        ZipArchiveEntry entry = archive.GetEntry("ISLAMU.Release.nuspec")
             ?? throw new InvalidDataException("Candidate is missing the ISLAMU.Release specification.");
-        XElement spec = XElement.Load(stream);
+        if (entry.Length > 1024 * 1024)
+        {
+            throw new InvalidDataException("Candidate package specification exceeds 1 MiB.");
+        }
+
+        using Stream stream = entry.Open();
+        XElement spec;
+        try
+        {
+            spec = XElement.Load(stream);
+        }
+        catch (XmlException ex)
+        {
+            throw new InvalidDataException("Invalid candidate package specification.", ex);
+        }
+
         XNamespace ns = spec.Name.Namespace;
         XElement? metadata = spec.Element(ns + "metadata");
         string? version = metadata?.Element(ns + "version")?.Value;
