@@ -207,7 +207,6 @@ internal sealed class PublicChangelogSynchronizer(
                 parsedVersion.Value.TagName,
                 commitOid.Value.Value,
                 sumsDigest.Value,
-                sigResult.Value!.SignerPrincipal,
                 notesRel)));
         }
 
@@ -239,10 +238,12 @@ internal sealed class PublicChangelogSynchronizer(
         }
         else
         {
+            // The archive is committed after publication, so it is absent from the signed tag.
+            string archiveBase = $"{_releaseConfig.Repository.PublicationBase.TrimEnd('/')}/{EscapePath(_releaseConfig.Repository.DefaultBranch)}";
             foreach (PublicationReleaseRecord record in records)
             {
-                string notesUrl = $"{_releaseConfig.Repository.PublicationBase.TrimEnd('/')}/{record.TagName}/{record.NotesRelativePath}";
-                section.Append($"- **[{record.TagName}]({notesUrl})** — commit `{record.CommitOid[..12]}`, `SHA256SUMS` `{record.Sha256SumsDigest[..12]}`, signed by `{record.SignerPrincipal}`\n");
+                string notesUrl = $"{archiveBase}/{EscapePath(record.NotesRelativePath)}";
+                section.Append($"- **[{record.TagName}]({notesUrl})** — commit `{record.CommitOid[..12]}`, `SHA256SUMS` `{record.Sha256SumsDigest[..12]}`\n");
             }
         }
 
@@ -250,4 +251,7 @@ internal sealed class PublicChangelogSynchronizer(
         string updated = existing[..beginIdx] + section + existing[(endIdx + EndMarker.Length)..];
         return OperationResult<string>.Ok(updated);
     }
+
+    private static string EscapePath(string path) =>
+        string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
 }

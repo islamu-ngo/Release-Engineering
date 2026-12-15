@@ -5,5 +5,4 @@ internal sealed record PublicationReleaseRecord(
     string TagName,
     string CommitOid,
     string Sha256SumsDigest,
-    string SignerPrincipal,
     string NotesRelativePath);

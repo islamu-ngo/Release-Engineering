@@ -49,6 +49,7 @@ public sealed class PublicChangelogSynchronizerTests
             "islamu-ngo/sample-sync",
             "Sample Sync",
             "islamu.sample-sync.release-checksums");
+        config = config with { Repository = config.Repository with { DefaultBranch = "develop" } };
 
         ReleaseArtifactSealer sealer = new(config);
         OperationResult<SealedReleaseOutcome> sealedOutcome = await sealer.SealAsync(
@@ -71,6 +72,12 @@ public sealed class PublicChangelogSynchronizerTests
         OperationResult<PublicChangelogSyncResult> synced = await syncer.SynchronizeAsync(repoRoot, checkOnly: false);
         await Assert.That(synced.IsSuccess).IsTrue();
         await Assert.That(synced.Value!.ReleaseCount).IsEqualTo(1);
+
+        string page = await File.ReadAllTextAsync(synced.Value.PublicPagePath);
+        string manifest = await File.ReadAllTextAsync(synced.Value.ManifestPath);
+        await Assert.That(page).Contains("https://github.com/islamu-ngo/sample-sync/blob/develop/docs/internal/releases/0.1.0/release-notes.md");
+        await Assert.That(page).DoesNotContain(steward.Principal);
+        await Assert.That(manifest).DoesNotContain(steward.Principal);
 
         // --check passes cleanly after sync
         OperationResult<PublicChangelogSyncResult> afterSync = await syncer.SynchronizeAsync(repoRoot, checkOnly: true);
