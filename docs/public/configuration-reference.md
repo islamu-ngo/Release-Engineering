@@ -264,6 +264,8 @@ Comparisons read committed Git objects, not generated staging files or an archiv
 
 Each `changes/CHG-YYYY-NNNN.yaml` belongs to one matching visible commit through `Change-Id: CHG-YYYY-NNNN`. Type and scope must match. Duplicate IDs, missing files, unlinked fragments and repeated references stop preparation. The title, summary and impacts are read from this version only. The configured archive root is reserved for sealed releases.
 
+On `change_allocation_busy`, wait for the other local writer to finish before retrying. On `change_allocation_failed`, inspect the input directory, permissions, available storage and any existing reservation with the repository owner. A leftover file alone does not establish that a writer is active. The command never removes an unowned reservation.
+
 `--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, set `previousPublishedTag` to the previous release tag, for example `v0.1.0`. The CLI uses that local tag's target commit. If you also supply `baseCommitOid`, it must match the target.
 
 The range excludes the base commit and includes the commit at `HEAD`. A missing tag, conflicting base, or mismatched version stops preparation before it writes artifacts.

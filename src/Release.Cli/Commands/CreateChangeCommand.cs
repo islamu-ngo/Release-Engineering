@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
+using Release.Cli.Infrastructure;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
 using Release.Cli.Primitives;
@@ -8,11 +9,11 @@ namespace Release.Cli.Commands;
 
 internal sealed class CreateChangeCommand(
     CommandContextLoader contextLoader,
-    ChangeIdPolicy changeIdPolicy,
+    ChangeFragmentStore changeStore,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly ChangeIdPolicy _changeIdPolicy = changeIdPolicy;
+    private readonly ChangeFragmentStore _changeStore = changeStore;
     private readonly ICommandOutput _output = output;
 
     public Command Build()
@@ -88,7 +89,7 @@ internal sealed class CreateChangeCommand(
                 return _contextLoader.EmitFailure(safety);
             }
 
-            var created = await _changeIdPolicy.CreateAsync(
+            var created = await _changeStore.CreateAsync(
                 versionTree: input.Value!.VersionTree, releaseDirectory: input.Value.Selected,
                 createFragment: id => new ChangeFragment(1, id, type, scope, group, title, summary, Backport: false, Impacts: []),
                 cancellationToken: cancellationToken);

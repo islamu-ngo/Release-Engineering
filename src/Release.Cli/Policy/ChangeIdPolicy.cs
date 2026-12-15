@@ -1,14 +1,13 @@
 using System.Globalization;
 using System.Text;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
 using Release.Cli.Policy.Models;
 using Release.Cli.Primitives;
 using Release.Cli.Yaml;
 
 namespace Release.Cli.Policy;
 
-internal sealed class ChangeIdPolicy(TimeProvider? timeProvider = null)
+internal static class ChangeIdPolicy
 {
     private static readonly HashSet<string> FragmentKeys =
     [
@@ -31,90 +30,19 @@ internal sealed class ChangeIdPolicy(TimeProvider? timeProvider = null)
         "reference",
     ];
 
-    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-
-    public async Task<OperationResult<(ChangeId Id, string Path)>> CreateAsync(
-        string versionTree, string releaseDirectory, Func<ChangeId, ChangeFragment> createFragment, CancellationToken cancellationToken)
-    {
-        int year = _timeProvider.GetUtcNow().Year;
-        string reservation = Path.Combine(versionTree, $".allocate-{year:D4}.lock");
-        try
-        {
-            Directory.CreateDirectory(versionTree);
-            await using FileStream? lease = Reserve(reservation);
-            if (lease is null)
-            {
-                return OperationResult<(ChangeId, string)>.Fail(
-                    "change_allocation_busy", "Cannot acquire the change ID reservation for this year.");
-            }
-
-            string changes = Path.Combine(releaseDirectory, "changes");
-            var allocation = AllocateNextId(versionTree, changes, year);
-            if (!allocation.IsSuccess)
-            {
-                return OperationResult<(ChangeId, string)>.FailFrom(allocation);
-            }
-
-            ChangeFragment fragment = createFragment(allocation.Value);
-            string path = Path.Combine(changes, $"{fragment.Id.Value}.yaml");
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                path, Encoding.UTF8.GetBytes(FormatFragmentYaml(fragment)), overwrite: false, cancellationToken: cancellationToken);
-            return write.IsSuccess
-                ? OperationResult<(ChangeId, string)>.Ok((fragment.Id, path))
-                : OperationResult<(ChangeId, string)>.FailFrom(write);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return OperationResult<(ChangeId, string)>.Fail("change_allocation_failed", "Cannot reserve or write the change fragment.");
-        }
-    }
-
-    private static FileStream? Reserve(string path)
-    {
-        try
-        {
-            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                bufferSize: 1, options: FileOptions.DeleteOnClose);
-        }
-        catch (IOException)
-        {
-            // The winning writer may already have released its lease by the time we observe the failed create.
-            return null;
-        }
-    }
-
-    private static OperationResult<ChangeId> AllocateNextId(string versionTree, string changesDirectory, int year)
+    public static OperationResult<ChangeId> AllocateNextId(int year, IEnumerable<string> existingIds)
     {
         int maxSequence = 0;
-        IEnumerable<string> directories = Directory.EnumerateDirectories(versionTree)
-            .Select(directory => Path.Combine(directory, "changes")).Append(changesDirectory).Distinct(StringComparer.Ordinal);
-        foreach (string directory in directories)
+        foreach (string candidate in existingIds)
         {
-            if (PathSafety.IsSymlinkOrReparsePoint(Path.GetDirectoryName(directory)!) || PathSafety.IsSymlinkOrReparsePoint(directory))
+            OperationResult<ChangeId> parsed = ChangeId.Parse(candidate);
+            if (!parsed.IsSuccess)
             {
-                return OperationResult<ChangeId>.Fail(DiagnosticCodes.PathSymlinkRejected, "Linked author input directories are not supported.");
+                return OperationResult<ChangeId>.FailFrom(parsed);
             }
 
-            if (!Directory.Exists(directory))
-            {
-                continue;
-            }
-
-            foreach (string file in Directory.EnumerateFiles(directory, $"CHG-{year:D4}-*.yaml"))
-            {
-                string stem = Path.GetFileNameWithoutExtension(file);
-                OperationResult<ChangeId> parsed = ChangeId.Parse(stem);
-                if (!parsed.IsSuccess)
-                {
-                    return OperationResult<ChangeId>.FailFrom(parsed);
-                }
-
-                if (int.TryParse(stem.AsSpan(9, 4), NumberStyles.None, CultureInfo.InvariantCulture, out int seq)
-                    && seq > maxSequence)
-                {
-                    maxSequence = seq;
-                }
-            }
+            ReadOnlySpan<char> sequence = candidate.AsSpan(candidate.LastIndexOf('-') + 1);
+            maxSequence = Math.Max(maxSequence, int.Parse(sequence, NumberStyles.None, CultureInfo.InvariantCulture));
         }
 
         string next = string.Create(CultureInfo.InvariantCulture, $"CHG-{year:D4}-{maxSequence + 1:D4}");

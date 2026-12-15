@@ -1,4 +1,6 @@
 using Release.Cli.Commands;
+using Release.Cli.Infrastructure;
+using Release.Cli.Policy.Models;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
 using TUnit.Assertions;
@@ -9,6 +11,65 @@ namespace Release.Cli.Tests.Commands;
 
 public sealed class ReleaseAuthoringTests
 {
+    [Test]
+    public async Task HeldReservation_RejectsOnlySameYearAndReleasesAfterDisposal()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string tree = Path.Combine(repo, "eng/release/inputs");
+        using (var held = (ChangeReservation.Acquired)ChangeReservation.TryAcquire(tree, year: 2026))
+        {
+            using var other = (ChangeReservation.Acquired)ChangeReservation.TryAcquire(tree, year: 2027);
+            var rejected = await CreateAsync(repo, "0.1.0");
+            await Assert.That(rejected.Error).Contains("[change_allocation_busy]");
+            await Assert.That(rejected.Output).IsEqualTo(string.Empty);
+            await Assert.That(Directory.Exists(Path.Combine(tree, "0.1.0"))).IsFalse();
+        }
+
+        var retry = await CreateAsync(repo, "0.1.0");
+        await Assert.That(retry.Exit).IsEqualTo(0);
+        await Assert.That(retry.Output).Contains("CHG-2026-0001");
+    }
+
+    [Test]
+    public async Task CancellationAfterAllocation_ReleasesReservationWithoutPublishing()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string tree = Path.Combine(repo, "eng/release/inputs");
+        using CancellationTokenSource cancellation = new();
+        ChangeFragmentStore store = new(new AllocationClock());
+        var write = store.CreateAsync(tree, Path.Combine(tree, "0.1.0"), id =>
+        {
+            cancellation.Cancel();
+            return new ChangeFragment(1, id, "fix", "cli", "Changes", "Sample", "Guidance", Backport: false, Impacts: []);
+        }, cancellationToken: cancellation.Token);
+        await Assert.That(async () => await write).Throws<OperationCanceledException>();
+        await Assert.That(Directory.GetFiles(tree, "*", SearchOption.AllDirectories)).IsEmpty();
+        var retry = await CreateAsync(repo, "0.1.0");
+        await Assert.That(retry.Exit).IsEqualTo(0);
+        await Assert.That(retry.Output).Contains("CHG-2026-0001");
+    }
+
+    [Test]
+    public async Task UnownedReservationPath_IsAnOperationalFailureAndMustNotBeRemoved()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string tree = Directory.CreateDirectory(Path.Combine(repo, "eng/release/inputs")).FullName;
+        string obstruction = Path.Combine(tree, ".allocate-2026.lock");
+        await File.WriteAllTextAsync(obstruction, "unowned data");
+
+        var result = await CreateAsync(repo, "0.1.0");
+
+        await Assert.That(result.Error).Contains("[change_allocation_failed]");
+        await Assert.That(result.Error).DoesNotContain("change_allocation_busy");
+        await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(result.Output).IsEqualTo(string.Empty);
+        await Assert.That(await File.ReadAllTextAsync(obstruction)).IsEqualTo("unowned data");
+        await Assert.That(Directory.Exists(Path.Combine(tree, "0.1.0"))).IsFalse();
+    }
+
     [Test]
     public async Task CreateAndPrepare_UseOneVersionedTreeAndNeverReuseAnEarlierId()
     {

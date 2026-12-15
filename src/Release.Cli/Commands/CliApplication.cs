@@ -2,6 +2,7 @@ using System.CommandLine;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Differs;
+using Release.Cli.Infrastructure;
 using Release.Cli.Policy;
 using Release.Cli.Toolchain;
 using Release.Cli.Trust;
@@ -26,7 +27,7 @@ internal sealed class CliApplication
         ReleaseConfigLoader configLoader = new();
         ReleasePolicyLoader policyLoader = new();
         CommandContextLoader contextLoader = new(globalOptions, gitValidator, configLoader, policyLoader, output);
-        ChangeIdPolicy changeIdPolicy = new(timeProvider);
+        ChangeFragmentStore changeStore = new(timeProvider ?? TimeProvider.System);
         GitProcessObjectReader gitObjectReader = new(processRunner);
         ContractDiffPipeline diffPipeline = new(
         [
@@ -46,7 +47,7 @@ internal sealed class CliApplication
 
         _rootCommand.Subcommands.Add(new PreflightCommitCommand(contextLoader, output).Build());
         _rootCommand.Subcommands.Add(new PreflightRangeCommand(contextLoader, gitValidator, output).Build());
-        _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, changeIdPolicy, output).Build());
+        _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, changeStore, output).Build());
         _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, output).Build());
         _rootCommand.Subcommands.Add(new VerifyToolsCommand(contextLoader, toolchainStore, output).Build());
         _rootCommand.Subcommands.Add(new VerifyReleaseTagCommand(contextLoader, tagVerifier, output).Build());
