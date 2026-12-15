@@ -9,7 +9,8 @@ namespace Release.Cli.Policy;
 internal sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, ReleasePolicy? policy = null)
 {
     private readonly ReleaseConfig _releaseConfig = releaseConfig;
-    private readonly IReadOnlyList<string> _requiredBreakingImpacts = policy?.RequiredBreakingImpacts ?? [];
+    private readonly IReadOnlyList<string> _requiredBreakingImpacts =
+        policy?.RequiredBreakingImpacts.Select(category => category.Trim()).Distinct(StringComparer.Ordinal).ToArray() ?? [];
 
     public OperationResult<ReleaseContextDocument> Evaluate(
         ReleaseManifestInput manifest,

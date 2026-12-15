@@ -15,21 +15,26 @@ public sealed class ReleaseContextEvaluatorTests
     private const string SampleOid = "9d1588801234567890abcdef1234567890abcdef";
 
     [Test]
-    public async Task Evaluate_RequiresTheValidatedCategoryFromFragmentGuidance()
+    [Arguments(false, " operator ")]
+    [Arguments(true, " operator ")]
+    [Arguments(true, "operator")]
+    public async Task Evaluate_RequiresTheValidatedCategoryFromEitherSource(bool nested, string category)
     {
-        ReleasePolicy policy = PolicyTestFixtures.CreateStandardPolicy(requiredBreakingImpacts: ["operator"]);
+        ReleasePolicy policy = PolicyTestFixtures.CreateStandardPolicy(requiredBreakingImpacts: [category]);
         ReleaseContextEvaluator evaluator = new(
             PolicyTestFixtures.CreateSampleReleaseConfig("islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy);
         ReleaseInputValidator validator = new(policy);
         string input = $"schemaVersion: 1\nversion: 2.0.0\nreleaseDate: 2026-12-15\nbaseCommitOid: {SampleOid}\n";
         ChangeFragment fragment = new(1, ChangeId.Parse("CHG-2026-0001").Value, "fix", "cli", "Changes",
-            "Update", "Summary", Backport: false, Impacts: [new("operator", "required", "Read", "guide")]);
+            "Update", "Summary", Backport: false, Impacts: [new(category, "required", "Read", "guide")]);
         CommitEvaluation[] commits =
         [
             new(new GitOid(SampleOid), "fix", "cli", "remove option", true, "removed", fragment.Id, false, null, "Changes", CommitVisibility.Breaking),
         ];
         var missing = validator.Validate(input, "Release", []);
-        var complete = validator.Validate(input, "Release", [fragment]);
+        var complete = nested
+            ? validator.Validate(input, "Release", [fragment])
+            : validator.Validate(input + "impacts:\n  - category: ' operator '\n    disposition: required\n    detail: Read\n    reference: guide\n", "Release", []);
         await Assert.That(missing.IsSuccess).IsTrue();
         await Assert.That(complete.IsSuccess).IsTrue();
         await Assert.That(evaluator.Evaluate(missing.Value!, commits, []).DiagnosticCode)

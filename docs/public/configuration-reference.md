@@ -246,6 +246,7 @@ embargoKeywords:
 ```
 
 - `releaseVisibleTypes` and `internalTypes` must be disjoint.
+- `requiredBreakingImpacts` matches release and fragment categories after trimming surrounding whitespace on both sides. Matching remains case-sensitive.
 - Any commit carrying `Changelog: skip` must also provide a non-empty `Changelog-Reason:` trailer.
 - `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. Optional public handle credits stay separate from the sealed notes.
 - `prepare` checks maintainer summaries, fragment headings and prose, and every impact category, disposition, detail and reference. Guidance from `release.yaml` and change fragments is normalized once for both required categories and rendering. Restricted text in public JSON or final Markdown, including text added by a custom template, rejects preparation before any public file is written. Correct the source rather than editing the generated notes.
