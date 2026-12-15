@@ -60,7 +60,29 @@ internal sealed class BuildWorkspace : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("release-build-");
     public string Path => _directory.FullName;
-    public void Dispose() => _directory.Delete(recursive: true);
+
+    public void Dispose()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Git writes read-only loose objects. Windows refuses to delete them even in a private scratch tree.
+            EnumerationOptions options = new()
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = false,
+            };
+            foreach (FileInfo file in _directory.EnumerateFiles("*", options))
+            {
+                if (file.IsReadOnly && file.FullName.Contains(@"\.git\objects\", StringComparison.OrdinalIgnoreCase))
+                {
+                    file.IsReadOnly = false;
+                }
+            }
+        }
+
+        _directory.Delete(recursive: true);
+    }
 }
 
 internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary<string, string?> environment)

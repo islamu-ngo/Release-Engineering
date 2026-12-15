@@ -44,6 +44,8 @@ The pinned zizmor action forwards its token input to `GH_TOKEN`, even with onlin
 
 `RehearsalConsumerTests` runs the built host with a conflicting parent SDK, a stale developer package and an exact candidate from `dotnet pack --no-build`. A missing candidate must fail even when another build of that version is present. `Verify packed consumer` and the trimmed Linux smoke use an external synthetic repository with no custom lock or template. Both must verify the embedded tool pins, render the fixture's notes and return 64 for an invalid option. Provision `git-cliff` and `oasdiff` first.
 
+The fixture uses the default versioned input directory under the Git root. On Unix the regression test deliberately reaches the scratch directory through a temporary alias, as on macOS. This must not relax the CLI's rejection of linked input paths. On Windows the host must also remove read-only Git objects from its own disposable repository. Require a zero process exit, not just the smoke output printed before cleanup.
+
 Every security-critical subsystem must maintain explicit negative tests proving fail-closed behavior:
 
 1. **Tag & Signature Verification (`Integration/`):**

@@ -32,15 +32,19 @@ public sealed class RehearsalConsumerTests
             string decoy = Path.Combine(stale, $"islamu.release.{version}.nupkg");
             File.Copy(package, decoy);
             await File.AppendAllTextAsync(decoy, "different build");
+            string scratch = Directory.CreateDirectory(Path.Combine(parent.FullName, "scratch")).FullName;
+            string temporaryRoot = OperatingSystem.IsWindows()
+                ? scratch
+                : Directory.CreateSymbolicLink(Path.Combine(parent.FullName, "temporary alias"), scratch).FullName;
             ProcessExecutionRequest smoke = new(
                 FileName: "dotnet",
                 Arguments: ["eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll", "consumer-smoke", package],
                 WorkingDirectory: root,
                 EnvironmentVariables: new Dictionary<string, string?>
                 {
-                    ["TMPDIR"] = parent.FullName,
-                    ["TEMP"] = parent.FullName,
-                    ["TMP"] = parent.FullName,
+                    ["TMPDIR"] = temporaryRoot,
+                    ["TEMP"] = temporaryRoot,
+                    ["TMP"] = temporaryRoot,
                     ["NUGET_PACKAGES"] = cache,
                 });
 
@@ -58,7 +62,7 @@ public sealed class RehearsalConsumerTests
 
             var invalid = await RunAsync(smoke, expectedExit: 1);
             await Assert.That(invalid.StandardError).Contains("Invalid candidate package specification");
-            await Assert.That(Directory.GetDirectories(parent.FullName, "release-build-*").Length).IsEqualTo(0);
+            await Assert.That(Directory.GetDirectories(scratch, "release-build-*").Length).IsEqualTo(0);
             await Assert.That(File.Exists(decoy)).IsTrue();
 
             async Task<ProcessExecutionResult> RunAsync(ProcessExecutionRequest request, int expectedExit = 0)
