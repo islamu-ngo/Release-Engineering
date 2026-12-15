@@ -62,14 +62,19 @@ internal sealed class DiffContractsCommand(
             }
 
             bool isInitial = parseResult.GetValue(initialReleaseOption);
-            string? lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
+            var lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
+            if (!lockOverride.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(lockOverride);
+            }
+
             OperationResult<ContractDiffDocument> diffResult = await _pipeline.RunAsync(
                 ctx.Value!.RepositoryRoot,
                 ctx.Value.Config.Contracts,
                 baseOid,
                 headOid.Value,
                 isInitial,
-                overrideToolchainLockPath: lockOverride,
+                overrideToolchainLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
 
             if (!diffResult.IsSuccess)

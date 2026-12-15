@@ -54,6 +54,12 @@ internal sealed class PrepareCommand(
             }
 
             LoadedCommandContext ctx = ctxResult.Value!;
+            var lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx);
+            if (!lockOverride.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(lockOverride);
+            }
+
             OperationResult<SemVerVersion> versionResult = SemVerVersion.Parse(parseResult.GetValue(versionOption));
             if (!versionResult.IsSuccess)
             {
@@ -97,14 +103,13 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(evaluatedCommits);
             }
 
-            string? lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx);
             OperationResult<ContractDiffDocument> contractDiff = await _diffPipeline.RunAsync(
                 ctx.RepositoryRoot,
                 ctx.Config.Contracts,
                 manifest.BaseCommitOid,
                 head,
                 manifest.BaselineStatus == BaselineStatus.InitialRelease,
-                overrideToolchainLockPath: lockOverride,
+                overrideToolchainLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
             if (!contractDiff.IsSuccess)
             {
@@ -157,7 +162,7 @@ internal sealed class PrepareCommand(
             OperationResult<string> renderedNotes = await _cliffRenderer.RenderReleaseNotesAsync(
                 cliffToml.Value!,
                 renderingContext.Value!,
-                overrideLockPath: lockOverride,
+                overrideLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
             if (!renderedNotes.IsSuccess)
             {

@@ -50,6 +50,7 @@ dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Re
 
 # Provision SHA-256-verified pinned OSS tools (git-cliff 2.14.2, oasdiff 1.44.0) for real-binary parity tests
 dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff
 
 # Run full TUnit test suite (or filter a single test class)
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
@@ -61,6 +62,8 @@ dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 # Validate repository commits against self-dogfooding policy
 dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
 ```
+
+Omit `--tools` on both commands to provision and verify the full four-tool release set. An empty selection is not a default. Explicit configuration and lock errors must be fixed, not bypassed by retrying with bundled pins.
 
 ### Dual Packaging Verification (NuGet Tool + Trimmed Single-File Binary)
 

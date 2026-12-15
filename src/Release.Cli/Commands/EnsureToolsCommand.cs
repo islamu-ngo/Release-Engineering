@@ -8,8 +8,6 @@ internal sealed class EnsureToolsCommand(
     IToolchainDownloader downloader,
     ICommandOutput output)
 {
-    private static readonly string[] DefaultTools = ["git-cliff", "oasdiff", "nfpm", "syft"];
-
     private readonly CommandContextLoader _contextLoader = contextLoader;
     private readonly IToolchainDownloader _downloader = downloader;
     private readonly ICommandOutput _output = output;
@@ -31,28 +29,31 @@ internal sealed class EnsureToolsCommand(
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            OperationResult<LoadedCommandContext> ctx = await _contextLoader.LoadAsync(parseResult, requireGitRepository: false, cancellationToken);
-            string? overrideLock = ctx.IsSuccess ? CommandContextLoader.ResolveToolchainLockOverridePath(ctx.Value!) : null;
-
-            string? toolsCsv = parseResult.GetValue(toolsOption);
-            string[] requestedTools = string.IsNullOrWhiteSpace(toolsCsv)
-                ? DefaultTools
-                : toolsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var selection = await _contextLoader.SelectToolsAsync(parseResult, parseResult.GetValue(toolsOption), cancellationToken);
+            if (!selection.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(selection);
+            }
 
             string? cacheDir = parseResult.GetValue(cacheDirOption);
             string? platform = parseResult.GetValue(platformOption);
             bool printPaths = parseResult.GetValue(printPathsOption);
 
-            foreach (string tool in requestedTools)
+            List<ToolchainBinaryInfo> results = [];
+            foreach (string tool in selection.Value!.Names)
             {
                 OperationResult<ToolchainBinaryInfo> ensured = await _downloader.EnsureToolAsync(
-                    tool, cacheDir, platform, overrideLock, cancellationToken);
+                    tool, cacheDir, platform, overrideLockPath: selection.Value.OverrideLockPath, cancellationToken: cancellationToken);
                 if (!ensured.IsSuccess)
                 {
                     return _contextLoader.EmitFailure(ensured);
                 }
 
-                ToolchainBinaryInfo info = ensured.Value!;
+                results.Add(ensured.Value!);
+            }
+
+            foreach (ToolchainBinaryInfo info in results)
+            {
                 if (printPaths)
                 {
                     string key = info.ToolName.Replace('-', '_').ToUpperInvariant() + "_PATH";

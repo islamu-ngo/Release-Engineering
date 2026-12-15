@@ -4,6 +4,7 @@ using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
+using Release.Cli.Toolchain;
 using Release.Cli.Trust;
 
 namespace Release.Cli.Commands;
@@ -28,8 +29,7 @@ internal sealed class CommandContextLoader(
         bool requireGitRepository = true,
         CancellationToken cancellationToken = default)
     {
-        string? repoArg = parseResult.GetValue(_globalOptions.RepoPath);
-        string startDir = string.IsNullOrWhiteSpace(repoArg) ? Directory.GetCurrentDirectory() : Path.GetFullPath(repoArg);
+        string startDir = ResolveStartDirectory(parseResult);
 
         string repoRoot;
         if (requireGitRepository)
@@ -48,9 +48,24 @@ internal sealed class CommandContextLoader(
         }
 
         string? configArg = parseResult.GetValue(_globalOptions.ConfigPath);
+        if (configArg is not null && string.IsNullOrWhiteSpace(configArg))
+        {
+            return OperationResult<LoadedCommandContext>.Fail(
+                DiagnosticCodes.ConfigPathInvalid, "Provide a nonempty --config path.", ExitCodeCategory.Usage);
+        }
+
         string configFullPath = ResolveConfigPath(repoRoot, configArg);
 
-        OperationResult<ReleaseConfig> configResult = _configLoader.LoadFromFile(configFullPath);
+        OperationResult<ReleaseConfig> configResult;
+        try
+        {
+            configResult = _configLoader.LoadFromFile(configFullPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return OperationResult<LoadedCommandContext>.Fail(
+                "config_unreadable", "Cannot read the selected configuration.", ExitCodeCategory.NotConfigured);
+        }
         if (!configResult.IsSuccess)
         {
             return OperationResult<LoadedCommandContext>.FailFrom(configResult);
@@ -91,15 +106,79 @@ internal sealed class CommandContextLoader(
         return OperationResult<(ReleasePolicy, ScopeRegistry)>.Ok((policy.Value!, scopes.Value!));
     }
 
-    public static string? ResolveToolchainLockOverridePath(LoadedCommandContext context)
+    public async Task<OperationResult<ToolSelection>> SelectToolsAsync(
+        ParseResult parseResult, string? requested, CancellationToken cancellationToken)
+    {
+        // Only a genuinely absent default allows bootstrap. A failed load is never a default.
+        if (parseResult.GetValue(_globalOptions.ConfigPath) is null)
+        {
+            try
+            {
+                string root = ResolveStartDirectory(parseResult);
+                string path = Path.Combine(root, DefaultConfigRelativePath);
+                OperationResult containment = PathSafety.EnsureNoSymlinkOrReparsePointInChain(path, root);
+                if (!containment.IsSuccess)
+                {
+                    return OperationResult<ToolSelection>.FailFrom(containment);
+                }
+
+                _ = File.GetAttributes(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return ToolSelection.Create(requested, overrideLockPath: null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return OperationResult<ToolSelection>.Fail(
+                    "config_unreadable", "Cannot inspect the default configuration.", ExitCodeCategory.NotConfigured);
+            }
+        }
+
+        var context = await LoadAsync(parseResult, requireGitRepository: false, cancellationToken);
+        if (!context.IsSuccess)
+        {
+            return OperationResult<ToolSelection>.FailFrom(context);
+        }
+
+        var source = ResolveToolchainLockOverridePath(context.Value!);
+        return source.IsSuccess
+            ? ToolSelection.Create(requested, source.Value)
+            : OperationResult<ToolSelection>.FailFrom(source);
+    }
+
+    public static OperationResult<string?> ResolveToolchainLockOverridePath(LoadedCommandContext context)
     {
         if (context.Config.Policy.ToolchainLockPath is not { } rel)
         {
-            return null;
+            return OperationResult<string?>.Ok(null);
         }
 
         OperationResult<string> resolved = PathSafety.ResolveContainedPath(context.RepositoryRoot, rel);
-        return resolved.IsSuccess ? resolved.Value : null;
+        if (!resolved.IsSuccess)
+        {
+            return OperationResult<string?>.FailFrom(resolved);
+        }
+
+        // A disabled differ must not conceal a broken explicit lock.
+        try
+        {
+            var loaded = ToolchainLockLoader.LoadFromFile(resolved.Value!);
+            return loaded.IsSuccess
+                ? OperationResult<string?>.Ok(resolved.Value)
+                : OperationResult<string?>.FailFrom(loaded);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return OperationResult<string?>.Fail(
+                "toolchain_lock_unreadable", "Cannot read the configured toolchain lock.", ExitCodeCategory.NotConfigured);
+        }
+    }
+
+    private string ResolveStartDirectory(ParseResult parseResult)
+    {
+        string? repo = parseResult.GetValue(_globalOptions.RepoPath);
+        return string.IsNullOrWhiteSpace(repo) ? Directory.GetCurrentDirectory() : Path.GetFullPath(repo);
     }
 
     private static string ResolveConfigPath(string repoRoot, string? configArg)

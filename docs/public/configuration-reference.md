@@ -262,7 +262,8 @@ The range excludes the base commit and includes the commit at `HEAD`. A missing 
 Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft`) across `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64` with immutable HTTPS download URLs, exact archive SHA-256 digests, and exact extracted executable SHA-256 digests.
 
 - `islamu-release ensure-tools --tools git-cliff,oasdiff` downloads archives over TLS, verifies archive SHA-256 before extraction, prevents Zip Slip / symlink archive escapes, verifies the extracted executable's SHA-256 before promoting it atomically into the tool cache, and fails closed on any mismatch.
-- `islamu-release verify-tools` verifies cached binaries 100% offline with zero network access.
+- `islamu-release verify-tools` verifies all four cached binaries offline. Both commands select `git-cliff,oasdiff,nfpm,syft` when `--tools` is omitted. Request a subset explicitly; names are trimmed and de-duplicated in request order. Blank or comma-only selections return usage exit 64. `ensure-tools --print-paths` emits `KEY=PATH` lines only after the entire selection succeeds.
+- Standalone provisioning and verification use embedded pins when the default configuration is absent. A valid configuration may also omit `policy.toolchainLockPath`. An explicit `--config` must be nonempty and readable. Invalid configuration, missing or invalid declared pins, or a symlink along the lock path stop the command, even with cached tools. `prepare` and `diff-contracts` require configuration and enforce the same override checks.
 
 ---
 
