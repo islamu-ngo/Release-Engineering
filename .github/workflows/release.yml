@@ -1,0 +1,244 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+  MSBUILDDISABLENODEREUSE: '1'
+  ISLAMU_EXECUTION_PROFILE: constrained
+  DOTNET_GCConserveMemory: '5'
+
+jobs:
+  preflight:
+    name: Verify the signed release tag
+    if: github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+      tag-object: ${{ steps.tag.outputs.tag-object }}
+    steps:
+      - name: Require NuGet Trusted Publishing configuration
+        env:
+          NUGET_USER: ${{ vars.NUGET_USER }}
+        run: |
+          [[ -n "${NUGET_USER//[[:space:]]/}" ]] || {
+            echo '::error::Set the NUGET_USER repository variable before tagging.'
+            exit 1
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - id: tag
+        uses: $/actions/preflight-tag
+        with:
+          token: ${{ github.token }}
+          cli-mode: source
+
+  build:
+    name: Pack the tool and four standalone binaries
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      packages: ${{ steps.upload.outputs.artifact-id }}
+      sboms: ${{ steps.package.outputs.sboms }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - id: package
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          STAGE: ${{ runner.temp }}/stage
+          TAG_OBJECT: ${{ needs.preflight.outputs.tag-object }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse --verify "$GITHUB_REF") == "$TAG_OBJECT" ]]
+          bash eng/release/package-cli.sh
+          {
+            echo 'sboms<<EOF'
+            cat "$RUNNER_TEMP/sbom-files"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stage/
+          if-no-files-found: error
+          compression-level: 0
+
+  prepare-and-seal:
+    name: Generate SBOMs, render notes and seal
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      sealed: ${{ steps.upload.outputs.artifact-id }}
+      subjects: ${{ steps.prepare.outputs.subjects }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.packages }}
+          path: ${{ runner.temp }}/stage
+          digest-mismatch: error
+      - id: prepare
+        uses: $/actions/prepare-and-seal
+        with:
+          cli-mode: source
+          version: ${{ needs.preflight.outputs.version }}
+          commit: ${{ needs.preflight.outputs.commit }}
+          directory: ${{ runner.temp }}/stage
+          release-dir: eng/release/inputs/${{ needs.preflight.outputs.version }}
+          sbom-files: ${{ needs.build.outputs.sboms }}
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sealed-${{ github.run_attempt }}
+          path: ${{ steps.prepare.outputs.directory }}/
+          if-no-files-found: error
+          compression-level: 0
+
+  sign-and-attest:
+    name: Attest ${{ matrix.subject }}
+    needs: prepare-and-seal
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # Obtain short-lived caller certificates for Cosign and attestations.
+      attestations: write # Store provenance and CycloneDX attestations on GitHub.
+    strategy:
+      fail-fast: false
+      matrix:
+        subject: ${{ fromJSON(needs.prepare-and-seal.outputs.subjects) }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare-and-seal.outputs.sealed }}
+          path: ${{ runner.temp }}/sealed
+          digest-mismatch: error
+      - id: sign
+        uses: $/actions/sign-and-attest
+        with:
+          directory: ${{ runner.temp }}/sealed
+          subject: ${{ matrix.subject }}
+      - id: upload
+        if: matrix.subject == 'files'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ needs.prepare-and-seal.outputs.sealed }}
+          path: ${{ steps.sign.outputs.bundle }}
+          if-no-files-found: error
+
+  publish-nuget:
+    name: Publish the tool to NuGet.org
+    needs: [preflight, prepare-and-seal, sign-and-attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # Exchange the release job identity for a short-lived NuGet API key.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare-and-seal.outputs.sealed }}
+          path: ${{ runner.temp }}/sealed
+          digest-mismatch: error
+      - name: Confirm current tag and sealed NuGet package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_OBJECT: ${{ needs.preflight.outputs.tag-object }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" |
+            jq -e --arg sha "$TAG_OBJECT" '.object.type == "tag" and .object.sha == $sha'
+          cd "$RUNNER_TEMP/sealed"
+          file="ISLAMU.Release.$VERSION.nupkg"
+          expected=$(jq -er --arg file "$file" '.packages[] | select(.fileName == $file).sha256' release-packages.v1.json)
+          mkdir -m 700 "$RUNNER_TEMP/nuget"
+          actual=$(tee "$RUNNER_TEMP/nuget/$file" < "$file" | sha256sum)
+          [[ "$actual" == "$expected  -" ]]
+      - id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push the attested tool
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          dotnet nuget push "$RUNNER_TEMP/nuget/ISLAMU.Release.$VERSION.nupkg" \
+            --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+
+  publish-release:
+    name: Verify draft assets and publish on GitHub
+    needs: [preflight, prepare-and-seal, sign-and-attest, publish-nuget]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: release
+    permissions:
+      contents: write # Create and promote the verified draft, then optionally append credits.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare-and-seal.outputs.sealed }}
+          path: ${{ runner.temp }}/sealed
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle-${{ needs.prepare-and-seal.outputs.sealed }}
+          path: ${{ runner.temp }}/bundle
+          digest-mismatch: error
+      - id: publish
+        uses: $/actions/publish-release
+        with:
+          directory: ${{ runner.temp }}/sealed
+          bundle: ${{ runner.temp }}/bundle/SHA256SUMS.sigstore.json
+          token: ${{ github.token }}
+          tag: ${{ github.ref_name }}
+          tag-object: ${{ needs.preflight.outputs.tag-object }}
+          commit: ${{ needs.preflight.outputs.commit }}
+      - if: vars.APPEND_CONTRIBUTORS == 'true'
+        uses: $/actions/append-contributors
+        with:
+          directory: ${{ runner.temp }}/sealed
+          token: ${{ github.token }}
+          release-id: ${{ steps.publish.outputs.release-id }}

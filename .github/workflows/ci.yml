@@ -66,6 +66,17 @@ jobs:
           set -euo pipefail
           dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 
+      - name: Exercise offline action and validator contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in eng/ci/*.sh eng/release/*.sh actions/*/*.sh tests/Actions/*.sh; do
+            bash -n "$script"
+          done
+          for suite in tests/Actions/*.sh; do
+            bash "$suite"
+          done
+
       - name: Validate repository commit history against self-dogfooding policy
         shell: bash
         run: |
