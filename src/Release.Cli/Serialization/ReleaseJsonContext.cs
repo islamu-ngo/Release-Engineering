@@ -16,6 +16,7 @@ namespace Release.Cli.Serialization;
 [JsonSerializable(typeof(ReleaseRenderingContextEntry[]))]
 [JsonSerializable(typeof(IReadOnlyList<ReleaseRenderingContextEntry>))]
 [JsonSerializable(typeof(ContractDiffDocument))]
+[JsonSerializable(typeof(ComparisonCoverage))]
 [JsonSerializable(typeof(OasDiffChangelogItem[]))]
 [JsonSerializable(typeof(ReleaseImageManifestDocument))]
 [JsonSerializable(typeof(ReleasePackageManifestDocument))]

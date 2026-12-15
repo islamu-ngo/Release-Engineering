@@ -1,8 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Differs.Models;
-using Release.Cli.Policy;
-using Release.Cli.Policy.Models;
 using Release.Cli.Primitives;
 
 namespace Release.Cli.Differs;
@@ -17,12 +15,12 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
         ContractsConfig contractsConfig,
         GitOid? baseCommitOid,
         GitOid headCommitOid,
-        bool isInitialRelease,
+        ComparisonOrigin origin,
         string? toolchainCacheDirectory = null,
         string? overrideToolchainLockPath = null,
         CancellationToken cancellationToken = default)
     {
-        if (!isInitialRelease && baseCommitOid is null)
+        if (origin != ComparisonOrigin.InitialRelease && baseCommitOid is null)
         {
             return OperationResult<ContractDiffDocument>.Fail(
                 DiagnosticCodes.ReleaseBaselineMissing,
@@ -39,7 +37,9 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
             }
         }
 
-        List<string> enabledDiffers = [];
+        Dictionary<string, ComparisonCoverage> coverage = Enum.GetValues<ContractDiffFamily>()
+            .Select(ContractDiffWireFormat.ToWireValue)
+            .ToDictionary(family => family, family => new ComparisonCoverage(family, "disabled", 0), StringComparer.Ordinal);
         List<ContractDiffEntry> allEntries = [];
 
         foreach (ContractDifferConfig differConfig in contractsConfig.Differs)
@@ -57,10 +57,15 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
                 return OperationResult<ContractDiffDocument>.FailFrom(targets);
             }
 
-            enabledDiffers.Add(differConfig.Kind);
-
-            if (isInitialRelease && baseCommitOid is null)
+            string family = differConfig.Kind switch
             {
+                "oasdiff" => "openapi",
+                "ef-migrations" => "migrations",
+                _ => differConfig.Kind,
+            };
+            if (baseCommitOid is null)
+            {
+                coverage[family] = new ComparisonCoverage(family, "no-baseline", 0);
                 continue;
             }
 
@@ -68,7 +73,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
                 repositoryRoot,
                 baseCommitOid,
                 headCommitOid,
-                isInitialRelease,
+                origin == ComparisonOrigin.InitialRelease,
                 differConfig,
                 toolchainCacheDirectory,
                 overrideToolchainLockPath);
@@ -79,18 +84,23 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
                 return OperationResult<ContractDiffDocument>.FailFrom(diffResult);
             }
 
+            coverage[family] = new ComparisonCoverage(family, "compared", targets.Value);
             allEntries.AddRange(diffResult.Value!);
         }
 
         IReadOnlyList<ContractDiffEntry> sorted = ContractDiffVocabulary.SortDeterministically(allEntries);
-        BaselineStatus status = isInitialRelease ? BaselineStatus.InitialRelease : BaselineStatus.TagAnchored;
-
         return OperationResult<ContractDiffDocument>.Ok(new ContractDiffDocument(
             SchemaVersion: 1,
-            BaselineStatus: BaselineStatusFormat.ToWireValue(status),
+            BaselineStatus: origin switch
+            {
+                ComparisonOrigin.InitialRelease => "initial-release",
+                ComparisonOrigin.ExplicitOids => "explicit-oids",
+                ComparisonOrigin.ResolvedTag => "tag-anchored",
+                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+            },
             BaseCommitOid: baseCommitOid?.Value,
             HeadCommitOid: headCommitOid.Value,
-            EnabledDiffers: enabledDiffers,
+            Coverage: coverage.Values.OrderBy(item => item.Family, StringComparer.Ordinal).ToArray(),
             HasBreakingChanges: ContractDiffVocabulary.ContainsBreaking(sorted),
             Changes: sorted));
     }

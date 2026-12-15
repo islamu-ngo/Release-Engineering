@@ -73,7 +73,7 @@ internal sealed class DiffContractsCommand(
                 ctx.Value.Config.Contracts,
                 baseOid,
                 headOid.Value,
-                isInitial,
+                origin: isInitial ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ExplicitOids,
                 overrideToolchainLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
 
@@ -93,7 +93,7 @@ internal sealed class DiffContractsCommand(
                 return _contextLoader.EmitFailure(write);
             }
 
-            _output.WriteLine($"contract_diff_ok: baseline={diffResult.Value!.BaselineStatus} changes={diffResult.Value.Changes.Count} breaking={diffResult.Value.HasBreakingChanges} output={outPath}");
+            _output.WriteLine($"contract_diff_ok: baseline={diffResult.Value!.BaselineStatus} changes={diffResult.Value.Changes.Count} breaking={diffResult.Value.HasBreakingChanges} {diffResult.Value.DescribeRange()} output={outPath}");
             return ExitCodes.Success;
         });
 

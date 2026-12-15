@@ -1,4 +1,4 @@
-﻿# Release 0.1.0
+# Release 0.1.0
 
 Sample Hybrid Tool | Release line `0.1.x` | Date `2026-12-14` | Channel `stable` | Previous `initial release`
 
@@ -27,7 +27,12 @@ First offline-verifiable release.
 
 ## Developer / API Integrator
 
-No OpenAPI or JSON Schema contract changes detected between pinned revisions.
+### Contract comparison
+
+Origin: `initial-release`. Base: `none`. Head: `9d1588801234567890abcdef1234567890abcdef`.
+
+- `openapi=no-baseline:0`
+- `json-schemas=disabled:0`
 
 ## Complete Commit Range
 

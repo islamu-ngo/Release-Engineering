@@ -7,6 +7,11 @@ internal sealed record ContractDiffDocument(
     string BaselineStatus,
     string? BaseCommitOid,
     string HeadCommitOid,
-    IReadOnlyList<string> EnabledDiffers,
+    IReadOnlyList<ComparisonCoverage> Coverage,
     bool HasBreakingChanges,
-    IReadOnlyList<ContractDiffEntry> Changes);
+    IReadOnlyList<ContractDiffEntry> Changes)
+{
+    public string DescribeRange() =>
+        $"base={BaseCommitOid ?? "none"} head={HeadCommitOid} " +
+        string.Join(' ', Coverage.Select(row => $"{row.Family}={row.State}:{row.TargetCount}"));
+}

@@ -254,6 +254,10 @@ embargoKeywords:
 
 ### Choosing the release range for `prepare`
 
+In `contract-diff.v1.json` and the rendering context's `extra.contractDiff`, `baselineStatus` is `explicit-oids` for direct comparison, `tag-anchored` for a resolved previous release tag, or `initial-release`. `baseCommitOid` is absent only for a direct `diff-contracts --initial-release` without a base. `headCommitOid` is always present.
+
+`coverage` replaces `enabledDiffers`. Each row reports `family`, `state` and `targetCount`. A disabled family is `disabled:0`. An enabled family without a permitted baseline is `no-baseline:0`. A successful comparison reports `compared` and the number of distinct targets across the two commits. For example, `configuration=compared:1` with no configuration findings means the selected file had no reported changes.
+
 Comparisons read committed Git objects, not generated staging files or an archived baseline. Do not mix `path`, `paths` and `root`. A required target must exist in at least one selected revision; an empty required root, unreadable revision or unsupported setting stops preparation.
 
 `create-change` and `prepare` both require `--version` and use `eng/release/inputs/<version>` by default. Use the same `--release-dir` for both if overriding this location. Neither `create-change` nor `preflight-commit` accepts `--target`; `preflight-range` still requires its comparison target.

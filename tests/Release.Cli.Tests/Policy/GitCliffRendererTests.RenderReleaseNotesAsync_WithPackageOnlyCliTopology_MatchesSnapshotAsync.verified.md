@@ -1,4 +1,4 @@
-﻿# Release 0.1.0
+# Release 0.1.0
 
 Sample CLI | Release line `0.1.x` | Date `2026-12-14` | Channel `stable` | Previous `initial release`
 
@@ -22,7 +22,7 @@ Package-only CLI distribution.
 
 ## Developer / API Integrator
 
-No OpenAPI or JSON Schema contract changes recorded for this release.
+No comparison evidence supplied.
 
 ## Complete Commit Range
 

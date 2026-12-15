@@ -57,6 +57,7 @@ When you are ready to ship a release (`v0.1.0`, `v0.2.0-rc.1`, etc.):
   ```bash
   dotnet tool run islamu-release -- prepare --version "0.1.0" --dry-run
   ```
+- Review the **Contract comparison** section. Match the displayed head and base to the intended commits. An initial release with an explicit base still compares selected targets. Disabled checks and checks without a baseline are not evidence of compatibility.
 - Cut and push an **offline SSH-signed annotated tag** with your dedicated release key:
   ```bash
   git -c gpg.format=ssh -c user.signingKey=~/.ssh/islamu_release_ed25519 \

@@ -121,7 +121,7 @@ internal sealed class PrepareCommand(
                 ctx.Config.Contracts,
                 manifest.BaseCommitOid,
                 head,
-                manifest.BaselineStatus == BaselineStatus.InitialRelease,
+                origin: manifest.PreviousPublishedTag is null ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ResolvedTag,
                 overrideToolchainLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
             if (!contractDiff.IsSuccess)
@@ -164,7 +164,8 @@ internal sealed class PrepareCommand(
                 releaseContext.Value!,
                 manifest,
                 evaluatedCommits.Value!,
-                new RenderingContractDiffSummary(contractDiff.Value.BaselineStatus, contractDiff.Value.Changes),
+                new RenderingContractDiffSummary(contractDiff.Value.BaselineStatus, contractDiff.Value.BaseCommitOid,
+                    contractDiff.Value.HeadCommitOid, contractDiff.Value.Coverage, contractDiff.Value.Changes),
                 images.Value!,
                 packages.Value!);
             if (!renderingContext.IsSuccess)
@@ -199,7 +200,7 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(writeResult);
             }
 
-            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={releaseContext.Value!.BaselineStatus} dry_run={dryRun} output_dir={outputDir}");
+            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={releaseContext.Value!.BaselineStatus} dry_run={dryRun} {contractDiff.Value.DescribeRange()} output_dir={outputDir}");
             return ExitCodes.Success;
         });
 

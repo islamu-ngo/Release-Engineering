@@ -28,10 +28,11 @@ public sealed class ContractDiffPipelineTests
             contractsConfig: config,
             baseCommitOid: null,
             headCommitOid: HeadOid,
-            isInitialRelease: true);
+            origin: ComparisonOrigin.InitialRelease);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.BaselineStatus).IsEqualTo("initial-release");
+        await Assert.That(result.Value.Coverage.Single(row => row.Family == "configuration").State).IsEqualTo("no-baseline");
         await Assert.That(result.Value.HasBreakingChanges).IsFalse();
         await Assert.That(result.Value.Changes).IsEmpty();
     }
@@ -61,10 +62,12 @@ public sealed class ContractDiffPipelineTests
             contractsConfig: config,
             baseCommitOid: BaseOid,
             headCommitOid: HeadOid,
-            isInitialRelease: false);
+            origin: ComparisonOrigin.ExplicitOids);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.HasBreakingChanges).IsTrue();
+        await Assert.That(result.Value.BaselineStatus).IsEqualTo("explicit-oids");
+        await Assert.That(result.Value.Coverage.Single(row => row.Family == "migrations").TargetCount).IsEqualTo(2);
         await Assert.That(result.Value.Changes.Count).IsEqualTo(3);
         await Assert.That(result.Value.Changes[0].Severity).IsEqualTo("breaking");
         await Assert.That(result.Value.Changes[0].Target).IsEqualTo("OLD_KEY");

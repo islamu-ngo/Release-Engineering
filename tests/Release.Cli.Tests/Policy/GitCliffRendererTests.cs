@@ -244,7 +244,8 @@ public sealed class GitCliffRendererTests
             releaseContext,
             manifest,
             commits,
-            contractDiff: new RenderingContractDiffSummary("initial-release", []),
+            contractDiff: new RenderingContractDiffSummary("initial-release", null, SampleOid,
+                [new("openapi", "no-baseline", 0), new("json-schemas", "disabled", 0)], []),
             images,
             packages);
 
@@ -309,6 +310,9 @@ public sealed class GitCliffRendererTests
 
         RenderingContractDiffSummary contractDiff = new(
             "tag-anchored",
+            "1111111111111111111111111111111111111111",
+            SampleOid,
+            [new("configuration", "compared", 1), new("openapi", "compared", 1), new("json-schemas", "compared", 2)],
             [
                 ContractDiffWireFormat.CreateEntry(ContractDiffFamily.OpenApi, ContractDiffSeverity.Info, "endpoint-added", "GET /v1/tickets", "Added read-only ticket endpoint"),
                 ContractDiffWireFormat.CreateEntry(ContractDiffFamily.Configuration, ContractDiffSeverity.Info, "key-added", "TICKET_VERIFY_MODE", "Added optional verification mode key"),

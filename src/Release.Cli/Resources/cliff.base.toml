@@ -114,6 +114,14 @@ No additional operator action items recorded for this release.
 {% endif -%}
 
 {% if extra and extra.contractDiff -%}
+### Contract comparison
+
+Origin: `{{ extra.contractDiff.baselineStatus }}`. Base: `{{ extra.contractDiff.baseCommitOid | default(value="none") }}`. Head: `{{ extra.contractDiff.headCommitOid }}`.
+
+{% for row in extra.contractDiff.coverage -%}
+- `{{ row.family }}={{ row.state }}:{{ row.targetCount }}`{% if row.state == "compared" %}{% set findings = extra.contractDiff.changes | filter(attribute="family", value=row.family) %}{% if findings | length == 0 %} — unchanged{% endif %}{% endif %}
+{% endfor %}
+
 {% set api_changes = extra.contractDiff.changes | filter(attribute="family", value="openapi") -%}
 {% set schema_changes = extra.contractDiff.changes | filter(attribute="family", value="json-schemas") -%}
 {% if api_changes | length > 0 -%}
@@ -130,11 +138,8 @@ No additional operator action items recorded for this release.
 - [{{ change.severity }}] `{{ change.target }}` ({{ change.kind }}): {{ change.summary }}
 {% endfor %}
 {% endif -%}
-{% if api_changes | length == 0 and schema_changes | length == 0 -%}
-No OpenAPI or JSON Schema contract changes detected between pinned revisions.
-{% endif -%}
 {% else -%}
-No OpenAPI or JSON Schema contract changes recorded for this release.
+No comparison evidence supplied.
 {% endif -%}
 
 {% if extra and extra.impactEntries and extra.impactEntries | length > 0 -%}
