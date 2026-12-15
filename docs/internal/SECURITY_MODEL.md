@@ -14,7 +14,7 @@ Because **`islamu-ngo/Release-Engineering`** is consumed by every ISLAMU reposit
 | **Filesystem / Staging Race (`TOCTOU`)** | Artifact modified between hashing and upload or sealing | Single-read streaming hash & stage pass in `ISLAMU.Release`, followed by post-upload round-trip SHA-256 verification before flipping `draft: false`. |
 | **Tag Tampering / Release Clobbering** | Lightweight tag spoofing, moved/re-pushed tag, or overwriting an already-published release | `preflight-tag` validates annotated tag object type, OpenSSH signature under `git`, exact tag-object SHA vs. `refs/tags/v*`, and fails closed if a non-draft release exists. |
 | **Untrusted External Binaries** | Upstream download mirror compromise or MITM during CLI execution | `toolchain.lock.json` enforces exact SHA-256 verification before executing `git-cliff`, `oasdiff`, `nfpm`, or `syft`; `git-cliff` runs offline with `--no-exec`. |
-| **PII & Embargo Leakage** | Contributor email addresses, private tokens, or embargoed CVE details leaking into public changelogs | Allowlisted JSON context projection strips emails; embargo keyword guard fails closed; Model 2 contributor credits use public GitHub handles only. |
+| **PII & Embargo Leakage** | Contributor addresses, private tokens or restricted prose entering public files | Reject unsafe authored guidance before evaluation. Check decoded JSON strings and final rendered Markdown before writing. Never echo the matching marker or renderer stderr. Exclude contributor trailers; optional public handle credits remain outside sealed evidence. |
 
 ---
 
@@ -47,6 +47,7 @@ Sigstore Fulcio issues short-lived X.509 signing certificates containing the Git
 Every workflow under `.github/workflows/` and every Composite Action under `actions/` must satisfy:
 
 - Default to `permissions: {}` or `contents: read`. Only the caller's signing job gets `id-token: write` and `attestations: write` together. The separate NuGet job exchanges OIDC for a temporary key. Only the publisher gets `contents: write`. All three privileged jobs use the protected `release` environment.
+- Self-release runs `Release.Build` evidence operations only in read-only jobs. The candidate binds the verified tag, commit, workflow revision, run and producing attempt to the original package length and SHA-256, checksum-file digest and seal upload identity. All matrix legs must pass; only `files` supplies the bundle upload identity. Transport digests are not package hashes. A successful original push acknowledges the exact signed receipt; verification recomputes it before authorizing a GitHub-only continuation. Missing, stale or conflicting evidence stops publication. Never treat a duplicate as acknowledgement.
 - `concurrency:` guard preventing overlapping release runs on the same tag (`cancel-in-progress: false` for release pipelines so mid-publish jobs are never abruptly severed).
 - Every external Action or reusable workflow pinned to a 40-character lowercase hex commit SHA with an inline version comment. GitHub.com `$/` calls resolve at the defining workflow's commit. The reusable audit checks out `job.workflow_repository` at `job.workflow_sha` separately from the caller.
 - Zero `${{ ... }}` expressions referencing inputs, branch/tag names, PR titles, or commit messages inside `run:` scripts; bind through `env:` and expand strictly as `"$VAR"`.

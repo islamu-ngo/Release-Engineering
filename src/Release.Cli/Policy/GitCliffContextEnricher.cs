@@ -68,14 +68,12 @@ internal sealed class GitCliffContextEnricher(ReleasePolicy policy)
                 AzureDevOps: RenderingCommitRemote.Empty));
         }
 
-        List<ChangeImpactEntry> allImpacts = manifest.Impacts
-            .Concat(manifest.Fragments.SelectMany(f => f.Impacts))
-            .Select(i => i with
-            {
-                Detail = ContentSafetyScanner.StripEmails(i.Detail),
-                Reference = ContentSafetyScanner.StripEmails(i.Reference),
-            })
-            .ToList();
+        OperationResult heading = ContentSafetyScanner.CheckPublicText(
+            releaseContext.RepositoryDisplayName, _policy.EmbargoKeywords, "repository heading");
+        if (!heading.IsSuccess)
+        {
+            return OperationResult<ReleaseRenderingContextEntry[]>.FailFrom(heading);
+        }
 
         string previousDisplay = releaseContext.PreviousPublishedTag ?? "initial release";
         RenderingExtraContext extraContext = new(
@@ -87,13 +85,12 @@ internal sealed class GitCliffContextEnricher(ReleasePolicy policy)
             Channel: releaseContext.Channel,
             PreviousPublishedTag: previousDisplay,
             MaintainerSummary: ContentSafetyScanner.StripEmails(manifest.MaintainerSummary),
-            ImpactEntries: allImpacts,
+            ImpactEntries: manifest.PublicImpacts,
             ContractDiff: contractDiff,
             Images: images.OrderBy(i => i.ImageName, StringComparer.Ordinal).ToList(),
             Packages: packages.OrderBy(p => p.Id, StringComparer.Ordinal).ToList(),
             RangeDisplayIds: releaseContext.RangeDisplayIds);
 
-        _ = _policy;
         ReleaseRenderingContextEntry entry = new(
             releaseContext.TagName,
             commits,

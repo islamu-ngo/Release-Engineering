@@ -64,4 +64,6 @@ jobs:
           strict-collection: true
           advanced-security: false
           online-audits: false
-          token: ""
+          # The pinned wrapper always sets GH_TOKEN; zizmor rejects an empty value
+          # before parsing offline inputs. Never forward a credential to this audit.
+          token: offline

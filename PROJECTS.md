@@ -14,7 +14,8 @@ Authoritative map of all surfaces in **`islamu-ngo/Release-Engineering`**, their
 | `eng/release/release.config.yaml` & `policy/` & `toolchain.lock.json` | Policy & Toolchain Lock | Active | Repository's own self-dogfooding `release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and unified 4-tool SHA-256 `toolchain.lock.json` v2. |
 | `eng/release/trust/` | Trust Root | Active | Enrolled public SSH signing keys (`allowed-signers`) scoped to `git,islamu.release-engineering.release-checksums` and `rotation-history.md`. |
 | `eng/ci/`, `tests/Actions/` | Bash gates | Active | Action and Dockerfile pins, container permissions, offline action tests and fixtures. |
-| `eng/release/inputs/`, `package-cli.sh`, `rehearse.sh` | Self-release | Active | Versioned author inputs, four-RID packaging and local verification without publishing. |
+| `eng/release/inputs/`, `package-cli.sh` | Self-release | Active | Versioned author inputs and four-RID packaging. |
+| `eng/automation/Release.Build/` | Build host | Active | Non-packable operator executable. Verifies the exact tool from an isolated local feed and rehearses without publishing. No dependency from the product CLI. |
 | `actions/preflight-tag/` | Composite Action | Active | Verifies annotated SSH tags, remote object identity and release state. |
 | `actions/prepare-and-seal/` | Composite Action | Active | Resolves the CLI via `actions/lib/cli.sh`, provisions pinned tools, builds optional Linux packages, generates SBOMs, prepares notes and seals artifacts. |
 | `actions/sign-and-attest/` | Composite Action | Active | Caller-owned keyless signing and provenance, package SBOM and image attestations. |
@@ -46,7 +47,7 @@ export TMPDIR="$HOME/.cache/agent-tmp" ISLAMU_EXECUTION_PROFILE=constrained \
 |---|---|
 | `src/Release.Cli/**`, `tests/Release.Cli.Tests/**`, `Directory.*.props` | `dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet`<br>`dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet`<br>`dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build`<br>`dotnet format whitespace Release.slnx --verify-no-changes --no-restore` |
 | `.github/workflows/**`, `eng/ci/**` or `actions/**` | `actionlint` (kjanat 1.17.1)<br>`zizmor --offline --pedantic .github/workflows actions`<br>`for f in eng/ci/validate-*.sh tests/Actions/*.sh; do bash "$f" || exit 1; done` after the CLI build |
-| `eng/release/*.sh` or `eng/release/inputs/**` | `bash eng/release/rehearse.sh 0.1.0` with all four verified tools and runtime packs cached |
+| `eng/automation/Release.Build/**`, `eng/release/*.sh` or `eng/release/inputs/**` | After the serial Release build, run `dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- rehearse 0.1.0` with all four verified tools and runtime packs cached |
 | `eng/release/policy/**`, `eng/release/release.config.yaml` | `dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD` |
 | `eng/release/trust/**` | `ssh-keygen -Y find-principals -f eng/release/trust/allowed-signers -s <sig>` / format & fingerprint check against `rotation-history.md` |
 | `docs/**`, `README.md`, `CONTRIBUTING.md`, `dev/**` | Verify relative Markdown links resolve, `git diff --check`, zero `ABOUTME:` headers, and dual-track parity (`docs/public/` <-> `docs/internal/`) |

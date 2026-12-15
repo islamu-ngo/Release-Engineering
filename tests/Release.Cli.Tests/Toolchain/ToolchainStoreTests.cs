@@ -17,6 +17,30 @@ namespace Release.Cli.Tests.Toolchain;
 public sealed class ToolchainStoreTests
 {
     [Test]
+    public async Task EmbeddedLock_MatchesRepositoryBytesAndUsesWindowsPlatformName()
+    {
+        ProcessRunner runner = new();
+        var root = await runner.RunAsync(new ProcessExecutionRequest(
+            FileName: "git", Arguments: ["rev-parse", "--show-toplevel"], WorkingDirectory: AppContext.BaseDirectory));
+        await Assert.That(root.IsSuccess).IsTrue();
+        await Assert.That(root.Value!.ExitCode).IsEqualTo(0);
+        byte[] expected = await File.ReadAllBytesAsync(
+            Path.Combine(root.Value.StandardOut.Trim(), "eng", "release", "toolchain.lock.json"));
+        using Stream embedded = typeof(ToolchainStore).Assembly.GetManifestResourceStream("Release.Cli.Resources.toolchain.lock.json")
+            ?? throw new InvalidDataException("Missing embedded lock.");
+        using MemoryStream actual = new();
+        await embedded.CopyToAsync(actual);
+        await Assert.That(actual.ToArray().SequenceEqual(expected)).IsTrue();
+
+        ToolchainStore store = new();
+        var windows = store.ResolveLockEntry("git-cliff", platform: "windows-x64", overrideLockPath: null);
+        await Assert.That(windows.IsSuccess).IsTrue();
+        await Assert.That(windows.Value!.ExecutableName).IsEqualTo("git-cliff.exe");
+        var publishingRid = store.ResolveLockEntry("git-cliff", platform: "win-x64", overrideLockPath: null);
+        await Assert.That(publishingRid.DiagnosticCode).IsEqualTo("toolchain_platform_unsupported");
+    }
+
+    [Test]
     public async Task EmbeddedLock_WhenLoaded_ContainsAllFourPinnedToolsAcrossFourPlatformsAsync()
     {
         OperationResult<ToolchainLockDocument> loaded = ToolchainLockLoader.LoadEmbedded();

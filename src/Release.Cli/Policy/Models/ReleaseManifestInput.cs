@@ -9,7 +9,7 @@ internal sealed record ReleaseManifestInput(
     SemVerVersion? PreviousPublishedTag,
     GitOid? BaseCommitOid,
     string MaintainerSummary,
-    IReadOnlyList<ChangeImpactEntry> Impacts,
+    IReadOnlyList<ChangeImpactEntry> PublicImpacts,
     IReadOnlyList<ChangeFragment> Fragments)
 {
     public BaselineStatus BaselineStatus =>

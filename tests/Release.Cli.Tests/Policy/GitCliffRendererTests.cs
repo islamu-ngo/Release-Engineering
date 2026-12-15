@@ -103,7 +103,7 @@ public sealed class GitCliffRendererTests
             PreviousPublishedTag: null,
             BaseCommitOid: new GitOid(SampleOid),
             MaintainerSummary: "Clean summary without emails.",
-            Impacts: [],
+            PublicImpacts: [],
             Fragments: []);
 
         CommitEvaluation[] commits =
@@ -172,7 +172,7 @@ public sealed class GitCliffRendererTests
             PreviousPublishedTag: null,
             BaseCommitOid: new GitOid(SampleOid),
             MaintainerSummary: "First offline-verifiable release.",
-            Impacts: [],
+            PublicImpacts: [],
             Fragments: []);
 
         CommitEvaluation[] commits =
@@ -213,7 +213,9 @@ public sealed class GitCliffRendererTests
         await Assert.That(contextResult.IsSuccess).IsTrue();
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
-        OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(tomlResult.Value!, contextResult.Value!);
+        OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
         await Assert.That(rendered.Value!).Contains("# Release 0.1.0");
@@ -259,7 +261,7 @@ public sealed class GitCliffRendererTests
             PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value,
             BaseCommitOid: new GitOid(SampleOid),
             MaintainerSummary: "Additive platform capabilities and verified container images.",
-            Impacts: [],
+            PublicImpacts: [],
             Fragments: []);
 
         CommitEvaluation[] commits =
@@ -293,9 +295,13 @@ public sealed class GitCliffRendererTests
         await Assert.That(contextResult.IsSuccess).IsTrue();
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
-        OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(tomlResult.Value!, contextResult.Value!);
+        OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
+        await Assert.That(rendered.Value!).Contains("### Verified Container Images");
+        await Assert.That(rendered.Value!).DoesNotContain("### Verified Packages");
         await Verify(rendered.Value!, extension: "md");
     }
 
@@ -334,7 +340,7 @@ public sealed class GitCliffRendererTests
             PreviousPublishedTag: null,
             BaseCommitOid: new GitOid(SampleOid),
             MaintainerSummary: "Package-only CLI distribution.",
-            Impacts: [],
+            PublicImpacts: [],
             Fragments: []);
 
         CommitEvaluation[] commits =
@@ -365,9 +371,13 @@ public sealed class GitCliffRendererTests
         await Assert.That(contextResult.IsSuccess).IsTrue();
 
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
-        OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(tomlResult.Value!, contextResult.Value!);
+        OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
+            tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(contextResult.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            embargoKeywords: policy.EmbargoKeywords);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
+        await Assert.That(rendered.Value!).Contains("### Verified Packages");
+        await Assert.That(rendered.Value!).DoesNotContain("### Verified Container Images");
         await Verify(rendered.Value!, extension: "md");
     }
 }

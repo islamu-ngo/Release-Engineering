@@ -246,8 +246,10 @@ embargoKeywords:
 ```
 
 - `releaseVisibleTypes` and `internalTypes` must be disjoint.
+- `requiredBreakingImpacts` matches release and fragment categories after trimming surrounding whitespace on both sides. Matching remains case-sensitive.
 - Any commit carrying `Changelog: skip` must also provide a non-empty `Changelog-Reason:` trailer.
-- `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. `prepare` checks the summary, impact entries, and change fragment prose separately (`IVSD-M003`).
+- `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. Optional public handle credits stay separate from the sealed notes.
+- `prepare` checks maintainer summaries, fragment headings and prose, and every impact category, disposition, detail and reference. Guidance from `release.yaml` and change fragments is normalized once for both required categories and rendering. Restricted text in public JSON or final Markdown, including text added by a custom template, rejects preparation before any public file is written. Correct the source rather than editing the generated notes.
 
 ### Choosing the release range for `prepare`
 
@@ -259,10 +261,13 @@ The range excludes the base commit and includes the commit at `HEAD`. A missing 
 
 ## 4. `eng/release/toolchain.lock.json` (Schema v2)
 
-Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft`) across `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64` with immutable HTTPS download URLs, exact archive SHA-256 digests, and exact extracted executable SHA-256 digests.
+Omit `--platform` and `--cache-dir` to use host defaults. Passing an empty or whitespace-only override is a usage error (64) and produces no executable paths.
+
+Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft`) across `linux-x64`, `linux-arm64`, `osx-arm64`, and `windows-x64` with immutable HTTPS download URLs, exact archive SHA-256 digests, and exact extracted executable SHA-256 digests. Use `--platform windows-x64` for Windows tools, not the `win-x64` .NET publishing RID. The bundled lock is embedded directly from Release Engineering's `eng/release/toolchain.lock.json` at build time.
 
 - `islamu-release ensure-tools --tools git-cliff,oasdiff` downloads archives over TLS, verifies archive SHA-256 before extraction, prevents Zip Slip / symlink archive escapes, verifies the extracted executable's SHA-256 before promoting it atomically into the tool cache, and fails closed on any mismatch.
-- `islamu-release verify-tools` verifies cached binaries 100% offline with zero network access.
+- `islamu-release verify-tools` verifies all four cached binaries offline. Both commands select `git-cliff,oasdiff,nfpm,syft` when `--tools` is omitted. Request a subset explicitly; names are trimmed and de-duplicated in request order. Blank or comma-only selections return usage exit 64. `ensure-tools --print-paths` emits `KEY=PATH` lines only after the entire selection succeeds.
+- Standalone provisioning and verification use embedded pins when the default configuration is absent. A valid configuration may also omit `policy.toolchainLockPath`. An explicit `--config` must be nonempty and readable. Invalid configuration, missing or invalid declared pins, or a symlink along the lock path stop the command, even with cached tools. `prepare` and `diff-contracts` require configuration and enforce the same override checks.
 
 ---
 

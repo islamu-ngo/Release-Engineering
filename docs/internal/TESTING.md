@@ -26,6 +26,10 @@ Testing in **`islamu-ngo/Release-Engineering`** prioritizes **adversarial invari
 
 ## 3. Mandatory Adversarial Invariant-Breaker Matrix
 
+The pinned zizmor action forwards its token input to `GH_TOKEN`, even with online audits disabled. An empty value fails argument parsing. Reproduce the credential-free invocation with `GH_TOKEN=offline ZIZMOR_OFFLINE=true zizmor --strict-collection --no-online-audits -- .github/workflows actions` in addition to the pedantic scan. The literal `offline` is not a credential.
+
+`RehearsalConsumerTests` runs the built host with a conflicting parent SDK, a stale developer package and an exact candidate from `dotnet pack --no-build`. A missing candidate must fail even when another build of that version is present. `Verify packed consumer` and the trimmed Linux smoke use an external synthetic repository with no custom lock or template. Both must verify the embedded tool pins, render the fixture's notes and return 64 for an invalid option. Provision `git-cliff` and `oasdiff` first.
+
 Every security-critical subsystem must maintain explicit negative tests proving fail-closed behavior:
 
 1. **Tag & Signature Verification (`Trust/`):**
@@ -41,6 +45,8 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
    - Missing lockfile entry for requested platform/architecture → **fails closed**.
 4. **Release Notes & Privacy (`Policy/`):**
+   - Verify required breaking categories with both release and fragment guidance, including quoted names with surrounding spaces. Preparation trims policy and guidance names consistently.
+   - `PublicProjectionTests` checks both impact sources, headings, contributor prose and custom template output with the real renderer. A rejection must leave all four prior files byte-identical, create no new output directory and omit the rejected text from both output streams. Clean guidance appears once per entry.
    - Commit trailer or author metadata containing email addresses (`user@example.com`) → **stripped from rendered context**.
    - Commit or fragment containing embargoed markers (`EMBARGOED`, `DO-NOT-PUBLISH`) → **blocks release preparation**.
    - `git-cliff` config attempting shell command execution → **blocked via `--no-exec`**.

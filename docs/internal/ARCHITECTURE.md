@@ -73,7 +73,7 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 2. **`Configuration/`**:
    - Strongly typed `ReleaseConfigLoader` for `eng/release/release.config.yaml` (`schemaVersion: 1`). Enforces strict allowed keys, `\A...\z`-anchored regex validation (`\Aislamu\.[a-z0-9-]+\.release-checksums\z`), symlink rejection, and zero defaults for consumer identity.
 3. **`Toolchain/`**:
-   - Offline-verifiable binary store backed by unified 4-tool `toolchain.lock.json` v2 (`git-cliff 2.14.2`, `oasdiff 1.44.0`, `nfpm 2.49.2`, `syft 1.57.2` across `linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`). Verifies archive SHA-256 before safe extraction and executable SHA-256 before atomic cache promotion and before every offline execution.
+   - Offline-verifiable binary store backed by `eng/release/toolchain.lock.json` v2 (`git-cliff 2.14.2`, `oasdiff 1.44.0`, `nfpm 2.49.2`, `syft 1.57.2` across `linux-x64`, `linux-arm64`, `osx-arm64`, `windows-x64`). MSBuild embeds that same file as `Release.Cli.Resources.toolchain.lock.json`; `win-x64` is a publishing RID, not a tool platform. Verifies archive SHA-256 before safe extraction and executable SHA-256 before atomic cache promotion and before every offline execution.
 4. **`Policy/`**:
    - `ReleasePolicyLoader`, `CommitPolicyEvaluator` (`preflight-commit`, `preflight-range`), `ChangeIdPolicy` (`create-change`), `ContentSafetyScanner` (emails, tokens, private keys, embargo markers), `ReleaseInputValidator`, `ReleaseContextEvaluator`, `GitCliffConfigSynthesizer` (dynamically generates `cliff.toml` from `scope-registry.yaml` + neutral bundled Tera template), `GitCliffContextEnricher` (allowlisted zero-PII JSON projection), and `GitCliffRenderer` (strictly `--no-exec --offline`).
 5. **`Differs/`**:
@@ -90,6 +90,7 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
    - `GitRepositoryValidator`, `GitTagSignatureVerifier` (`verify-release-tag`: annotated tag object check + `git verify-tag --raw` OpenSSH signature verification against `allowed-signers`), `SshBlobSignatureVerifier` (`verify-checksums`: offline `SHA256SUMS` byte checks + `ssh-keygen -Y verify` strictly bound to `trust.checksumNamespace`), and `PublicChangelogSynchronizer` (`sync-public-changelog [--check]`).
 8. **`Commands/`**:
    - Pure-DI `CliApplication` built on `System.CommandLine 2.0.0` GA wiring all 12 subcommands (`preflight-commit`, `preflight-range`, `create-change`, `ensure-tools`, `verify-tools`, `verify-release-tag`, `diff-contracts`, `build-package-manifest`, `prepare`, `seal-artifacts`, `verify-checksums`, `sync-public-changelog`) with deterministic exit codes (`0`, `1`, `2`, `64`).
+   - `CommandContextLoader` distinguishes an absent standalone configuration from an invalid input. A successful lock result without an override selects embedded pins; a failed result stops all four lock consumers. `ToolSelection` owns the four-tool default and rejects empty lists. Both tool commands buffer successful results until all requested tools pass.
 
 ### Dual Distribution Strategy
 

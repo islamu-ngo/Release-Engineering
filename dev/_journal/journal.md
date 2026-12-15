@@ -6,6 +6,48 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-15 Europe/Brussels] — A successful restore is not a consumer check
+
+**Context**: Rehearsal and CI both exercise the tool outside this checkout.
+
+**Symptom / Observation**: At `6867b3d`, the checkout selected `10.0.404` and the external temporary parent selected `11.0.100`. The old rehearsal reported `Restore was successful.` then `Run "dotnet tool restore" to make the "islamu-release" command available.` and exited 1. Separately, `--add-source` with an empty candidate feed installed `0.0.0-alpha.0.16` from another configured local source and exited 0.
+
+**Root Cause**: Neither consumer controlled every input to resolution. The checkout SDK pin did not apply to the temporary directory, and an additive source left other candidates eligible. The SDK observation alone does not establish a universal SDK defect.
+
+**Resolution**: Pin the external SDK before invoking it, use a fresh manifest, CLI home, NuGet caches and sole local feed, compare package digests and invoke the tool. Run `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter "/*/*/*RehearsalConsumerTests/*"` after building.
+
+**Why This Matters for Future Work**: A version match alone cannot distinguish two builds of the same version.
+
+**References**:
+- `eng/automation/Release.Build/Operations/ConsumerSmoke.cs`
+- `docs/internal/RELEASE_RUNBOOK.md`
+
+**Promotion Consideration**:
+- [x] Stays in journal only; the verification procedure is in the runbook.
+
+---
+
+[2026-12-15 Europe/Brussels] — Verify archived bytes from the Git index
+
+**Context**: An operator needs to verify the complete countersigned bundle from a different checkout.
+
+**Symptom / Observation**: Ordinary staging omitted `Sample.0.1.0.nupkg`. After restoring package inclusion alone, `release-context.v1.json` shrank from 4 to 3 bytes and `release-notes.md` from 22 to 19. Both SHA-256 digests changed.
+
+**Root Cause**: `.gitignore:89` overrode the earlier archive inclusion. The global LF attributes also normalized text after sealing. Checking the original directory concealed both problems.
+
+**Resolution**: Exempt only flat archived tool packages and disable conversion under the archive root. Run `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter "/*/*/*ArchiveRoundTripTests/*"` after building. Test the 100 MiB Git budget separately from historical verification.
+
+**Why This Matters for Future Work**: A working directory is not evidence that a different checkout can recover every signed byte.
+
+**References**:
+- `tests/Release.Cli.Tests/Trust/ArchiveRoundTripTests.cs`
+- `docs/internal/RELEASE_RUNBOOK.md`
+
+**Promotion Consideration**:
+- [x] Stays in journal only; operational guidance is in the runbook.
+
+---
+
 [2026-12-15 Europe/Brussels] — Match both workflow linters to GitHub self references
 
 **Context**: The reusable gate and caller-owned signing jobs need same-commit references without floating branches.

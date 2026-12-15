@@ -53,6 +53,8 @@ Generates contract diffs, renders 3-persona release notes, produces binary SBOMs
 - **Required permissions:** `contents: read`
 
 ### `actions/sign-and-attest`
+
+For self-release, the signing matrix must contain `files` and exactly the four SBOM-backed package filenames from the sealed catalog. A substituted filename blocks both registry readiness and GitHub continuation, even if the matrix size is unchanged.
 Produces keyless OIDC signatures and SLSA Build provenance attestations directly under the caller repository's identity.
 
 Run one matrix leg per `subject` from preparation, passing the downloaded `directory` to each. `token` defaults to the caller token. Only `files` (default) returns `bundle`, the verified file outside the sealed directory. Upload it separately. The action requires the caller's `.github/workflows/release.yml` on the release tag. Authenticate to the target registry before an OCI leg.
@@ -65,6 +67,8 @@ Run one matrix leg per `subject` from preparation, passing the downloaded `direc
 
 ### `actions/publish-release`
 Creates or safely resumes a draft GitHub Release, verifies uploaded bytes end-to-end, and publishes atomically once.
+
+The action does not establish registry acceptance. In Release Engineering's own workflow, `registry-ready` binds the sealed candidate to the signing bundle before the first NuGet push. `verify-acceptance` requires the original successful acknowledgement before this action can run. Both artifacts are downloaded by immutable ID with digest mismatch treated as failure. A duplicate version or lost response is a stop, not a successful retry. See the [operator recovery procedure](../internal/RELEASE_RUNBOOK.md#if-publication-stops).
 
 - **Inputs:** `directory` (flat sealed files), `bundle` (the separately verified `SHA256SUMS.sigstore.json` outside that directory), `tag` (`v` plus SemVer), `tag-object` (annotated object SHA), `commit` (peeled commit SHA), and `token` (caller job token). The tag determines prerelease status; build metadata does not.
 - **Outputs:** `release-id` and `url` after successful publication.
@@ -109,7 +113,7 @@ Inputs: `image-suffix` (default: repository name), `context` (`.`) and `dockerfi
 No inputs or secrets. Grant `contents: read`. The [self-caller](../../.github/workflows/workflow-security.yml) runs on PRs and pushes to `main` and on manual dispatch. The gate checks out the validators at the defining workflow's exact SHA separately from the caller. Same-repository `$/` references require GitHub.com; consumer calls still use full commit SHAs.
 
 - Runs **`actionlint`** for static workflow syntax, expression typing, and shellcheck analysis.
-- Runs **`zizmor`** for GitHub Actions security auditing (script injection, overly broad token permissions, unpinned actions, cache poisoning).
+- Runs **`zizmor`** with strict offline collection and online audits disabled. The wrapper receives a non-credential placeholder rather than a GitHub access token. The scan covers script injection, overly broad permissions, unpinned actions and cache poisoning.
 - Enforces full 40-character commit SHA pinning across all `uses:` references.
 - Enforces `@sha256:` digest pinning across Dockerfiles.
 

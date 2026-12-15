@@ -50,6 +50,7 @@ dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Re
 
 # Provision SHA-256-verified pinned OSS tools (git-cliff 2.14.2, oasdiff 1.44.0) for real-binary parity tests
 dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff
 
 # Run full TUnit test suite (or filter a single test class)
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
@@ -62,11 +63,16 @@ dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
 ```
 
+Omit `--tools` on both commands to provision and verify the full four-tool release set. Empty `--tools`, `--platform` and `--cache-dir` values fail with exit 64. Explicit configuration and lock errors must be fixed, not bypassed by retrying with bundled pins.
+
 ### Dual Packaging Verification (NuGet Tool + Trimmed Single-File Binary)
 
 ```bash
 # Pack NuGet .NET tool (ISLAMU.Release.*.nupkg)
 dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$TMPDIR/nupkg"
+dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+# Supply exactly one candidate from a fresh output directory.
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$TMPDIR"/nupkg/ISLAMU.Release.*.nupkg
 
 # Publish trimmed self-contained single-file linux-x64 binary (does not touch packages.lock.json)
 dotnet publish src/Release.Cli/Release.Cli.csproj --configuration Release -r linux-x64 --self-contained true \

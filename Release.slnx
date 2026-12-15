@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/eng/automation/">
+    <Project Path="eng/automation/Release.Build/Release.Build.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Release.Cli/Release.Cli.csproj" />
   </Folder>

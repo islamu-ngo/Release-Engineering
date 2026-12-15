@@ -17,3 +17,6 @@ eng/release/trust/allowed-signers text eol=lf
 *.ico binary
 *.webp binary
 *.svg text eol=lf
+
+# Archived bytes are signed, including Markdown and JSON. Never normalize them.
+/docs/internal/releases/** -text !eol -filter -ident

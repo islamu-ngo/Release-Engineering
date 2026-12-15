@@ -1,8 +1,5 @@
 using System.Text;
-using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Policy.Models;
-using Release.Cli.Serialization;
 
 namespace Release.Cli.Policy;
 
@@ -13,7 +10,8 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
 
     public async Task<OperationResult<string>> RenderReleaseNotesAsync(
         string synthesizedCliffToml,
-        ReleaseRenderingContextEntry[] renderingContext,
+        byte[] contextBytes,
+        IReadOnlyList<string> embargoKeywords,
         string? cacheDirectory = null,
         string? overrideLockPath = null,
         CancellationToken cancellationToken = default)
@@ -39,8 +37,13 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
             string outputPath = Path.Combine(tempDir, "release-notes.md");
 
             await File.WriteAllTextAsync(configPath, synthesizedCliffToml, new UTF8Encoding(false), cancellationToken);
-            string contextJson = JsonSerializer.Serialize(renderingContext, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
-            await File.WriteAllTextAsync(contextPath, contextJson, new UTF8Encoding(false), cancellationToken);
+            OperationResult projection = ContentSafetyScanner.CheckPublicJson(contextBytes, embargoKeywords);
+            if (!projection.IsSuccess)
+            {
+                return OperationResult<string>.FailFrom(projection);
+            }
+
+            await File.WriteAllBytesAsync(contextPath, contextBytes, cancellationToken);
 
             ProcessExecutionRequest request = new(
                 FileName: binaryResult.Value!.ExecutablePath,
@@ -65,11 +68,17 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
             {
                 return OperationResult<string>.Fail(
                     DiagnosticCodes.CliffExecutionFailed,
-                    $"git-cliff failed with exit code {execResult.Value.ExitCode}: {execResult.Value.StandardError.Trim()}");
+                    $"git-cliff failed with exit code {execResult.Value.ExitCode}.");
             }
 
             string markdown = (await File.ReadAllTextAsync(outputPath, cancellationToken))
                 .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+            OperationResult rendered = ContentSafetyScanner.CheckContent(markdown, embargoKeywords, "rendered notes");
+            if (!rendered.IsSuccess)
+            {
+                return OperationResult<string>.FailFrom(rendered);
+            }
 
             if (ContentSafetyScanner.ContainsEmail(markdown))
             {

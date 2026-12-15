@@ -43,7 +43,7 @@ This loop **validates everything continuously** without publishing releases:
 2. **In GitHub Actions on PR / push to `main` or `develop`:**
    - **Normal product CI** builds and tests the repository as usual.
    - **Workflow security gate** calls `islamu-ngo/Release-Engineering/.github/workflows/_workflow-security.yml@<40-char-sha>` (runs `actionlint`, SHA-pinned `zizmor`, 40-char Action SHA-pin audit across both workflows and Composite Actions, and `@sha256:` Dockerfile base-image pin audit).
-   - **Release governance checks** can run `islamu-release preflight-range` (ensuring every commit in the PR obeys policy) and `islamu-release sync-public-changelog --check` (ensuring `docs/public/changelog/README.md` was not hand-edited out of sync with offline-signed release archives).
+   - **Release governance checks**: Release Engineering runs `preflight-range` and `sync-public-changelog --check` with the built CLI on pull requests targeting `main` and pushes to `main`. The latter verifies signed archives and compares the generated section of [the changelog](changelog/README.md) and its [publication manifest](changelog/publication-manifest.v1.json) without writing. Before the first release, run `islamu-release sync-public-changelog` once and track both generated files with an empty release list. A missing manifest is not an empty ledger.
    - *(Optional dev/staging containers: if a repository wants branch container builds on `develop`/`main`, `_container-build.yml` supports `push-mode: tagged` for branch builds and `push-mode: digest-only` for release tags — branch pushes never publish a GitHub Release or touch release notes.)*
 
 ### Loop B: Cutting a Release — Automated Tag-Driven Pipeline (`git push origin vX.Y.Z`)
@@ -112,11 +112,13 @@ Push signed tag vX.Y.Z
 
 See [Actions & Reusable Workflows](actions-and-workflows.md) and [ADR-003](../internal/adr/ADR-003-composite-actions-oidc-identity-isolation.md) for full permission boundaries and Fulcio OIDC details.
 
+**Release Engineering self-publication:** In addition to the generic consumer flow, the repository publishes its tool to NuGet before GitHub promotion. A registry conflict cannot confirm which build NuGet accepted. Only a confirmed original push and matching seal and bundle evidence allow a GitHub-only retry. Package search availability is a separate post-release check. For uncertain results, [stop and reconcile read-only](../internal/RELEASE_RUNBOOK.md#if-publication-stops).
+
 #### Step 3: Post-Release Offline Countersigning & Tracked Changelog Sync (2-Minute Local Step → PR)
 
 The **GitHub Release page already has the full 3-persona release notes and Cosign/SLSA proofs** immediately after job 5. To also enable **air-gapped offline verification** and update the repository's tracked `docs/public/changelog/README.md` (see [Verification & Trust](verification-and-trust.md#step-4-air-gapped-offline-verification-sha256sumssig) and [Release Runbook](../internal/RELEASE_RUNBOOK.md#5-post-release-verification-offline-countersigning--changelog-sync)):
 
-1. Download `SHA256SUMS` + manifests from the published release and verify `SHA256SUMS` online with `cosign verify-blob`.
+1. Download the entire published asset set into `docs/internal/releases/<version>/`, including packages and SBOMs. Verify `SHA256SUMS` online with `cosign verify-blob`, check each listed file and verify provenance before countersigning.
 2. Countersign offline with your private SSH key under that repository's unique hierarchical namespace:
    ```bash
    ssh-keygen -Y sign -f ~/.ssh/islamu_release_ed25519 \
@@ -124,7 +126,7 @@ The **GitHub Release page already has the full 3-persona release notes and Cosig
      "docs/internal/releases/<version>/SHA256SUMS"
    ```
 3. Run `dotnet tool run islamu-release -- sync-public-changelog` — this verifies `SHA256SUMS.sig` offline and deterministically updates `docs/public/changelog/README.md` and `publication-manifest.v1.json`.
-4. Open and merge that small archive & changelog PR into `main`/`develop`.
+4. Stage the complete archive and both ledger files. Run `islamu-release sync-public-changelog --check` in a fresh checkout of those bytes. Resolve any missing or changed member before merging the archive and changelog PR.
 
 ---
 
