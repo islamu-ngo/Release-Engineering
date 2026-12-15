@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Release.Infrastructure.FileSystem;
 
-public sealed class CapturedMetadata
+internal sealed class CapturedMetadata : IChecksumEvidence
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 

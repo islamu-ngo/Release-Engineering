@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Release.Cli.Abstractions;
 using Release.Cli.Commands;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
@@ -108,13 +107,15 @@ public sealed class SealedConsumerTests
         string replacement = Path.Combine(root, "replacement");
         await SealAsync(replacement, "not countersigned");
         ReplaceAfterVerification runner = new(archive, replacement);
-        PublicChangelogSynchronizer sync = new(Config, new ReleaseArtifactSealer(Config), new SshBlobSignatureVerifier(runner));
+        ReleaseWorkspace workspace = new();
+        RepositoryFiles files = new();
+        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(runner), files), files, new PublicChangelogSynchronizer());
 
-        var result = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers);
+        var result = await sync.SynchronizeAsync(Config, root, allowedSignersOverridePath: signers);
         await Assert.That(runner.Replaced).IsTrue();
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(await File.ReadAllTextAsync(result.Value!.ManifestPath)).Contains(signedDigest);
-        var fresh = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers, checkOnly: true);
+        var fresh = await sync.SynchronizeAsync(Config, root, allowedSignersOverridePath: signers, checkOnly: true);
         await Assert.That(fresh.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChecksumSignatureInvalid);
     }
 

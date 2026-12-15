@@ -1,9 +1,8 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 
 namespace Release.Cli.Commands;
 
-internal sealed class PreflightCommitCommand(CommandContextLoader contextLoader, ICommandOutput output)
+internal sealed class PreflightCommitCommand(CommandContextLoader contextLoader, IRepositoryFiles files, ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
     private readonly ICommandOutput _output = output;
@@ -43,16 +42,14 @@ internal sealed class PreflightCommitCommand(CommandContextLoader contextLoader,
             }
 
             string messageFile = Path.GetFullPath(parseResult.GetValue(messageFileArg)!);
-            if (!File.Exists(messageFile))
+            var message = await files.ReadMessageAsync(messageFile, policies.Value.Policy.MaximumCommitMessageBytes, cancellationToken);
+            if (!message.IsSuccess)
             {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    DiagnosticCodes.CommitMessageEmpty,
-                    $"Commit message file not found at '{messageFile}'."));
+                return _contextLoader.EmitFailure(message);
             }
 
-            string rawMessage = await File.ReadAllTextAsync(messageFile, cancellationToken);
             CommitPolicyEvaluator evaluator = new(policies.Value.Policy, policies.Value.Scopes);
-            OperationResult<CommitEvaluation> evaluated = evaluator.EvaluateMessage(rawMessage);
+            OperationResult<CommitEvaluation> evaluated = evaluator.EvaluateMessage(message.Value!);
             if (!evaluated.IsSuccess)
             {
                 return _contextLoader.EmitFailure(evaluated);

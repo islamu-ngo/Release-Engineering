@@ -2,7 +2,6 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;

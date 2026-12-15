@@ -1,6 +1,4 @@
-using Release.Cli.Abstractions;
-
-namespace Release.Cli.Commands;
+namespace Release.Cli.Presentation;
 
 internal sealed class ConsoleCommandOutput(TextWriter? standardOut = null, TextWriter? standardError = null) : ICommandOutput
 {

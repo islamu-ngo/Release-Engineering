@@ -1,6 +1,6 @@
 using Release.Cli.Presentation;
 
-namespace Release.Cli.Commands;
+namespace Release.Cli.Presentation;
 
 internal static class ExitCodes
 {

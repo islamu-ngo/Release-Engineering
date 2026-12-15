@@ -1,4 +1,3 @@
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 
 namespace Release.Cli.Tests.Infrastructure;

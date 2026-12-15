@@ -26,6 +26,9 @@
     <Using Include="Release.Infrastructure.Tools" />
     <Using Include="Release.Infrastructure.Json" />
     <Using Include="Release.Infrastructure.Yaml" />
+    <Using Include="Release.Cli.Binding" />
+    <Using Include="Release.Cli.Composition" />
+    <Using Include="Release.Cli.Presentation" />
     <Using Include="Release.Core.Diagnostics" />
     <Using Include="Release.Application.Inputs" />
     <Using Include="Release.Application.Operations" />

@@ -1,10 +1,9 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
-internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, ICommandOutput output)
+internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, SealRelease seal, ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
     private readonly ICommandOutput _output = output;
@@ -45,14 +44,10 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
                 return _contextLoader.EmitFailure(parsed);
             }
 
-            ReleaseIdentity identity = parsed.Value!;
-            ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
-            OperationResult<SealedReleaseOutcome> outcome = await sealer.SealAsync(
-                parseResult.GetValue(dirOption)!,
-                version: identity.Version,
-                commitOid: identity.Commit,
-                outputDirectory: parseResult.GetValue(outputDirOption)!,
+            var outcome = await seal.ExecuteAsync(ctx.Value!.Config, parsed.Value!,
+                directory: parseResult.GetValue(dirOption)!,
                 preparedDirectory: parseResult.GetValue(preparedOption),
+                outputDirectory: parseResult.GetValue(outputDirOption)!,
                 cancellationToken: cancellationToken);
 
             if (!outcome.IsSuccess)

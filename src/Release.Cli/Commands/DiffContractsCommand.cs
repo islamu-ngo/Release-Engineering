@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 
 namespace Release.Cli.Commands;
@@ -7,6 +6,7 @@ namespace Release.Cli.Commands;
 internal sealed class DiffContractsCommand(
     CommandContextLoader contextLoader,
     ContractDiffPipeline pipeline,
+    IArtifactStore store,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
@@ -56,7 +56,7 @@ internal sealed class DiffContractsCommand(
             }
 
             bool isInitial = parseResult.GetValue(initialReleaseOption);
-            var lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
+            var lockOverride = _contextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
             if (!lockOverride.IsSuccess)
             {
                 return _contextLoader.EmitFailure(lockOverride);
@@ -77,7 +77,7 @@ internal sealed class DiffContractsCommand(
             }
 
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-            OperationResult write = await ReleaseWorkspace.WriteAsync(outPath, diffResult.Value!, cancellationToken);
+            OperationResult write = await store.WriteAsync(outPath, diffResult.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);

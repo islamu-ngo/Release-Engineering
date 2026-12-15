@@ -66,7 +66,7 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 The inspector uses IL, signatures and embedded PDB declaration records to check:
 
 1. **Zero Hardcoded Consumer Strings (`REL-INV-001`):** No consumer repository names, image names, or foreign namespaces (`islamu.event.*`, `islamu.configurator.*`) appear in the UserString metadata of shipped assemblies.
-2. **Strict Layer Boundaries:** `Console`, `System.CommandLine`, and `Environment.Exit` are confined exclusively to `Release.Cli.Program` and `Release.Cli.Commands.*`; `HttpClient` is confined exclusively to `Release.Infrastructure.Tools.ToolchainDownloader`.
+2. **Strict Layer Boundaries:** Command-line parsing, console output and process exits belong to the CLI. Only `Release.Cli.Composition` may reference Infrastructure. `HttpClient` is confined exclusively to `Release.Infrastructure.Tools.ToolchainDownloader`.
 3. **Acyclic Layer Direction:** Core has no project dependencies. Application references only Core. Infrastructure references both, never the CLI. The host composes those assemblies; build and automation hosts do not ship. See [ADR-004](adr/ADR-004-offline-project-boundaries.md).
 4. **Strict One-Top-Level-Type-Per-File Layout:** Each authored source file in a shipping assembly declares one top-level type. `Release.Core` has no project dependencies. `OperationResult` controls success and failure creation; `FailureKind` becomes a numeric exit only at CLI presentation. `ReleaseIdentity` requires exact version/tag identity, not merely equal precedence.
 
@@ -100,7 +100,8 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
      - Emits lexicographically sorted LF-terminated `SHA256SUMS` and canonical `release-artifact-manifest.v1.json`, rejecting symlinks, non-NFC filenames, traversal, extra unsealed files, ceiling breaches, and output clobber.
 7. **Infrastructure Git and OpenSSH adapters**:
    - `GitRepositoryValidator`, `GitTagSignatureVerifier` (`verify-release-tag`: annotated tag object check + `git verify-tag --raw` OpenSSH signature verification against `allowed-signers`), `SshBlobSignatureVerifier` (`verify-checksums`: offline `SHA256SUMS` byte checks + `ssh-keygen -Y verify` strictly bound to `trust.checksumNamespace`), and `PublicChangelogSynchronizer` (`sync-public-changelog [--check]`).
-8. **`Commands/`**:
+8. **CLI binding, composition, commands and presentation**:
+   - `SealRelease`, `VerifyRelease` and `SyncLedger` are application operations. Handlers supply parsed options to them, never instantiate an adapter. `SyncLedger` always requires a signature and verifies every historical bundle before invoking `ILedgerWriter`. It projects the checksum digest returned by `VerifyRelease` rather than reopening the evidence. Only the standalone verification command accepts optional signatures.
    - Pure-DI `CliApplication` built on `System.CommandLine 2.0.0` GA wiring all 12 subcommands (`preflight-commit`, `preflight-range`, `create-change`, `ensure-tools`, `verify-tools`, `verify-release-tag`, `diff-contracts`, `build-package-manifest`, `prepare`, `seal-artifacts`, `verify-checksums`, `sync-public-changelog`) with deterministic exit codes (`0`, `1`, `2`, `64`).
    - `CommandContextLoader` distinguishes an absent standalone configuration from an invalid input. A successful lock result without an override selects embedded pins; a failed result stops all four lock consumers. `ToolSelection` owns the four-tool default and rejects empty lists. Both tool commands buffer successful results until all requested tools pass.
 

@@ -1,15 +1,14 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 
 namespace Release.Cli.Commands;
 
 internal sealed class PreflightRangeCommand(
     CommandContextLoader contextLoader,
-    GitRepositoryValidator gitValidator,
+    IReleaseHistory gitValidator,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly GitRepositoryValidator _gitValidator = gitValidator;
+    private readonly IReleaseHistory _gitValidator = gitValidator;
     private readonly ICommandOutput _output = output;
 
     public Command Build()

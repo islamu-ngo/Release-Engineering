@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Release.Infrastructure.FileSystem;
 
-public sealed class ReleaseArtifactSealer(
+internal sealed class ReleaseArtifactSealer(
     ReleaseConfig releaseConfig,
     long maximumMetadataFileBytes = 16L * 1024 * 1024,
     long maximumBinaryFileBytes = 1024L * 1024 * 1024)
@@ -242,7 +242,7 @@ public sealed class ReleaseArtifactSealer(
         }
 
         return verifyAll.IsSuccess
-            ? OperationResult.Ok<VerifiedBundle>(new VerifiedBundle(manifest, sumsText.Value))
+            ? OperationResult.Ok(new VerifiedBundle(manifest, sumsText.Value, File.Exists(sumsPath + ".sig")))
             : OperationResult.FailFrom<VerifiedBundle>(verifyAll);
     }
 

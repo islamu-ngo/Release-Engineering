@@ -1,4 +1,3 @@
-using Release.Cli.Abstractions;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;

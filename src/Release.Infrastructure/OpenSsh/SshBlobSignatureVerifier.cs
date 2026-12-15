@@ -1,12 +1,12 @@
 namespace Release.Infrastructure.OpenSsh;
 
-public sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
+public sealed class SshBlobSignatureVerifier(IProcessRunner processRunner) : ISignatureVerifier
 {
     private const long MaximumSignedBlobBytes = 16L * 1024 * 1024;
     private readonly IProcessRunner _processRunner = processRunner;
 
     public async Task<OperationResult<VerifiedBlobSignatureInfo>> VerifyAsync(
-        CapturedMetadata payload,
+        IChecksumEvidence payload,
         string signaturePath,
         string allowedSignersPath,
         OpenSshNamespace expectedNamespace,
@@ -102,7 +102,7 @@ public sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
                 $"ssh-keygen find-principals returned no principal for '{fullSig}'.");
     }
 
-    private static OperationResult ValidateInputFiles(CapturedMetadata payload, string fullSig, string fullSigners)
+    private static OperationResult ValidateInputFiles(IChecksumEvidence payload, string fullSig, string fullSigners)
     {
         if (!File.Exists(fullSig))
         {

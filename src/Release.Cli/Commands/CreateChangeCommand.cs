@@ -1,17 +1,16 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
 internal sealed class CreateChangeCommand(
     CommandContextLoader contextLoader,
-    ChangeFragmentStore changeStore,
+    IChangeFragmentStore changeStore,
     IReleaseInputs inputs,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly ChangeFragmentStore _changeStore = changeStore;
+    private readonly IChangeFragmentStore _changeStore = changeStore;
     private readonly ICommandOutput _output = output;
 
     public Command Build()

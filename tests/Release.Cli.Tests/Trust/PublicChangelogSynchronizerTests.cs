@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;
@@ -24,7 +23,9 @@ public sealed class PublicChangelogSynchronizerTests
             slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums");
         string signers = await steward.WriteAllowedSignersAsync("allowed-signers", config.Trust.ChecksumNamespace.Value);
         ReleaseArtifactSealer sealer = new(config);
-        PublicChangelogSynchronizer sync = new(config, sealer, new SshBlobSignatureVerifier(new ProcessRunner()));
+        ReleaseWorkspace workspace = new();
+        RepositoryFiles files = new();
+        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(new ProcessRunner()), files), files, new PublicChangelogSynchronizer());
         if (withReleases)
         {
             foreach (string version in new[] { "0.2.0", "0.10.0" })
@@ -42,7 +43,7 @@ public sealed class PublicChangelogSynchronizerTests
             }
         }
 
-        var generated = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers);
+        var generated = await sync.SynchronizeAsync(config, root, allowedSignersOverridePath: signers);
         await Assert.That(generated.IsSuccess).IsTrue();
         PublicChangelogSyncResult ledger = generated.Value!;
         string page = await File.ReadAllTextAsync(ledger.PublicPagePath);
@@ -63,14 +64,14 @@ public sealed class PublicChangelogSynchronizerTests
         }
 
         string canonical = Snapshot(root);
-        var clean = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers, checkOnly: true);
+        var clean = await sync.SynchronizeAsync(config, root, allowedSignersOverridePath: signers, checkOnly: true);
         await Assert.That(clean.IsSuccess).IsTrue();
         await Assert.That(Snapshot(root)).IsEqualTo(canonical);
 
         await File.WriteAllTextAsync(ledger.PublicPagePath,
             page.Replace("<!-- END GENERATED RELEASES -->", "stale\n<!-- END GENERATED RELEASES -->", StringComparison.Ordinal));
         string stale = Snapshot(root);
-        var rejected = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers, checkOnly: true);
+        var rejected = await sync.SynchronizeAsync(config, root, allowedSignersOverridePath: signers, checkOnly: true);
         await Assert.That(rejected.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChangelogOutOfSync);
         await Assert.That(Snapshot(root)).IsEqualTo(stale);
     }
@@ -127,15 +128,17 @@ public sealed class PublicChangelogSynchronizerTests
         await steward.SignBlobAsync(sealedOutcome.Value!.Sha256SumsPath, config.Trust.ChecksumNamespace.Value);
 
         SshBlobSignatureVerifier sigVerifier = new(new ProcessRunner());
-        PublicChangelogSynchronizer syncer = new(config, sealer, sigVerifier);
+        ReleaseWorkspace workspace = new();
+        RepositoryFiles files = new();
+        SyncLedger syncer = new(workspace, new VerifyRelease(workspace, sigVerifier, files), files, new PublicChangelogSynchronizer());
 
         // --check fails before sync
-        OperationResult<PublicChangelogSyncResult> beforeSync = await syncer.SynchronizeAsync(repoRoot, checkOnly: true);
+        OperationResult<PublicChangelogSyncResult> beforeSync = await syncer.SynchronizeAsync(config, repoRoot, checkOnly: true);
         await Assert.That(beforeSync.IsSuccess).IsFalse();
         await Assert.That(beforeSync.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChangelogOutOfSync);
 
         // Apply sync
-        OperationResult<PublicChangelogSyncResult> synced = await syncer.SynchronizeAsync(repoRoot, checkOnly: false);
+        OperationResult<PublicChangelogSyncResult> synced = await syncer.SynchronizeAsync(config, repoRoot, checkOnly: false);
         await Assert.That(synced.IsSuccess).IsTrue();
         await Assert.That(synced.Value!.ReleaseCount).IsEqualTo(1);
 
@@ -146,13 +149,13 @@ public sealed class PublicChangelogSynchronizerTests
         await Assert.That(manifest).DoesNotContain(steward.Principal);
 
         // --check passes cleanly after sync
-        OperationResult<PublicChangelogSyncResult> afterSync = await syncer.SynchronizeAsync(repoRoot, checkOnly: true);
+        OperationResult<PublicChangelogSyncResult> afterSync = await syncer.SynchronizeAsync(config, repoRoot, checkOnly: true);
         await Assert.That(afterSync.IsSuccess).IsTrue();
 
         // Cross-repo replay: re-sign SHA256SUMS under a foreign namespace -> sync fails closed!
         File.Delete(sealedOutcome.Value.Sha256SumsPath + ".sig");
         await steward.SignBlobAsync(sealedOutcome.Value.Sha256SumsPath, "islamu.foreign-repo.release-checksums");
-        OperationResult<PublicChangelogSyncResult> replayAttempt = await syncer.SynchronizeAsync(repoRoot, checkOnly: true);
+        OperationResult<PublicChangelogSyncResult> replayAttempt = await syncer.SynchronizeAsync(config, repoRoot, checkOnly: true);
         await Assert.That(replayAttempt.IsSuccess).IsFalse();
         await Assert.That(replayAttempt.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChecksumSignatureInvalid);
     }

@@ -8,6 +8,18 @@ namespace Release.Cli.Tests;
 public sealed class ArchitectureBoundaryTests
 {
     [Test]
+    public async Task Host_OnlyCompositionMayReferenceInfrastructure()
+    {
+        var host = Distribution.Value.Single(assembly => assembly.AssemblyName == "Release.Cli");
+        var violations = host.TypeReferences.Where(entry =>
+                entry.TargetTypeFullName.StartsWith("Release.Infrastructure.", StringComparison.Ordinal)
+                && entry.SourceNamespace != "Release.Cli.Composition")
+            .Select(entry => $"{entry.SourceFullTypeName} -> {entry.TargetTypeFullName}")
+            .Distinct(StringComparer.Ordinal).ToArray();
+        await Assert.That(violations).IsEmpty();
+    }
+
+    [Test]
     public async Task Distribution_EmbedsEachOfflineResourceOnlyInInfrastructure()
     {
         string[] required = ["Release.Cli.Resources.toolchain.lock.json", "Release.Cli.Resources.cliff.base.toml"];
@@ -56,14 +68,14 @@ public sealed class ArchitectureBoundaryTests
         var inspection = AssemblyIlInspector.Inspect(typeof(IArchitectureFixture).Assembly.Location);
         var references = inspection.TypeReferences.Where(entry => entry.SourceFullTypeName == typeof(IArchitectureFixture).FullName)
             .Select(entry => $"{entry.SourceMethodName}:{entry.TargetTypeFullName}").ToArray();
-        await Assert.That(references).Contains("ForbiddenSignature:Release.Cli.Commands.CliApplication");
+        await Assert.That(references).Contains("ForbiddenSignature:Release.Cli.Composition.CliApplication");
         await Assert.That(references).Contains("PermittedSignature:System.String");
     }
 
     private static readonly Lazy<IReadOnlyList<AssemblyInspectionResult>> Distribution = new(DependencyGraph.InspectDistribution);
 
     private static readonly string[] CoreNamespaces =
-        ["Release.Core", "Release.Application", "Release.Infrastructure", "Release.Cli.Abstractions"];
+        ["Release.Core", "Release.Application", "Release.Infrastructure"];
 
     private static readonly string[] ForbiddenConsumerLiterals =
     [
@@ -81,7 +93,7 @@ public sealed class ArchitectureBoundaryTests
             ["Release.Core"] = ["Release.Cli", "Release.Application", "Release.Infrastructure"],
             ["Release.Application"] = ["Release.Cli", "Release.Infrastructure"],
             ["Release.Infrastructure"] = ["Release.Cli"],
-            ["Release.Cli.Abstractions"] = ["Release.Cli.Commands", "Release.Infrastructure"],
+            ["Release.Cli.Binding"] = ["Release.Infrastructure"],
         };
 
     [Test]
@@ -100,7 +112,7 @@ public sealed class ArchitectureBoundaryTests
 
         bool foundConsoleInEntryOrCommands = inspection.TypeReferences.Any(entry =>
             (string.Equals(entry.SourceFullTypeName, "Release.Cli.Program", StringComparison.Ordinal)
-                || entry.SourceNamespace.StartsWith("Release.Cli.Commands", StringComparison.Ordinal))
+                || entry.SourceNamespace.StartsWith("Release.Cli.Presentation", StringComparison.Ordinal))
             && string.Equals(entry.TargetTypeFullName, "System.Console", StringComparison.Ordinal));
 
         await Assert.That(foundConsoleInEntryOrCommands).IsTrue();

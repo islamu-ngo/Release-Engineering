@@ -1,5 +1,4 @@
 using Release.Application.Inputs;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;

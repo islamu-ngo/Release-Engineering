@@ -1,7 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
-using Release.Cli.Abstractions;
 
 namespace Release.Cli.Tests.Infrastructure;
 
@@ -135,7 +134,7 @@ internal static class DependencyGraph
         string[] parts = declaration.Split('.');
         bool known = parts.Length >= 4 && parts[0] == "Release" && parts[1] switch
         {
-            "Cli" => parts[2] is "Abstractions" or "Commands" or "Presentation",
+            "Cli" => parts[2] is "Binding" or "Commands" or "Composition" or "Presentation",
             "Infrastructure" => parts[2] is "FileSystem" or "Git" or "OpenSsh" or "Processes" or "Tools" or "Json" or "Yaml",
             _ => false,
         };

@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Release.Infrastructure.Git;
 
-public sealed partial class GitTagSignatureVerifier(IProcessRunner processRunner, GitRepositoryValidator gitValidator)
+public sealed partial class GitTagSignatureVerifier(IProcessRunner processRunner, GitRepositoryValidator gitValidator) : ITagVerifier
 {
     private const int RegexTimeoutMs = 100;
     private readonly IProcessRunner _processRunner = processRunner;

@@ -1,7 +1,6 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 
-namespace Release.Cli.Commands;
+namespace Release.Cli.Binding;
 
 internal sealed record ToolSelection(IReadOnlyList<string> Names, string? OverrideLockPath)
 {

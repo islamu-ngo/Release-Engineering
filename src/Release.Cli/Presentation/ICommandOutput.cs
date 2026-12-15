@@ -1,4 +1,4 @@
-namespace Release.Cli.Abstractions;
+namespace Release.Cli.Presentation;
 
 internal interface ICommandOutput
 {

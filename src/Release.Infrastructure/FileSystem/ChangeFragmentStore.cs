@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Release.Infrastructure.FileSystem;
 
-public sealed class ChangeFragmentStore(TimeProvider clock)
+public sealed class ChangeFragmentStore(TimeProvider clock) : IChangeFragmentStore
 {
     public async Task<OperationResult<(ChangeId Id, string Path)>> CreateAsync(
         string versionTree, string releaseDirectory, Func<ChangeId, ChangeFragment> createFragment, CancellationToken cancellationToken)

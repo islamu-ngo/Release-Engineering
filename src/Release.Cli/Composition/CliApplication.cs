@@ -1,7 +1,13 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
+using Release.Cli.Commands;
+using Release.Infrastructure.FileSystem;
+using Release.Infrastructure.Git;
+using Release.Infrastructure.OpenSsh;
+using Release.Infrastructure.Processes;
+using Release.Infrastructure.Tools;
+using Release.Infrastructure.Yaml;
 
-namespace Release.Cli.Commands;
+namespace Release.Cli.Composition;
 
 internal sealed class CliApplication
 {
@@ -18,9 +24,9 @@ internal sealed class CliApplication
         _output = output;
         GlobalCommandOptions globalOptions = new();
         GitRepositoryValidator gitValidator = new(processRunner);
-        ReleaseConfigLoader configLoader = new();
-        ReleasePolicyLoader policyLoader = new();
-        CommandContextLoader contextLoader = new(globalOptions, gitValidator, configLoader, policyLoader, output);
+        RepositoryFiles files = new();
+        ReleaseWorkspace workspace = new();
+        CommandContextLoader contextLoader = new(globalOptions, gitValidator, files, output);
         ChangeFragmentStore changeStore = new(timeProvider ?? TimeProvider.System);
         GitProcessObjectReader gitObjectReader = new(processRunner);
         ContractDiffPipeline diffPipeline = new(
@@ -37,22 +43,25 @@ internal sealed class CliApplication
         GitTagSignatureVerifier tagVerifier = new(processRunner, gitValidator);
         SshBlobSignatureVerifier blobVerifier = new(processRunner);
 
+        VerifyRelease verify = new(workspace, blobVerifier, files);
+        SyncLedger sync = new(workspace, verify, files, new PublicChangelogSynchronizer());
+
         _rootCommand = new RootCommand("ISLAMU Release Engineering — offline-first release governance, contract diffing, sealing, and verification CLI.");
         _rootCommand.Options.Add(globalOptions.ConfigPath);
         _rootCommand.Options.Add(globalOptions.RepoPath);
 
-        _rootCommand.Subcommands.Add(new PreflightCommitCommand(contextLoader, output).Build());
+        _rootCommand.Subcommands.Add(new PreflightCommitCommand(contextLoader, files, output).Build());
         _rootCommand.Subcommands.Add(new PreflightRangeCommand(contextLoader, gitValidator, output).Build());
         _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, changeStore, inputs, output).Build());
         _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, output).Build());
         _rootCommand.Subcommands.Add(new VerifyToolsCommand(contextLoader, toolchainStore, output).Build());
         _rootCommand.Subcommands.Add(new VerifyReleaseTagCommand(contextLoader, tagVerifier, output).Build());
-        _rootCommand.Subcommands.Add(new DiffContractsCommand(contextLoader, diffPipeline, output).Build());
-        _rootCommand.Subcommands.Add(new BuildPackageManifestCommand(contextLoader, output).Build());
+        _rootCommand.Subcommands.Add(new DiffContractsCommand(contextLoader, diffPipeline, workspace, output).Build());
+        _rootCommand.Subcommands.Add(new BuildPackageManifestCommand(contextLoader, workspace, output).Build());
         _rootCommand.Subcommands.Add(new PrepareCommand(contextLoader, prepare, output).Build());
-        _rootCommand.Subcommands.Add(new SealArtifactsCommand(contextLoader, output).Build());
-        _rootCommand.Subcommands.Add(new VerifyChecksumsCommand(contextLoader, blobVerifier, output).Build());
-        _rootCommand.Subcommands.Add(new SyncPublicChangelogCommand(contextLoader, blobVerifier, output).Build());
+        _rootCommand.Subcommands.Add(new SealArtifactsCommand(contextLoader, new SealRelease(workspace), output).Build());
+        _rootCommand.Subcommands.Add(new VerifyChecksumsCommand(contextLoader, verify, output).Build());
+        _rootCommand.Subcommands.Add(new SyncPublicChangelogCommand(contextLoader, sync, output).Build());
     }
 
     public static CliApplication CreateDefault()

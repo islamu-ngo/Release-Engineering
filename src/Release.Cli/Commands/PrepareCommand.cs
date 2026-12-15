@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
 using Release.Core.Values;
 
 namespace Release.Cli.Commands;
@@ -34,7 +33,7 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
             }
 
             LoadedCommandContext ctx = ctxResult.Value!;
-            var lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx);
+            var lockOverride = contextLoader.ResolveToolchainLockOverridePath(ctx);
             if (!lockOverride.IsSuccess)
             {
                 return contextLoader.EmitFailure(lockOverride);
@@ -71,7 +70,7 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
             }
 
             var prepared = result.Value!;
-            string baseline = BaselineStatusFormat.ToWireValue(prepared.Context.BaselineStatus);
+            string baseline = prepared.Comparison.BaselineStatus;
             output.WriteLine($"prepare_ok: version={request.Version.Value} baseline={baseline} dry_run={request.DryRun} {prepared.Comparison.DescribeRange()} output_dir={prepared.Destination}");
             return ExitCodes.Success;
         });
