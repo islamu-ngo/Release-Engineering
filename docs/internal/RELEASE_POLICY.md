@@ -6,6 +6,8 @@ Governs how **`islamu-ngo/Release-Engineering`** versions, publishes, and rolls 
 
 ## 1. Versioning Strategy (SemVer 2.0 + `MinVer`)
 
+A breaking comparison is sufficient to trigger version and required-impact checks, even with no breaking commit. For example, narrowing a string to `enum: ["prod"]` after `v1.1.0` excludes `"dev"`: `1.1.1` fails. Propose `2.0.0` and provide every category configured in `requiredBreakingImpacts`. A widening alone does not require that bump. The release context reports breaking findings without inventing breaking commits.
+
 - Versions are derived deterministically from offline-signed annotated Git tags (`vMAJOR.MINOR.PATCH`, optional `-rc.N` / `-alpha.N`) via **`MinVer`** (`MinVerTagPrefix=v`).
 - **Pre-1.0 (`0.x.y`):** Minor bumps (`0.1.0` → `0.2.0`) may introduce breaking improvements to `release.config.yaml`, CLI flags, or Composite Action contracts. Patch bumps (`0.1.0` → `0.1.1`) are reserved for bug fixes, security hardening, and pinned OSS binary updates.
 - **Post-1.0 (`1.x.y`+):** Strictly adheres to Semantic Versioning 2.0 across CLI flags, manifest schemas (`*.v1.json`), `release.config.yaml`, and Action input/output contracts.

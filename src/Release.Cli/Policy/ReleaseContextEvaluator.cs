@@ -21,9 +21,7 @@ internal sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Relea
         int breakingCount = evaluatedCommits.Count(c => c.Visibility == CommitVisibility.Breaking);
         int omittedCount = evaluatedCommits.Count(c => c.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped);
 
-        bool hasBreakingDiff = contractDiffEntries.Any(e =>
-            string.Equals(e.Severity, ContractDiffWireFormat.ToWireValue(ContractDiffSeverity.Breaking), StringComparison.Ordinal));
-        bool hasBreaking = breakingCount > 0 || hasBreakingDiff;
+        bool hasBreaking = breakingCount > 0 || contractDiffEntries.Any(entry => entry.IsBreaking());
         bool hasFeatures = evaluatedCommits.Any(c =>
             c.Visibility is CommitVisibility.Public or CommitVisibility.Breaking
             && string.Equals(c.Type, "feat", StringComparison.Ordinal));

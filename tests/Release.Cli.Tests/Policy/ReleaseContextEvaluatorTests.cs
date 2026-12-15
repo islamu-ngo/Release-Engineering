@@ -12,6 +12,23 @@ namespace Release.Cli.Tests.Policy;
 
 public sealed class ReleaseContextEvaluatorTests
 {
+    [Test]
+    public async Task Evaluate_OnlyNarrowingRequiresBreakingGuidanceWithoutBreakingCommits()
+    {
+        var evaluator = new ReleaseContextEvaluator(
+            PolicyTestFixtures.CreateSampleReleaseConfig("islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"),
+            PolicyTestFixtures.CreateStandardPolicy(requiredBreakingImpacts: ["migration"]));
+        var manifest = new ReleaseManifestInput(1, SemVerVersion.Parse("1.1.1").Value, new DateOnly(2026, 12, 15),
+            PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value, BaseCommitOid: new GitOid(SampleOid),
+            MaintainerSummary: "Settings", PublicImpacts: [], Fragments: []);
+        var widening = new ContractDiffEntry("json-schemas", "info", "schema-enum-widened", "mode", "All strings accepted");
+        var narrowing = new ContractDiffEntry("json-schemas", "breaking", "schema-enum-narrowed", "mode", "Production only");
+        await Assert.That(evaluator.Evaluate(manifest, [], [widening]).IsSuccess).IsTrue();
+        await Assert.That(evaluator.Evaluate(manifest, [], [narrowing]).DiagnosticCode).IsEqualTo("release_semver_bump_mismatch");
+        var major = manifest with { Version = SemVerVersion.Parse("2.0.0").Value };
+        await Assert.That(evaluator.Evaluate(major, [], [narrowing]).DiagnosticCode).IsEqualTo("release_required_impact_missing");
+    }
+
     private const string SampleOid = "9d1588801234567890abcdef1234567890abcdef";
 
     [Test]

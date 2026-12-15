@@ -254,6 +254,8 @@ embargoKeywords:
 
 ### Choosing the release range for `prepare`
 
+`json-schemas` checks a limited **input** contract, not general JSON Schema equivalence. Supported constraints are `type`, scalar `enum`, `required` and nested `properties`. `number` includes integers. Adding an enum to an unrestricted string narrows acceptance, removing it widens acceptance, and an empty enum accepts nothing. Equivalent escaped strings compare by value. Numeric enum values must be exactly representable as .NET decimals. Removed properties are breaking for generated clients even when a validator would accept extra fields. Boolean schemas, references, compositions, complex enum members and unsupported constraints fail comparison rather than silently reporting compatibility.
+
 In `contract-diff.v1.json` and the rendering context's `extra.contractDiff`, `baselineStatus` is `explicit-oids` for direct comparison, `tag-anchored` for a resolved previous release tag, or `initial-release`. `baseCommitOid` is absent only for a direct `diff-contracts --initial-release` without a base. `headCommitOid` is always present.
 
 `coverage` replaces `enabledDiffers`. Each row reports `family`, `state` and `targetCount`. A disabled family is `disabled:0`. An enabled family without a permitted baseline is `no-baseline:0`. A successful comparison reports `compared` and the number of distinct targets across the two commits. For example, `configuration=compared:1` with no configuration findings means the selected file had no reported changes.

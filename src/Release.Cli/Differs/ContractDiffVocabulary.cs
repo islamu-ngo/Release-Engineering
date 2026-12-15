@@ -15,7 +15,7 @@ internal static class ContractDiffVocabulary
             .ToList();
 
     public static bool ContainsBreaking(IEnumerable<ContractDiffEntry> entries) =>
-        entries.Any(e => string.Equals(e.Severity, ContractDiffWireFormat.ToWireValue(ContractDiffSeverity.Breaking), StringComparison.Ordinal));
+        entries.Any(entry => entry.IsBreaking());
 
     private static int SeverityRank(string severity) =>
         severity switch

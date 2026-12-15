@@ -7,4 +7,7 @@ internal sealed record ContractDiffEntry(
     string Target,
     string Summary,
     string? RuleId = null,
-    string? Path = null);
+    string? Path = null)
+{
+    public bool IsBreaking() => Severity == ContractDiffWireFormat.ToWireValue(ContractDiffSeverity.Breaking);
+}

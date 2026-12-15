@@ -10,6 +10,61 @@ namespace Release.Cli.Tests.Commands;
 public sealed partial class CliEndToEndTests
 {
     [Test]
+    [Arguments("1.1.1", false, "release_semver_bump_mismatch")]
+    [Arguments("2.0.0", false, "release_required_impact_missing")]
+    [Arguments("2.0.0", true, null)]
+    public async Task Prepare_NarrowingAloneRequiresMajorAndGuidance(string version, bool guidance, string? error)
+    {
+        using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
+        await InitializeSyntheticRepoAsync(steward, repo);
+        string config = Path.Combine(repo, "eng/release/release.config.yaml");
+        string original = await File.ReadAllTextAsync(config);
+        await File.WriteAllTextAsync(config, original.Replace("differs: []",
+            "differs:\n    - kind: json-schemas\n      path: input.json", StringComparison.Ordinal));
+        await File.AppendAllTextAsync(Path.Combine(repo, "eng/release/policy/release-policy.yaml"),
+            "\nrequiredBreakingImpacts:\n  - migration\n");
+        string schema = Path.Combine(repo, "input.json");
+        await File.WriteAllTextAsync(schema, """{"type":"string"}""");
+        await steward.RunGitAsync(repo, "add", ".");
+        await steward.RunGitAsync(repo, "commit", "-S", "-m", "chore(build): record baseline");
+        await steward.RunGitAsync(repo, "tag", "-s", "v1.1.0", "-m", "Baseline");
+        string baseline = await steward.RunGitAsync(repo, "rev-parse", "HEAD");
+        await File.WriteAllTextAsync(schema, """{"type":"string","enum":["prod"]}""");
+        await steward.RunGitAsync(repo, "commit", "-S", "-am", "fix(cli): use production mode");
+        string head = await steward.RunGitAsync(repo, "rev-parse", "HEAD");
+        string impacts = guidance
+            ? "impacts:\n  - category: migration\n    disposition: required\n    detail: Switch to prod\n    reference: guide\n"
+            : "";
+        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
+            $"schemaVersion: 1\nversion: {version}\nreleaseDate: 2026-12-15\npreviousPublishedTag: v1.1.0\n{impacts}");
+        string output = Path.Combine(repo, "prepared");
+        using BufferedCommandOutput console = new();
+        int exit = await CreateApp(console).RunAsync(["--repo", repo, "prepare", "--version", version,
+            "--release-dir", repo, "--output-dir", output]);
+        if (error is not null)
+        {
+            await Assert.That(console.ErrorText).Contains($"[{error}]");
+            await Assert.That(exit).IsEqualTo(2);
+            await Assert.That(Directory.Exists(output)).IsFalse();
+            return;
+        }
+
+        await Assert.That(console.ErrorText).IsEqualTo(string.Empty);
+        await Assert.That(exit).IsEqualTo(0);
+        using JsonDocument diff = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "contract-diff.v1.json")));
+        using JsonDocument context = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "release-context.v1.json")));
+        await Assert.That(diff.RootElement.GetProperty("baseCommitOid").GetString()).IsEqualTo(baseline);
+        await Assert.That(diff.RootElement.GetProperty("headCommitOid").GetString()).IsEqualTo(head);
+        var change = diff.RootElement.GetProperty("changes").EnumerateArray().Single();
+        await Assert.That(change.GetProperty("severity").GetString()).IsEqualTo("breaking");
+        await Assert.That(change.GetProperty("kind").GetString()).IsEqualTo("schema-enum-narrowed");
+        await Assert.That(context.RootElement.GetProperty("hasBreakingChanges").GetBoolean()).IsTrue();
+        await Assert.That(context.RootElement.GetProperty("breakingCommitCount").GetInt32()).IsEqualTo(0);
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "release-notes.md"))).Contains("Switch to prod");
+    }
+
+    [Test]
     public async Task Prepare_UsesPreviousTagForBothDiffAndNotes()
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();

@@ -15,6 +15,51 @@ public sealed class JsonSchemaContractDifferTests
     private static readonly GitOid HeadOid = new("2222222222222222222222222222222222222222");
 
     [Test]
+    [Arguments("""{"type":"string"}""", """{"type":"string","enum":["prod"]}""", "breaking:schema-enum-narrowed", "dev")]
+    [Arguments("""{"type":"string","enum":["prod"]}""", """{"type":"string"}""", "info:schema-enum-widened", "dev")]
+    [Arguments("{}", """{"type":"string"}""", "breaking:schema-type-narrowed", "42")]
+    [Arguments("""{"type":"integer"}""", """{"type":"number"}""", "info:schema-type-widened", "1.5")]
+    [Arguments("""{"type":"number"}""", """{"type":"integer"}""", "breaking:schema-type-narrowed", "1.5")]
+    [Arguments("""{"type":["integer","number"]}""", """{"type":"number"}""", "", "2")]
+    [Arguments("""{"enum":["prod"]}""", """{"enum":["pr\u006fd"]}""", "", "prod")]
+    [Arguments("""{"enum":[1]}""", """{"enum":[1.0]}""", "", "1")]
+    [Arguments("""{"enum":["prod"]}""", """{"enum":[]}""", "breaking:schema-enum-removed", "prod")]
+    [Arguments("""{"enum":[]}""", """{"enum":["prod"]}""", "info:schema-enum-added", "prod")]
+    [Arguments("{}", """{"enum":[]}""", "breaking:schema-enum-narrowed", "null")]
+    [Arguments("""{"enum":["prod"]}""", """{"enum":["prod"],"type":"string"}""", "", "prod")]
+    public async Task Diff_ReportsOnlyTheExpectedAcceptanceChange(string before, string after, string expected, string witness)
+    {
+        var result = await CompareAsync(before, after);
+        await Assert.That(result.IsSuccess).IsTrue();
+        string actual = string.Join(',', result.Value!.Select(entry => $"{entry.Severity}:{entry.Kind}"));
+        await Assert.That(actual).IsEqualTo(expected).Because($"input witness: {witness}");
+    }
+
+    [Test]
+    [Arguments("false")]
+    [Arguments("""{"$ref":"#/definitions/item"}""")]
+    [Arguments("""{"anyOf":[{}]}""")]
+    [Arguments("""{"type":[]}""")]
+    [Arguments("""{"type":"numeric"}""")]
+    [Arguments("""{"enum":[{}]}""")]
+    [Arguments("""{"properties":{"nested":{"allOf":[]}}}""")]
+    public async Task Diff_RejectsUnsupportedRequiredSemantics(string schema)
+    {
+        var result = await CompareAsync("{}", schema);
+        await Assert.That(result.DiagnosticCode).IsEqualTo("contract_diff_failed");
+    }
+
+    private static Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> CompareAsync(string before, string after)
+    {
+        InMemoryGitObjectReader reader = new();
+        reader.AddFile(BaseOid, "schemas/input.json", before);
+        reader.AddFile(HeadOid, "schemas/input.json", after);
+        return new JsonSchemaContractDiffer(reader).DiffAsync(new ContractDiffRequest(
+            "/virtual", BaseOid, HeadOid, IsInitialRelease: false,
+            DifferConfig: new ContractDifferConfig("json-schemas", [], Root: new SafeRelativePath("schemas"))));
+    }
+
+    [Test]
     public async Task DiffAsync_WhenSchemaTightensRequiredAndRemovesEnumWhileAddingOptionalProp_DetectsBothAsync()
     {
         const string baseSchema = """
