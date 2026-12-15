@@ -7,6 +7,16 @@ namespace Release.Cli.Tests.Architecture;
 public sealed class ArchitectureBoundaryTests
 {
     [Test]
+    public async Task Inspector_AttributesGenericCallInsideAsyncBodyToAuthoredType()
+    {
+        var inspection = AssemblyIlInspector.Inspect(typeof(AsyncReferenceFixture).Assembly.Location);
+        var targets = inspection.TypeReferences
+            .Where(edge => edge.SourceFullTypeName == typeof(AsyncReferenceFixture).FullName)
+            .Select(edge => edge.TargetTypeFullName);
+        await Assert.That(targets).Contains("Release.Cli.Composition.CliApplication");
+    }
+
+    [Test]
     public async Task Host_OnlyCompositionMayReferenceInfrastructure()
     {
         var host = Distribution.Value.Single(assembly => assembly.AssemblyName == "Release.Cli");

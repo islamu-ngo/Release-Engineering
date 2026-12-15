@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Mono.Cecil" PrivateAssets="all" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="TUnit.Core" />
     <PackageReference Include="Verify.TUnit" />
