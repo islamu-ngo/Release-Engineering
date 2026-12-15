@@ -57,47 +57,15 @@ public sealed class GitRepositoryValidator(IProcessRunner processRunner) : IRele
         string rangeSpec,
         CancellationToken cancellationToken = default)
     {
-        OperationResult<ProcessExecutionResult> result = await _processRunner.RunAsync(
-            new ProcessExecutionRequest(
-                "git",
-                ["-C", repoRoot, "log", "--format=%H%x1f%B%x1e", rangeSpec],
-                Timeout: TimeSpan.FromSeconds(30)),
-            cancellationToken);
-
-        if (!result.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<GitCommitRecord>>(result);
-        }
-
-        if (result.Value!.ExitCode != 0)
-        {
-            return OperationResult.Fail<IReadOnlyList<GitCommitRecord>>(
-                DiagnosticCodes.CommitFormatInvalid,
-                $"Failed reading Git commit range '{rangeSpec}': {result.Value.StandardError.Trim()}");
-        }
-
-        List<GitCommitRecord> records = [];
-        string[] rawRecords = result.Value.StandardOut.Split('\x1e', StringSplitOptions.RemoveEmptyEntries);
-        foreach (string rawRecord in rawRecords)
-        {
-            string trimmed = rawRecord.TrimStart('\n', '\r');
-            int sep = trimmed.IndexOf('\x1f');
-            if (sep <= 0)
-            {
-                continue;
-            }
-
-            OperationResult<GitOid> oid = GitOid.Parse(trimmed[..sep].Trim());
-            if (!oid.IsSuccess)
-            {
-                return OperationResult.FailFrom<IReadOnlyList<GitCommitRecord>>(oid);
-            }
-
-            string message = trimmed[(sep + 1)..].Trim();
-            records.Add(new GitCommitRecord(oid.Value, message));
-        }
-
-        return OperationResult.Ok<IReadOnlyList<GitCommitRecord>>(records);
+        const int maximumHistoryBytes = 256 * 1024 * 1024;
+        GitHistoryCapture capture = new();
+        var result = await _processRunner.RunAsync(new ProcessExecutionRequest(
+            FileName: "git",
+            Arguments: ["-C", repoRoot, "log", "-z", "--format=%H%x1f%B", "--end-of-options", rangeSpec, "--"],
+            Timeout: TimeSpan.FromSeconds(30),
+            MaximumStandardOutputBytes: maximumHistoryBytes,
+            Output: capture), cancellationToken);
+        return capture.Complete(result);
     }
 
     public async Task<OperationResult<string>> GetTagObjectTypeAsync(

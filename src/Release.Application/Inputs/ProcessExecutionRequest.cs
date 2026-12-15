@@ -8,4 +8,5 @@ public sealed record ProcessExecutionRequest(
     string? StandardInput = null,
     TimeSpan? Timeout = null,
     int MaximumStandardOutputBytes = 8 * 1024 * 1024,
-    int MaximumStandardErrorBytes = 8 * 1024 * 1024);
+    int MaximumStandardErrorBytes = 8 * 1024 * 1024,
+    IProcessOutput? Output = null);

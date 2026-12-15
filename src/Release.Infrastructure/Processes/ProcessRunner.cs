@@ -90,7 +90,7 @@ public sealed class ProcessRunner : IProcessRunner
         using var timeoutRegistration = deadline.Token.Register(() => stop.TrySetResult(StopReason.Timeout));
 
         Task<string> stdout = CaptureAsync(process.StandardOutput.BaseStream, request.MaximumStandardOutputBytes,
-            StopReason.StandardOutputLimit, stop, cleanup.Token);
+            StopReason.StandardOutputLimit, stop, cleanup.Token, request.Output);
         Task<string> stderr = CaptureAsync(process.StandardError.BaseStream, request.MaximumStandardErrorBytes,
             StopReason.StandardErrorLimit, stop, cleanup.Token);
         Task input = WriteInputAsync(process, request.StandardInput, cleanup.Token);
@@ -194,25 +194,35 @@ public sealed class ProcessRunner : IProcessRunner
 
     private static async Task<string> CaptureAsync(
         Stream stream, int maximumBytes, StopReason overflow,
-        TaskCompletionSource<StopReason> stop, CancellationToken cleanup)
+        TaskCompletionSource<StopReason> stop, CancellationToken cleanup, IProcessOutput? output = null)
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
-        using MemoryStream capture = new();
+        using MemoryStream? capture = output is null ? new() : null;
+        long received = 0;
         try
         {
             int read;
             while ((read = await stream.ReadAsync(buffer.AsMemory(0, ReadBufferBytes), cleanup)) != 0)
             {
-                if (read > maximumBytes - capture.Length)
+                received += read;
+                if (received > maximumBytes)
                 {
                     stop.TrySetResult(overflow);
                     return string.Empty;
                 }
 
-                await capture.WriteAsync(buffer.AsMemory(0, read), cleanup);
+                if (capture is not null)
+                {
+                    await capture.WriteAsync(buffer.AsMemory(0, read), cleanup);
+                }
+                else if (output is null || !output.Append(buffer.AsSpan(0, read)))
+                {
+                    stop.TrySetResult(StopReason.ReadFailed);
+                    return string.Empty;
+                }
             }
 
-            return Encoding.UTF8.GetString(capture.GetBuffer(), 0, (int)capture.Length);
+            return capture is null ? string.Empty : Encoding.UTF8.GetString(capture.GetBuffer(), 0, (int)capture.Length);
         }
         catch (IOException)
         {

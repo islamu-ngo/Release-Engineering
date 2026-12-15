@@ -27,8 +27,8 @@ public sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObject
         List<ContractDiffEntry> findings = [];
         foreach (string root in roots)
         {
-            OperationResult<IReadOnlyList<SafeRelativePath>> baseMigrations = await FindMigrationsAsync(request.RepositoryRoot, request.BaseCommitOid.Value, root, cancellationToken);
-            OperationResult<IReadOnlyList<SafeRelativePath>> headMigrations = await FindMigrationsAsync(request.RepositoryRoot, request.HeadCommitOid, root, cancellationToken);
+            OperationResult<IReadOnlyList<GitTreeFile>> baseMigrations = await FindMigrationsAsync(request.RepositoryRoot, request.BaseCommitOid.Value, root, cancellationToken);
+            OperationResult<IReadOnlyList<GitTreeFile>> headMigrations = await FindMigrationsAsync(request.RepositoryRoot, request.HeadCommitOid, root, cancellationToken);
             if (!baseMigrations.IsSuccess)
             {
                 return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseMigrations);
@@ -57,36 +57,38 @@ public sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObject
         return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
     }
 
-    private async Task<OperationResult<IReadOnlyList<SafeRelativePath>>> FindMigrationsAsync(
+    private async Task<OperationResult<IReadOnlyList<GitTreeFile>>> FindMigrationsAsync(
         string repoRoot,
         GitOid commitOid,
         string rootPrefix,
         CancellationToken cancellationToken)
     {
-        OperationResult<IReadOnlyList<SafeRelativePath>> listed = await _gitObjectReader.ListTreeFilesAsync(repoRoot, commitOid, rootPrefix, cancellationToken);
+        OperationResult<IReadOnlyList<GitTreeFile>> listed = await _gitObjectReader.ListTreeFilesAsync(repoRoot, commitOid, rootPrefix, cancellationToken);
         if (!listed.IsSuccess)
         {
             return listed;
         }
 
-        List<SafeRelativePath> migrations = listed.Value!
-            .Where(IsMigrationSourceFile)
+        List<GitTreeFile> migrations = listed.Value!
+            .Where(file => IsMigrationSourceFile(file.Path))
             .ToList();
 
-        return OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(migrations);
+        return OperationResult.Ok<IReadOnlyList<GitTreeFile>>(migrations);
     }
 
     private async Task<OperationResult> CompareMigrationsAsync(
         string repoRoot,
         GitOid baseOid,
         GitOid headOid,
-        IReadOnlyList<SafeRelativePath> baseMigrations,
-        IReadOnlyList<SafeRelativePath> headMigrations,
+        IReadOnlyList<GitTreeFile> baseMigrations,
+        IReadOnlyList<GitTreeFile> headMigrations,
         List<ContractDiffEntry> findings,
         CancellationToken cancellationToken)
     {
-        HashSet<string> baseSet = baseMigrations.Select(p => p.Value).ToHashSet(StringComparer.Ordinal);
-        HashSet<string> headSet = headMigrations.Select(p => p.Value).ToHashSet(StringComparer.Ordinal);
+        var baseIndex = baseMigrations.ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
+        var headIndex = headMigrations.ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
+        var baseSet = baseIndex.Keys;
+        var headSet = headIndex.Keys;
 
         foreach (string removed in baseSet.Where(p => !headSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
         {
@@ -112,7 +114,12 @@ public sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObject
 
         foreach (string shared in baseSet.Where(headSet.Contains).OrderBy(p => p, StringComparer.Ordinal))
         {
-            SafeRelativePath rel = SafeRelativePath.Parse(shared).Value;
+            if (baseIndex[shared].HasSameContent(headIndex[shared]))
+            {
+                continue;
+            }
+
+            SafeRelativePath rel = baseIndex[shared].Path;
             OperationResult<string> baseText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, baseOid, rel, cancellationToken);
             OperationResult<string> headText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, headOid, rel, cancellationToken);
             if (!baseText.IsSuccess)

@@ -132,7 +132,7 @@ public sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs, I
                     return OperationResult.FailFrom<int>(files);
                 }
 
-                selected.UnionWith(SelectTargets(plan.Kind, selection, files.Value!));
+                selected.UnionWith(SelectTargets(plan.Kind, selection, files.Value!.Select(file => file.Path).ToArray()));
             }
 
             if (selected.Count == 0)

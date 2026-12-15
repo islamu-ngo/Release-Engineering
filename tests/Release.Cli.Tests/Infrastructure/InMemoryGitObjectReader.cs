@@ -27,7 +27,7 @@ internal sealed class InMemoryGitObjectReader : IGitObjectReader
             : Task.FromResult(OperationResult.Fail<string>(DiagnosticCodes.ContractDiffFailed, $"Blob not found: {path.Value}"));
     }
 
-    public Task<OperationResult<IReadOnlyList<SafeRelativePath>>> ListTreeFilesAsync(
+    public Task<OperationResult<IReadOnlyList<GitTreeFile>>> ListTreeFilesAsync(
         string repositoryRoot,
         GitOid commitOid,
         string? pathPrefix = null,
@@ -37,17 +37,17 @@ internal sealed class InMemoryGitObjectReader : IGitObjectReader
             ? null
             : pathPrefix.TrimEnd('/') + "/";
 
-        IReadOnlyList<SafeRelativePath> matches = _blobs.Keys
+        IReadOnlyList<GitTreeFile> matches = _blobs.Keys
             .Where(k => string.Equals(k.Commit, commitOid.Value, StringComparison.Ordinal))
             .Select(k => k.Path)
             .Where(p => normalizedPrefix is null
                 || string.Equals(p, pathPrefix, StringComparison.Ordinal)
                 || p.StartsWith(normalizedPrefix, StringComparison.Ordinal))
             .OrderBy(p => p, StringComparer.Ordinal)
-            .Select(p => new SafeRelativePath(p))
+            .Select(p => new GitTreeFile(new SafeRelativePath(p), BlobOid: null))
             .ToList();
 
-        return Task.FromResult(OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(matches));
+        return Task.FromResult(OperationResult.Ok<IReadOnlyList<GitTreeFile>>(matches));
     }
 
     public Task<OperationResult<bool>> FileExistsAtCommitAsync(

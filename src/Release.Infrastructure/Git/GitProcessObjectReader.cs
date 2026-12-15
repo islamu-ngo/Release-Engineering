@@ -46,13 +46,13 @@ public sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGitO
         return OperationResult.Ok<string>(result.Value.StandardOut);
     }
 
-    public async Task<OperationResult<IReadOnlyList<SafeRelativePath>>> ListTreeFilesAsync(
+    public async Task<OperationResult<IReadOnlyList<GitTreeFile>>> ListTreeFilesAsync(
         string repositoryRoot,
         GitOid commitOid,
         string? pathPrefix = null,
         CancellationToken cancellationToken = default)
     {
-        List<string> args = ["-C", repositoryRoot, "--literal-pathspecs", "ls-tree", "-rz", "--name-only", commitOid.Value];
+        List<string> args = ["-C", repositoryRoot, "--literal-pathspecs", "ls-tree", "-rz", commitOid.Value];
         if (!string.IsNullOrWhiteSpace(pathPrefix))
         {
             args.Add("--");
@@ -65,31 +65,43 @@ public sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGitO
 
         if (!result.IsSuccess)
         {
-            return OperationResult.FailFrom<IReadOnlyList<SafeRelativePath>>(result);
+            return OperationResult.FailFrom<IReadOnlyList<GitTreeFile>>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult.Fail<IReadOnlyList<SafeRelativePath>>(
+            return OperationResult.Fail<IReadOnlyList<GitTreeFile>>(
                 DiagnosticCodes.ContractDiffFailed,
                 $"Failed listing Git tree at '{commitOid.ShortValue}': {result.Value.StandardError.Trim()}");
         }
 
-        List<SafeRelativePath> files = [];
-        string[] lines = result.Value.StandardOut.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        foreach (string rawLine in lines)
+        List<GitTreeFile> files = [];
+        foreach (string line in result.Value.StandardOut.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
-            OperationResult<SafeRelativePath> parsed = SafeRelativePath.Parse(rawLine);
-            if (!parsed.IsSuccess)
+            int separator = line.IndexOf('\t', StringComparison.Ordinal);
+            string[] fields = separator > 0 ? line[..separator].Split(' ') : [];
+            if (fields is not ["100644" or "100755", "blob", var hash])
             {
-                return OperationResult.FailFrom<IReadOnlyList<SafeRelativePath>>(parsed);
+                return OperationResult.Fail<IReadOnlyList<GitTreeFile>>(DiagnosticCodes.ContractDiffFailed,
+                    "Expected a regular file in the contract tree.");
             }
 
-            files.Add(parsed.Value);
+            var path = SafeRelativePath.Parse(line[(separator + 1)..]);
+            if (!path.IsSuccess)
+            {
+                return OperationResult.FailFrom<IReadOnlyList<GitTreeFile>>(path);
+            }
+
+            var blob = GitOid.Parse(hash);
+            if (!blob.IsSuccess)
+            {
+                return OperationResult.FailFrom<IReadOnlyList<GitTreeFile>>(blob);
+            }
+
+            files.Add(new GitTreeFile(path.Value, blob.Value));
         }
 
-        return OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(
-            files.OrderBy(p => p.Value, StringComparer.Ordinal).ToList());
+        return OperationResult.Ok<IReadOnlyList<GitTreeFile>>(files.OrderBy(file => file.Path.Value, StringComparer.Ordinal).ToArray());
     }
 
     public async Task<OperationResult<bool>> FileExistsAtCommitAsync(

@@ -16,8 +16,8 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
         }
 
         string storeRoot = request.DifferConfig.Root.Value.Value;
-        OperationResult<IReadOnlyList<SafeRelativePath>> baseFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, storeRoot, cancellationToken);
-        OperationResult<IReadOnlyList<SafeRelativePath>> headFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.HeadCommitOid, storeRoot, cancellationToken);
+        OperationResult<IReadOnlyList<GitTreeFile>> baseFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, storeRoot, cancellationToken);
+        OperationResult<IReadOnlyList<GitTreeFile>> headFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.HeadCommitOid, storeRoot, cancellationToken);
         if (!baseFiles.IsSuccess)
         {
             return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseFiles);
@@ -29,7 +29,8 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
         }
 
         List<ContractDiffEntry> findings = [];
-        CompareCatalogEntries(storeRoot, baseFiles.Value!, headFiles.Value!, findings);
+        CompareCatalogEntries(storeRoot, baseFiles.Value!.Select(file => file.Path).ToArray(),
+            headFiles.Value!.Select(file => file.Path).ToArray(), findings);
 
         OperationResult curationCheck = await CompareSharedCurationFilesAsync(
             request.RepositoryRoot,
@@ -86,25 +87,24 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
         GitOid baseOid,
         GitOid headOid,
         string storeRoot,
-        IReadOnlyList<SafeRelativePath> baseFiles,
-        IReadOnlyList<SafeRelativePath> headFiles,
+        IReadOnlyList<GitTreeFile> baseFiles,
+        IReadOnlyList<GitTreeFile> headFiles,
         List<ContractDiffEntry> findings,
         CancellationToken cancellationToken)
     {
         string curationPrefix = $"{storeRoot}/curation/";
-        HashSet<string> baseCuration = baseFiles
-            .Select(p => p.Value)
-            .Where(p => p.StartsWith(curationPrefix, StringComparison.Ordinal))
-            .ToHashSet(StringComparer.Ordinal);
-
-        HashSet<string> headCuration = headFiles
-            .Select(p => p.Value)
-            .Where(p => p.StartsWith(curationPrefix, StringComparison.Ordinal))
-            .ToHashSet(StringComparer.Ordinal);
-
-        foreach (string shared in baseCuration.Where(headCuration.Contains).OrderBy(p => p, StringComparer.Ordinal))
+        var baseIndex = baseFiles.Where(file => file.Path.Value.StartsWith(curationPrefix, StringComparison.Ordinal))
+            .ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
+        var headIndex = headFiles.Where(file => file.Path.Value.StartsWith(curationPrefix, StringComparison.Ordinal))
+            .ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
+        foreach (string shared in baseIndex.Keys.Where(headIndex.ContainsKey).Order(StringComparer.Ordinal))
         {
-            SafeRelativePath rel = SafeRelativePath.Parse(shared).Value;
+            if (baseIndex[shared].HasSameContent(headIndex[shared]))
+            {
+                continue;
+            }
+
+            SafeRelativePath rel = baseIndex[shared].Path;
             OperationResult<string> baseText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, baseOid, rel, cancellationToken);
             OperationResult<string> headText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, headOid, rel, cancellationToken);
             if (!baseText.IsSuccess)

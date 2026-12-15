@@ -216,6 +216,8 @@ engineeringScopes:
 
 Prerelease ordering is numeric even for identifiers wider than a machine integer: `1.0.0-rc.10` follows `1.0.0-rc.2`. Build metadata does not change precedence. For sealing and verification, `--version 1.0.0+one` still requires the exact tag `v1.0.0+one`.
 
+History processing allows up to 256 MiB of Git log output and 1 MiB per framed record, including the commit ID and separator. Your configured `maximumCommitMessageBytes` still applies to each message. An incomplete history fails instead of producing a partial release.
+
 Governs Conventional Commit types, breaking-change rules, skip trailers, message byte limits, and embargo keyword rejection:
 
 ```yaml

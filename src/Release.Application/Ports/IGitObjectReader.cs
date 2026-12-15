@@ -10,7 +10,7 @@ public interface IGitObjectReader
         SafeRelativePath path,
         CancellationToken cancellationToken = default);
 
-    Task<OperationResult<IReadOnlyList<SafeRelativePath>>> ListTreeFilesAsync(
+    Task<OperationResult<IReadOnlyList<GitTreeFile>>> ListTreeFilesAsync(
         string repositoryRoot,
         GitOid commitOid,
         string? pathPrefix = null,
