@@ -17,6 +17,10 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 ## 2. Pre-Tag Verification
 
+After provisioning, preview `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --dry-run`. Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
+
+For retained output, create only a private parent. Pass its absent `prepared` child to `prepare --output-dir` and then to `seal-artifacts --prepared-dir`. Keep packages and their catalogs in the separate `--directory` stage. Use the absent `sealed` child for `seal-artifacts --output-dir` and verify that child before transfer. A failed operation can retry an absent destination; never remove a competing producer's output to retry.
+
 Complete every item in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md), then confirm the target commit on `main`:
 
 ```bash

@@ -13,6 +13,8 @@ Because the maintainer's private SSH key never touches GitHub Actions, even a co
 
 ## Step 1: Establish an Independent Trust Root
 
+Use the exact release version and its lowercase `v` tag. For example, `1.2.3+one` must match `v1.2.3+one`, not `v1.2.3+two`, even though both have equal version precedence. Do not normalize these values through a package manager. Prerelease text is case-sensitive, and each of the three core numbers must fit in the range `0..2147483647`.
+
 Never blindly trust an `allowed-signers` file bundled inside the same untrusted download you are verifying. Fetch `eng/release/trust/allowed-signers` from a known-good checkout or pinned commit of the target repository and compare the key fingerprint against `eng/release/trust/rotation-history.md`:
 
 ```bash
@@ -98,6 +100,8 @@ cosign verify \
 ---
 
 ## Step 4: Air-Gapped Offline Verification (`SHA256SUMS.sig`)
+
+Run `islamu-release verify-checksums --directory <bundle> --version <version> --tag <tag> --commit <oid> --require-signature` from the configured repository to check the complete bundle against the expected release. Use the full commit ID from the independently verified tag. A missing signature fails in required mode. Without `--require-signature`, only an absent signature can yield `signer=unsigned`; a present but invalid or foreign signature always fails. An unsigned result confirms consistency, not authorization.
 
 > **Important Availability Note:** `SHA256SUMS.sig` is **not** created by GitHub Actions CI and is **not** included in the initial GitHub Release assets — because CI never holds the maintainer's private SSH key. After the GitHub Release publishes, the operator independently verifies `SHA256SUMS` via Cosign, signs it locally offline with `ssh-keygen -Y sign`, and commits it to the repository at `docs/internal/releases/<version>/SHA256SUMS.sig` alongside the post-release changelog sync PR.
 >

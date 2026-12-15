@@ -1,16 +1,9 @@
 using System.CommandLine;
-using System.Text;
-using System.Text.Json;
-using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Primitives;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
-using Release.Cli.Serialization;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
-internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLoader, ICommandOutput output)
+internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLoader, IArtifactStore store, ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
     private readonly ICommandOutput _output = output;
@@ -50,8 +43,7 @@ internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLo
                 return _contextLoader.EmitFailure(commit);
             }
 
-            ReleasePackageManifestBuilder builder = new(ctx.Value!.Config.Deliverables);
-            OperationResult<ReleasePackageManifestDocument> built = await builder.BuildAsync(
+            var built = await store.BuildPackagesAsync(ctx.Value!.Config.Deliverables,
                 parseResult.GetValue(dirOption)!,
                 version.Value,
                 commit.Value,
@@ -62,12 +54,8 @@ internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLo
                 return _contextLoader.EmitFailure(built);
             }
 
-            string json = JsonSerializer.Serialize(built.Value!, ReleaseJsonContext.Default.ReleasePackageManifestDocument)
-                .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                outPath, new UTF8Encoding(false).GetBytes(json), overwrite: true, cancellationToken);
+            OperationResult write = await store.WriteAsync(outPath, built.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);

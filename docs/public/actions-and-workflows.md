@@ -40,8 +40,12 @@ Verifies the release tag and enforces immutability before any build runs.
 ### `actions/prepare-and-seal`
 Generates contract diffs, renders 3-persona release notes, produces binary SBOMs (if configured), and seals deterministic manifests in a single `TOCTOU`-free read pass.
 
+Use unique [portable filenames](configuration-reference.md#package-filenames) in the stage. For example, `tool.zip` owns `tool.zip.cdx.json` when CycloneDX is enabled. A different suffix, a case-only alias, or an SBOM for a package configured with `sbom: none` fails sealing.
+
+The Action keeps package inputs in `directory`, prepares metadata in a separate `prepared` directory, and returns the verified `sealed` directory. Only transfer the returned directory. Neither metadata nor checksums are added to the package stage by the sealing command.
+
 - **Required:** `version`, `commit` from preflight and `directory`, a fresh flat directory containing package files and any `release-images.v1.json`. Do not put human inputs or existing seals there.
-- **Optional:** `release-dir` (defaults to `<changelog.archiveRoot>/<version>`), `nfpm-config` plus `nfpm-formats` (comma-separated `deb,rpm,apk,archlinux`), and `sbom-files` (one literal staged filename per line, including any newly generated packages that require SBOMs). `RELEASE_VERSION` is available to nFPM. Syft writes `<filename>.cdx.json`. The CLI checks the result against the repository catalog.
+- **Optional:** `release-dir` (defaults to `eng/release/inputs/<version>`, never the signed archive), `nfpm-config` plus `nfpm-formats` (comma-separated `deb,rpm,apk,archlinux`), and `sbom-files` (one literal staged filename per line, including any newly generated packages that require SBOMs). `RELEASE_VERSION` is available to nFPM. Syft writes `<filename>.cdx.json`. The CLI checks the result against the repository catalog.
 - **Outputs:** `directory` is a new verified directory, not the input directory. `subjects` is a JSON array containing `files`, every SBOM-backed package filename, and each declared canonical OCI reference. Transfer the directory, not just its path, between runners.
 
 - **Steps performed:**

@@ -99,6 +99,10 @@ jobs:
         shell: bash
         run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$RUNNER_TEMP"/nupkg/ISLAMU.Release.*.nupkg
 
+      - name: Verify standalone dependency closure and rooted trim probe
+        shell: bash
+        run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- runtime-closure
+
       - name: Smoke test trimmed self-contained single-file linux-x64 binary
         shell: bash
         run: |
@@ -121,3 +125,40 @@ jobs:
           "$SMOKE_DIR/singlefile/Release.Cli" preflight-commit "$SMOKE_DIR/commit.msg"
           "$SMOKE_DIR/singlefile/Release.Cli" verify-tools --tools git-cliff,oasdiff
           dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- binary-smoke "$SMOKE_DIR/singlefile/Release.Cli"
+
+  native:
+    name: Native smoke (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-24.04
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+          - rid: osx-arm64
+            runner: macos-15
+          - rid: win-x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build release automation
+        shell: bash
+        run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+      - name: Exercise normally trimmed native executable
+        shell: bash
+        env:
+          TARGET_RID: ${{ matrix.rid }}
+        run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- native-smoke "$TARGET_RID"

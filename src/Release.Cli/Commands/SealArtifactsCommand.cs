@@ -1,12 +1,9 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
-internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, ICommandOutput output)
+internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, SealRelease seal, ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
     private readonly ICommandOutput _output = output;
@@ -17,7 +14,8 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
         Option<string> versionOption = new("--version") { Description = "Release SemVer version (X.Y.Z).", Required = true };
         Option<string> tagOption = new("--tag") { Description = "Release Git tag (vX.Y.Z).", Required = true };
         Option<string> commitOption = new("--commit") { Description = "Target Git commit OID.", Required = true };
-        Option<string?> outputDirOption = new("--output-dir") { Description = "Optional separate output directory for atomic single-read sealing." };
+        Option<string> outputDirOption = new("--output-dir") { Description = "Fresh destination for the sealed bundle.", Required = true };
+        Option<string?> preparedOption = new("--prepared-dir") { Description = "Separate prepared metadata directory when sealing a package stage." };
 
         Command command = new("seal-artifacts", "Seal release metadata, manifests, binaries, and SBOMs in one streaming pass into SHA256SUMS.")
         {
@@ -26,6 +24,7 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
             tagOption,
             commitOption,
             outputDirOption,
+            preparedOption,
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>
@@ -36,38 +35,20 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
                 return _contextLoader.EmitFailure(ctx);
             }
 
-            OperationResult<SemVerVersion> version = SemVerVersion.Parse(parseResult.GetValue(versionOption));
-            OperationResult<SemVerVersion> tagVersion = SemVerVersion.ParseTag(parseResult.GetValue(tagOption));
-            OperationResult<GitOid> commit = GitOid.Parse(parseResult.GetValue(commitOption));
-            if (!version.IsSuccess)
+            var parsed = ReleaseIdentity.Parse(
+                version: parseResult.GetValue(versionOption),
+                tag: parseResult.GetValue(tagOption),
+                commit: parseResult.GetValue(commitOption));
+            if (!parsed.IsSuccess)
             {
-                return _contextLoader.EmitFailure(version);
+                return _contextLoader.EmitFailure(parsed);
             }
 
-            if (!tagVersion.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(tagVersion);
-            }
-
-            if (!string.Equals(version.Value.Value, tagVersion.Value.Value, StringComparison.Ordinal))
-            {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    DiagnosticCodes.ArtifactDigestMismatch,
-                    $"--version '{version.Value.Value}' does not match --tag '{tagVersion.Value.TagName}'."));
-            }
-
-            if (!commit.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(commit);
-            }
-
-            ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
-            OperationResult<SealedReleaseOutcome> outcome = await sealer.SealAsync(
-                parseResult.GetValue(dirOption)!,
-                version.Value,
-                commit.Value,
-                parseResult.GetValue(outputDirOption),
-                cancellationToken);
+            var outcome = await seal.ExecuteAsync(ctx.Value!.Config, parsed.Value!,
+                directory: parseResult.GetValue(dirOption)!,
+                preparedDirectory: parseResult.GetValue(preparedOption),
+                outputDirectory: parseResult.GetValue(outputDirOption)!,
+                cancellationToken: cancellationToken);
 
             if (!outcome.IsSuccess)
             {

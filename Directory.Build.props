@@ -34,10 +34,23 @@
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Release.Core' or '$(MSBuildProjectName)' == 'Release.Application' or '$(MSBuildProjectName)' == 'Release.Infrastructure'">
+    <DebugType>embedded</DebugType>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
   <!-- CI builds enforce locked restore (deterministic, lock files committed to repo) -->
   <PropertyGroup Condition="'$(TF_BUILD)' == 'true' or '$(GITHUB_ACTIONS)' == 'true'">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(PackAsTool)' == 'false'">
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/obj/packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
   </PropertyGroup>
 
   <!-- Opt-in resource-bounded MSBuild/Roslyn settings for constrained local or remote sessions -->

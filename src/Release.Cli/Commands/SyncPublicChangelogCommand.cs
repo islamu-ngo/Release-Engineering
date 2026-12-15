@@ -1,18 +1,13 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
-using Release.Cli.Sealing;
-using Release.Cli.Trust;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Commands;
 
 internal sealed class SyncPublicChangelogCommand(
     CommandContextLoader contextLoader,
-    SshBlobSignatureVerifier signatureVerifier,
+    SyncLedger sync,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly SshBlobSignatureVerifier _signatureVerifier = signatureVerifier;
     private readonly ICommandOutput _output = output;
 
     public Command Build()
@@ -36,10 +31,7 @@ internal sealed class SyncPublicChangelogCommand(
                 return _contextLoader.EmitFailure(ctx);
             }
 
-            ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
-            PublicChangelogSynchronizer syncer = new(ctx.Value.Config, sealer, _signatureVerifier);
-            OperationResult<PublicChangelogSyncResult> synced = await syncer.SynchronizeAsync(
-                ctx.Value.RepositoryRoot,
+            var synced = await sync.SynchronizeAsync(ctx.Value!.Config, ctx.Value.RepositoryRoot,
                 parseResult.GetValue(archiveRootOption),
                 parseResult.GetValue(allowedSignersOption),
                 parseResult.GetValue(checkOption),

@@ -17,6 +17,7 @@
     <PackageVersion Include="YamlDotNet" Version="18.1.0" />
 
     <!-- Testing (Microsoft.Testing.Platform + TUnit) -->
+    <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
     <PackageVersion Include="TUnit" Version="1.63.0" />
     <PackageVersion Include="TUnit.Core" Version="1.63.0" />
     <PackageVersion Include="Verify.TUnit" Version="31.28.0" />

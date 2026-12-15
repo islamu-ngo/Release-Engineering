@@ -1,39 +1,17 @@
 using System.CommandLine;
-using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
-using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Differs;
-using Release.Cli.Differs.Models;
-using Release.Cli.Policy;
-using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
-using Release.Cli.Serialization;
-using Release.Cli.Trust;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
-internal sealed class PrepareCommand(
-    CommandContextLoader contextLoader,
-    GitRepositoryValidator gitValidator,
-    ContractDiffPipeline diffPipeline,
-    GitCliffRenderer cliffRenderer,
-    ICommandOutput output)
+internal sealed class PrepareCommand(CommandContextLoader contextLoader, PrepareRelease prepare, ICommandOutput output)
 {
-    private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly GitRepositoryValidator _gitValidator = gitValidator;
-    private readonly ContractDiffPipeline _diffPipeline = diffPipeline;
-    private readonly GitCliffRenderer _cliffRenderer = cliffRenderer;
-    private readonly ICommandOutput _output = output;
-
     public Command Build()
     {
         Option<string> versionOption = new("--version") { Description = "Target SemVer version (X.Y.Z).", Required = true };
-        Option<string?> releaseDirOption = new("--release-dir") { Description = "Directory containing release.yaml and summary.md." };
+        Option<string?> releaseDirOption = new("--release-dir") { Description = "Author inputs (default eng/release/inputs/<version>)." };
         Option<string?> imageManifestOption = new("--image-manifest") { Description = "Optional path to release-images.v1.json." };
         Option<string?> packageManifestOption = new("--package-manifest") { Description = "Optional path to release-packages.v1.json." };
-        Option<string?> outputDirOption = new("--output-dir") { Description = "Directory for prepared release artifacts." };
+        Option<string?> outputDirOption = new("--output-dir") { Description = "Fresh directory for prepared metadata. Required unless --dry-run is set." };
         Option<bool> dryRunOption = new("--dry-run") { Description = "Write prepared artifacts only to --output-dir or an ephemeral temp directory." };
 
         Command command = new("prepare", "Validate inputs, diff contracts, synthesize cliff.toml, and render 3-persona release notes offline.")
@@ -48,231 +26,55 @@ internal sealed class PrepareCommand(
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            OperationResult<LoadedCommandContext> ctxResult = await _contextLoader.LoadAsync(parseResult, requireGitRepository: true, cancellationToken);
+            OperationResult<LoadedCommandContext> ctxResult = await contextLoader.LoadAsync(parseResult, requireGitRepository: true, cancellationToken);
             if (!ctxResult.IsSuccess)
             {
-                return _contextLoader.EmitFailure(ctxResult);
+                return contextLoader.EmitFailure(ctxResult);
             }
 
             LoadedCommandContext ctx = ctxResult.Value!;
-            var lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx);
+            var lockOverride = contextLoader.ResolveToolchainLockOverridePath(ctx);
             if (!lockOverride.IsSuccess)
             {
-                return _contextLoader.EmitFailure(lockOverride);
+                return contextLoader.EmitFailure(lockOverride);
             }
 
             OperationResult<SemVerVersion> versionResult = SemVerVersion.Parse(parseResult.GetValue(versionOption));
             if (!versionResult.IsSuccess)
             {
-                return _contextLoader.EmitFailure(versionResult);
+                return contextLoader.EmitFailure(versionResult);
             }
 
-            OperationResult<(ReleasePolicy Policy, ScopeRegistry Scopes)> policies = _contextLoader.LoadPolicies(ctx);
+            OperationResult<(ReleasePolicy Policy, ScopeRegistry Scopes)> policies = contextLoader.LoadPolicies(ctx);
             if (!policies.IsSuccess)
             {
-                return _contextLoader.EmitFailure(policies);
+                return contextLoader.EmitFailure(policies);
             }
 
-            string releaseDir = ResolveReleaseDirectory(ctx, parseResult.GetValue(releaseDirOption), versionResult.Value);
-            ReleaseInputValidator inputValidator = new(policies.Value.Policy);
-            OperationResult<ReleaseManifestInput> manifestResult = inputValidator.LoadAndValidate(releaseDir);
-            if (!manifestResult.IsSuccess)
+            PreparationRequest request = new(
+                RepositoryRoot: ctx.RepositoryRoot,
+                Config: ctx.Config,
+                Policy: policies.Value.Policy,
+                Scopes: policies.Value.Scopes,
+                Version: versionResult.Value,
+                ReleaseDirectory: parseResult.GetValue(releaseDirOption),
+                ImageManifest: parseResult.GetValue(imageManifestOption),
+                PackageManifest: parseResult.GetValue(packageManifestOption),
+                OutputDirectory: parseResult.GetValue(outputDirOption),
+                ToolchainLock: lockOverride.Value,
+                DryRun: parseResult.GetValue(dryRunOption));
+            var result = await prepare.ExecuteAsync(request, cancellationToken);
+            if (!result.IsSuccess)
             {
-                return _contextLoader.EmitFailure(manifestResult);
+                return contextLoader.EmitFailure(result);
             }
 
-            if (manifestResult.Value!.Version != versionResult.Value)
-            {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    DiagnosticCodes.ReleaseVersionMismatch,
-                    $"release.yaml version '{manifestResult.Value.Version}' does not match --version '{versionResult.Value}'."));
-            }
-
-            OperationResult<ReleaseRange> range = await ReleaseRange.ResolveAsync(
-                _gitValidator, ctx.RepositoryRoot, manifestResult.Value, cancellationToken);
-            if (!range.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(range);
-            }
-
-            ReleaseManifestInput manifest = range.Value!.Manifest;
-            GitOid head = range.Value.Head;
-            CommitPolicyEvaluator commitEvaluator = new(policies.Value.Policy, policies.Value.Scopes);
-            OperationResult<IReadOnlyList<CommitEvaluation>> evaluatedCommits = commitEvaluator.EvaluateRange(range.Value.Commits);
-            if (!evaluatedCommits.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(evaluatedCommits);
-            }
-
-            OperationResult<ContractDiffDocument> contractDiff = await _diffPipeline.RunAsync(
-                ctx.RepositoryRoot,
-                ctx.Config.Contracts,
-                manifest.BaseCommitOid,
-                head,
-                manifest.BaselineStatus == BaselineStatus.InitialRelease,
-                overrideToolchainLockPath: lockOverride.Value,
-                cancellationToken: cancellationToken);
-            if (!contractDiff.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(contractDiff);
-            }
-
-            ReleaseContextEvaluator contextEvaluator = new(ctx.Config, policies.Value.Policy);
-            OperationResult<ReleaseContextDocument> releaseContext = contextEvaluator.Evaluate(
-                manifest, evaluatedCommits.Value!, contractDiff.Value!.Changes);
-            if (!releaseContext.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(releaseContext);
-            }
-
-            RenderingManifestLoader manifests = new(ctx.Config.Deliverables, manifest.Version, head);
-            OperationResult<IReadOnlyList<RenderingImageEntry>> images = await manifests.LoadImagesAsync(
-                parseResult.GetValue(imageManifestOption), cancellationToken);
-            if (!images.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(images);
-            }
-
-            OperationResult<IReadOnlyList<RenderingPackageEntry>> packages = await manifests.LoadPackagesAsync(
-                parseResult.GetValue(packageManifestOption), cancellationToken);
-            if (!packages.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(packages);
-            }
-
-            GitCliffConfigSynthesizer synthesizer = new(policies.Value.Policy, policies.Value.Scopes);
-            OperationResult<string> cliffToml = await ResolveCliffTomlAsync(ctx, synthesizer, cancellationToken);
-            if (!cliffToml.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(cliffToml);
-            }
-
-            GitCliffContextEnricher enricher = new(policies.Value.Policy);
-            OperationResult<ReleaseRenderingContextEntry[]> renderingContext = enricher.BuildRenderingContext(
-                releaseContext.Value!,
-                manifest,
-                evaluatedCommits.Value!,
-                new RenderingContractDiffSummary(contractDiff.Value.BaselineStatus, contractDiff.Value.Changes),
-                images.Value!,
-                packages.Value!);
-            if (!renderingContext.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(renderingContext);
-            }
-
-            byte[] contextBytes = SerializeDocument(renderingContext.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
-            OperationResult<string> renderedNotes = await _cliffRenderer.RenderReleaseNotesAsync(
-                cliffToml.Value!,
-                contextBytes,
-                embargoKeywords: policies.Value.Policy.EmbargoKeywords,
-                overrideLockPath: lockOverride.Value,
-                cancellationToken: cancellationToken);
-            if (!renderedNotes.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(renderedNotes);
-            }
-
-            bool dryRun = parseResult.GetValue(dryRunOption);
-            string outputDir = ResolveOutputDirectory(parseResult.GetValue(outputDirOption), releaseDir, dryRun);
-            OperationResult writeResult = await WritePreparedArtifactsAsync(
-                outputDir,
-                contractDiff.Value,
-                releaseContext.Value!,
-                contextBytes,
-                renderedNotes.Value!,
-                policies.Value.Policy.EmbargoKeywords,
-                cancellationToken);
-            if (!writeResult.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(writeResult);
-            }
-
-            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={releaseContext.Value!.BaselineStatus} dry_run={dryRun} output_dir={outputDir}");
+            var prepared = result.Value!;
+            string baseline = prepared.Comparison.BaselineStatus;
+            output.WriteLine($"prepare_ok: version={request.Version.Value} baseline={baseline} dry_run={request.DryRun} {prepared.Comparison.DescribeRange()} output_dir={prepared.Destination}");
             return ExitCodes.Success;
         });
 
         return command;
-    }
-
-    private static async Task<OperationResult<string>> ResolveCliffTomlAsync(
-        LoadedCommandContext ctx,
-        GitCliffConfigSynthesizer synthesizer,
-        CancellationToken cancellationToken)
-    {
-        if (ctx.Config.Policy.CliffConfigPath is not { } customRel)
-        {
-            return synthesizer.SynthesizeDefaultConfig();
-        }
-
-        OperationResult<string> customPath = PathSafety.ResolveContainedPath(ctx.RepositoryRoot, customRel);
-        if (!customPath.IsSuccess)
-        {
-            return customPath;
-        }
-
-        string content = await File.ReadAllTextAsync(customPath.Value!, cancellationToken);
-        return synthesizer.ValidateCustomConfig(content, customPath.Value!);
-    }
-
-    private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, typeInfo).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
-
-    private static async Task<OperationResult> WritePreparedArtifactsAsync(
-        string outputDir,
-        ContractDiffDocument contractDiff,
-        ReleaseContextDocument releaseContext,
-        byte[] renderingContext,
-        string releaseNotesMarkdown,
-        IReadOnlyList<string> embargoKeywords,
-        CancellationToken cancellationToken)
-    {
-        byte[] diff = SerializeDocument(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument);
-        byte[] context = SerializeDocument(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
-        foreach (byte[] document in new[] { diff, context })
-        {
-            OperationResult safety = ContentSafetyScanner.CheckPublicJson(document, embargoKeywords);
-            if (!safety.IsSuccess)
-            {
-                return safety;
-            }
-        }
-
-        // The renderer validated these exact context bytes and the resulting Markdown.
-        (string FileName, byte[] Content)[] files =
-        [
-            ("contract-diff.v1.json", diff),
-            ("release-context.v1.json", context),
-            ("release-rendering-context.v1.json", renderingContext),
-            ("release-notes.md", Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
-        ];
-        Directory.CreateDirectory(outputDir);
-        foreach ((string name, byte[] content) in files)
-        {
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                Path.Combine(outputDir, name), content, overwrite: true, cancellationToken);
-            if (!write.IsSuccess)
-            {
-                return write;
-            }
-        }
-
-        return OperationResult.Ok();
-    }
-
-    private static string ResolveReleaseDirectory(LoadedCommandContext ctx, string? explicitDir, SemVerVersion version) =>
-        string.IsNullOrWhiteSpace(explicitDir)
-            ? Path.Combine(ctx.RepositoryRoot, ctx.Config.Changelog.ArchiveRoot.Value, version.Value)
-            : Path.GetFullPath(explicitDir);
-
-    private static string ResolveOutputDirectory(string? explicitOutput, string releaseDir, bool dryRun)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitOutput))
-        {
-            return Path.GetFullPath(explicitOutput);
-        }
-
-        return dryRun
-            ? Path.Combine(Path.GetTempPath(), $"islamu-prepare-dryrun-{Guid.NewGuid():N}")
-            : releaseDir;
     }
 }

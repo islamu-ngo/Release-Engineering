@@ -24,10 +24,10 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `policy.releasePolicyPath` | Yes | Safe relative path | Path to `release-policy.yaml` governing commit types, breaking signals, skip trailers, and embargo keywords. |
 | `policy.scopeRegistryPath` | Yes | Safe relative path | Path to `scope-registry.yaml` partitioning allowed scopes into `publicScopes` and `engineeringScopes`. |
 | `policy.toolchainLockPath` | No | Safe relative path or `null` | Optional repository override for `toolchain.lock.json` v2; defaults to the embedded lock inside `Release.Cli`. |
-| `policy.cliffConfigPath` | No | Safe relative path or `null` | Optional custom `cliff.toml` override; defaults to dynamic synthesis from the bundled neutral 3-persona template. |
+| `policy.cliffConfigPath` | No | Safe relative path or `null` | Custom UTF-8 `cliff.toml` (up to 1 MiB). Only omission or `null` selects the bundled template. An unreadable override stops preparation. |
 | `deliverables.images` | No | List of lowercase IDs (`[a-z0-9][a-z0-9-]*`) | Container image identifiers validated in `release-images.v1.json` (e.g., `[api, blazor, standalone, migration]`). Leave `[]` for non-container repositories. |
 | `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |
-| `contracts.differs` | No | List of differ entries | Ordered contract differs executed by `diff-contracts` and `prepare`. Allowed `kind` values: `oasdiff`, `configuration`, `json-schemas`, `ef-migrations`, `definition-store`. Each entry accepts `kind`, optional `paths` (list), `path`, `root`, and `baselineArchiveFile`. |
+| `contracts.differs` | No | List of mappings | Configure each `kind` once. `oasdiff` requires `path` or nonempty `paths` for committed specs. `configuration` uses those fields or defaults to `.env.example`. `json-schemas` accepts files or a `root` for recursive JSON discovery. `ef-migrations` accepts a migration search `root` or paths to directories. `definition-store` requires a single `root`. |
 | `changelog.publicPage` | Yes | Safe relative path | Entries-only public changelog ledger containing bounded `<!-- BEGIN GENERATED RELEASES -->` ... `<!-- END GENERATED RELEASES -->` markers. |
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
@@ -116,8 +116,7 @@ deliverables:
 contracts:
   differs:
     - kind: oasdiff
-      path: artifacts/openapi/current.json
-      baselineArchiveFile: openapi-baseline.json
+      path: docs/openapi/v1.json
     - kind: configuration
       path: .env.example
     - kind: ef-migrations
@@ -215,6 +214,10 @@ engineeringScopes:
 
 ## 3. `eng/release/policy/release-policy.yaml`
 
+Prerelease ordering is numeric even for identifiers wider than a machine integer: `1.0.0-rc.10` follows `1.0.0-rc.2`. Build metadata does not change precedence. For sealing and verification, `--version 1.0.0+one` still requires the exact tag `v1.0.0+one`.
+
+History processing allows up to 256 MiB of Git log output and 1 MiB per framed record, including the commit ID and separator. Your configured `maximumCommitMessageBytes` still applies to each message. An incomplete history fails instead of producing a partial release.
+
 Governs Conventional Commit types, breaking-change rules, skip trailers, message byte limits, and embargo keyword rejection:
 
 ```yaml
@@ -245,13 +248,31 @@ embargoKeywords:
   - CONFIDENTIAL-ADVISORY
 ```
 
-- `releaseVisibleTypes` and `internalTypes` must be disjoint.
+- `releaseVisibleTypes` and `internalTypes` must be disjoint. Type and scope identifiers match `[a-z][a-z0-9-]*` in both configuration and commit headers. A custom type such as `ship-v2` in a public scope renders under `Changes`, not `Breaking Changes`.
+- Nonbreaking internal types and engineering scopes are omitted automatically. With `bang: true`, both the `!` and a nonempty breaking footer are mandatory for a breaking change. Breaking changes cannot be skipped.
+- Skip keys and values start with an ASCII letter and contain only ASCII letters, digits or hyphens. Configure distinct skip and reason keys, neither named `Change-Id`. The reason itself is nonempty prose.
 - `requiredBreakingImpacts` matches release and fragment categories after trimming surrounding whitespace on both sides. Matching remains case-sensitive.
 - Any commit carrying `Changelog: skip` must also provide a non-empty `Changelog-Reason:` trailer.
 - `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. Optional public handle credits stay separate from the sealed notes.
 - `prepare` checks maintainer summaries, fragment headings and prose, and every impact category, disposition, detail and reference. Guidance from `release.yaml` and change fragments is normalized once for both required categories and rendering. Restricted text in public JSON or final Markdown, including text added by a custom template, rejects preparation before any public file is written. Correct the source rather than editing the generated notes.
 
 ### Choosing the release range for `prepare`
+
+`json-schemas` checks a limited **input** contract, not general JSON Schema equivalence. Supported constraints are `type`, scalar `enum`, `required` and nested `properties`. `number` includes integers. Adding an enum to an unrestricted string narrows acceptance, removing it widens acceptance, and an empty enum accepts nothing. Equivalent escaped strings compare by value. Numeric enum values must be exactly representable as .NET decimals. Removed properties are breaking for generated clients even when a validator would accept extra fields. Boolean schemas, references, compositions, complex enum members and unsupported constraints fail comparison rather than silently reporting compatibility.
+
+When an object schema does not declare a property, its value is unrestricted, even if `required` already names it. Adding `properties.mode.enum: ["prod"]` therefore rejects a previously valid `{"mode":"dev"}` and is breaking. Adding `properties.mode: {}` alone does not narrow accepted input.
+
+In `contract-diff.v1.json` and the rendering context's `extra.contractDiff`, `baselineStatus` is `explicit-oids` for direct comparison, `tag-anchored` for a resolved previous release tag, or `initial-release`. `baseCommitOid` is absent only for a direct `diff-contracts --initial-release` without a base. `headCommitOid` is always present.
+
+`coverage` replaces `enabledDiffers`. Each row reports `family`, `state` and `targetCount`. A disabled family is `disabled:0`. An enabled family without a permitted baseline is `no-baseline:0`. A successful comparison reports `compared` and the number of distinct targets across the two commits. For example, `configuration=compared:1` with no configuration findings means the selected file had no reported changes.
+
+Comparisons read committed Git objects, not generated staging files or an archived baseline. Do not mix `path`, `paths` and `root`. A required target must exist in at least one selected revision; an empty required root, unreadable revision or unsupported setting stops preparation.
+
+`create-change` and `prepare` both require `--version` and use `eng/release/inputs/<version>` by default. Use the same `--release-dir` for both if overriding this location. Neither `create-change` nor `preflight-commit` accepts `--target`; `preflight-range` still requires its comparison target.
+
+Each `changes/CHG-YYYY-NNNN.yaml` belongs to one matching visible commit through `Change-Id: CHG-YYYY-NNNN`. Type and scope must match. Duplicate IDs, missing files, unlinked fragments and repeated references stop preparation. The title, summary and impacts are read from this version only. The configured archive root is reserved for sealed releases.
+
+On `change_allocation_busy`, wait for the other local writer to finish before retrying. On `change_allocation_failed`, inspect the input directory, permissions, available storage and any existing reservation with the repository owner. A leftover file alone does not establish that a writer is active. The command never removes an unowned reservation.
 
 `--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, set `previousPublishedTag` to the previous release tag, for example `v0.1.0`. The CLI uses that local tag's target commit. If you also supply `baseCommitOid`, it must match the target.
 
@@ -291,4 +312,20 @@ contents:
       mode: 0755
 ```
 
-Every emitted package is hashed into `release-packages.v1.json` via `build-package-manifest`, paired with its offline `Syft` CycloneDX SBOM, sealed in a single streaming pass into `SHA256SUMS` via `seal-artifacts`, signed with Cosign, and attested with `actions/attest`.
+### Package filenames
+
+Use one flat name per asset, up to 255 ASCII characters including any SBOM suffix. Start with a letter or digit. Only letters, digits, `.`, `_`, `-` and `+` are allowed. No trailing dot, Windows device name, release metadata name, checksum or detached signature name is allowed. Names must be unique even ignoring case.
+
+The extension must match `format`. A case-sensitive `filePattern` (`*` or `?`) narrows that match. Without a pattern, the name must contain both surface and RID unless the RID is `any`. Use nonempty packages. For `cyclonedx-json`, supply a nonempty `<exact-package-filename>.cdx.json`; for `none`, omit all SBOM fields and files.
+
+`build-package-manifest` records package and configured SBOM hashes in `release-packages.v1.json`. `seal-artifacts` checks them while streaming into the sealed set. The caller signs `SHA256SUMS` with Cosign and attests with `actions/attest`.
+
+### Prepared and sealed directories
+
+Explicit image and package manifests must be readable UTF-8 files of at most 16 MiB each. Omit `--image-manifest` or `--package-manifest` when unused. An empty or whitespace-only path is an unreadable selection (`manifest_unreadable`), not an omission. Unreadable inputs, unavailable programs and failed tool transfers return exit `1`; invalid content or a digest mismatch returns `2`. `ensure-tools` allows three minutes per download, including the response body. An interrupted download does not install a tool.
+
+`prepare --output-dir <prepared>` writes all four metadata files together. Without `--output-dir`, only `--dry-run` is valid; it validates the output in temporary storage and discards it. Add `--output-dir` to retain the preview.
+
+For a package stage, run `seal-artifacts --directory <packages> --prepared-dir <prepared> --output-dir <sealed> --version <version> --tag <tag> --commit <oid>`. Omit `--prepared-dir` only when `--directory` already contains every required file. The command never seals in place.
+
+Keep the input and destination directories separate, not nested or linked. Parent directories may exist; each output directory must be absent, even if it would otherwise be empty. A completed directory appears in a single move. If another producer wins, use a fresh destination.

@@ -34,12 +34,12 @@
                                      v
 +-----------------------------------------------------------------------------+
 | LAYER 1: Lean Governance CLI (src/Release.Cli / `ISLAMU.Release`)           |
-|  - Security Primitives & Strict YAML Parser (`Primitives/`, `Yaml/`)        |
-|  - Verified 4-Tool Binary Store (`Toolchain/` + `toolchain.lock.json` v2)   |
-|  - Commit, Scope, Embargo & Optional Fragment Policy Engine (`Policy/`)     |
-|  - Config-Driven Contract Differs (`Differs/`: oasdiff + 4 ISLAMU differs)  |
-|  - Two-Tier Streaming TOCTOU-Free Sealer & Manifests (`Sealing/`)           |
-|  - Offline Tag, OpenSSH Namespace Signature & Changelog Verifiers (`Trust/`)|
+|  - Core: release identity, diagnostics, policy and inventory                |
+|  - Application: release operations and comparison strategies               |
+|  - Infrastructure: tools, parsing, Git, SSH and filesystem effects          |
+|  - Verified oasdiff plus four built-in comparison strategies               |
+|  - Two-tier single-read sealing and complete-set promotion                 |
+|  - Offline tag, namespace signature and changelog verification              |
 |  - Pure-DI System.CommandLine 2.0.0 GA Surface (`Commands/`, 12 commands)   |
 +------------------------------------+----------------------------------------+
                                      | delegates heavy lifting via SHA-256 pins
@@ -59,36 +59,51 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 
 ### Structural Architecture Gates (Enforced via IL & Embedded PDB Tests)
 
-`tests/Release.Cli.Tests/ArchitectureBoundaryTests.cs` inspects the compiled `Release.Cli.dll` IL and embedded PDBs on every test run to enforce:
+`ArchitectureBoundaryTests` reconciles the solution, project files, evaluated Release compile inputs, project references, assembly metadata and first-party DLLs in a locally packed tool. Build and test-only executables have distinct roles and must not ship.
 
-1. **Zero Hardcoded Consumer Strings (`REL-INV-001`):** No consumer repository names, image names, or foreign namespaces (`islamu.event.*`, `islamu.configurator.*`) appear in `Release.Cli.dll` UserString metadata.
-2. **Strict Layer Boundaries:** `Console`, `System.CommandLine`, and `Environment.Exit` are confined exclusively to `Release.Cli.Program` and `Release.Cli.Commands.*`; `HttpClient` is confined exclusively to `Release.Cli.Toolchain.ToolchainDownloader`.
-3. **Acyclic Layer Direction:** Lower layers never reference higher layers (`Abstractions` / `Primitives` / `Yaml` -> `Configuration` / `Toolchain` -> `Policy` / `Differs` / `Sealing` / `Trust` -> `Commands`).
-4. **Strict One-Top-Level-Type-Per-File Layout:** Every `.cs` file in `src/Release.Cli` declares exactly one top-level type (record, class, interface, struct, or enum).
+`Release.Application` references only Core. `PrepareRelease` resolves history once through `IReleaseHistory`, checks links between commits and fragments, runs comparisons over those same endpoints and passes a neutral `PublicationProjection` to the renderer. The renderer returns the exact context bytes it used with the rendered notes; `IPreparedOutput` publishes those bytes without another serialization. Git, filesystem, YAML, the rendering template and CLI options stay outside that operation.
 
-### Core Modules (`src/Release.Cli/`)
+The inspector uses IL, signatures and embedded PDB declaration records to check:
 
-1. **`Abstractions/`, `Primitives/`, `Yaml/`, `Serialization/`**:
+1. **Zero Hardcoded Consumer Strings (`REL-INV-001`):** No consumer repository names, image names, or foreign namespaces (`islamu.event.*`, `islamu.configurator.*`) appear in the UserString metadata of shipped assemblies.
+2. **Strict Layer Boundaries:** Command-line parsing, console output and process exits belong to the CLI. Only `Release.Cli.Composition` may reference Infrastructure. `HttpClient` is confined exclusively to `Release.Infrastructure.Tools.ToolchainDownloader`.
+3. **Acyclic Layer Direction:** Core has no project dependencies. Application references only Core. Infrastructure references both, never the CLI. The host composes those assemblies; build and automation hosts do not ship. See [ADR-004](adr/ADR-004-offline-project-boundaries.md).
+4. **Strict One-Top-Level-Type-Per-File Layout:** Each authored source file in a shipping assembly declares one top-level type. `Release.Core` has no project dependencies. `OperationResult` controls success and failure creation; `FailureKind` becomes a numeric exit only at CLI presentation. `ReleaseIdentity` requires exact version/tag identity, not merely equal precedence.
+
+`Release.Core.Models` keeps comparison family, severity and release baseline typed through evaluation. Enum conversion belongs to the source-generated JSON boundary, not the decision rules. `ArtifactInventory` accepts neutral package claims and returns validated files without importing a serialization or filesystem type. The renderer and sealer consume that same decision.
+
+### Product assemblies (`src/`)
+
+1. **Core values and diagnostics; Infrastructure YAML and JSON**:
    - Strongly typed value objects (`SemVerVersion`, `GitOid`, `Sha256Digest`, `OpenSshNamespace`, `SafeRelativePath`, `ChangeId`, `DiagnosticCodes`, `OperationResult<T>`), path-traversal/symlink guards (`PathSafety`), strict fail-closed YAML parser (`StrictYamlParser`), and AOT/trim-safe source-generated `ReleaseJsonContext` (`JsonSerializerIsReflectionEnabledByDefault=false`).
-2. **`Configuration/`**:
+2. **`Release.Infrastructure/Yaml/`**:
    - Strongly typed `ReleaseConfigLoader` for `eng/release/release.config.yaml` (`schemaVersion: 1`). Enforces strict allowed keys, `\A...\z`-anchored regex validation (`\Aislamu\.[a-z0-9-]+\.release-checksums\z`), symlink rejection, and zero defaults for consumer identity.
-3. **`Toolchain/`**:
+3. **`Release.Infrastructure/Tools/`**:
    - Offline-verifiable binary store backed by `eng/release/toolchain.lock.json` v2 (`git-cliff 2.14.2`, `oasdiff 1.44.0`, `nfpm 2.49.2`, `syft 1.57.2` across `linux-x64`, `linux-arm64`, `osx-arm64`, `windows-x64`). MSBuild embeds that same file as `Release.Cli.Resources.toolchain.lock.json`; `win-x64` is a publishing RID, not a tool platform. Verifies archive SHA-256 before safe extraction and executable SHA-256 before atomic cache promotion and before every offline execution.
-4. **`Policy/`**:
+4. **Core rules and publication adapters**:
    - `ReleasePolicyLoader`, `CommitPolicyEvaluator` (`preflight-commit`, `preflight-range`), `ChangeIdPolicy` (`create-change`), `ContentSafetyScanner` (emails, tokens, private keys, embargo markers), `ReleaseInputValidator`, `ReleaseContextEvaluator`, `GitCliffConfigSynthesizer` (dynamically generates `cliff.toml` from `scope-registry.yaml` + neutral bundled Tera template), `GitCliffContextEnricher` (allowlisted zero-PII JSON projection), and `GitCliffRenderer` (strictly `--no-exec --offline`).
-5. **`Differs/`**:
+5. **`Release.Application/Strategies/`**:
+   - Tree listings carry regular-file blob IDs. Identical immutable IDs skip duplicate migration and curation reads. For an unchanged JSON schema, validate the content once; identity alone does not establish supported semantics. Never reuse reads across archive or publication verification.
+   - `GitHistoryCapture` accepts NUL-terminated commit records as process output arrives. Invalid identifiers, encoding, incomplete records, exceeded budgets and a nonzero Git exit all discard the range. The process runner retains the output ceiling even when delivering chunks to a consumer.
+   - Commands supply the comparison origin explicitly. `ContractDiffDocument` reports the resolved endpoint OIDs and per-family coverage. `prepare` passes that evidence unchanged to the rendering context. Only an evaluated family with no findings earns an unchanged statement.
    - Config-driven `ContractDiffPipeline` supporting initial-release baselines (`baselineStatus: initial-release` vs `tag-anchored`).
-   - `OasDiffContractDiffer`: thin adapter invoking SHA-256-verified `oasdiff changelog --format json` (native OpenAPI 3.0/3.1 + JSON Schema 2020-12) with fail-closed exit-code handling (exit `0`/`1` valid diff; exit `102` / parse failure fails closed).
+   - `ContractDiffPipeline` validates each endpoint as a Git commit before dispatch. It resolves literal file targets against the union of the selected revisions, including adds and removals. Each root must yield eligible entries; an empty selection fails instead of producing an unchanged claim.
+   - `OasDiffContractDiffer` invokes SHA-256-verified `oasdiff changelog BASE HEAD --format json`. Version 1.44.0 returns `0` for identical inputs, additions and breaking removals. Parse severity from findings, not process status. Exit `102` identifies a parse failure; every nonzero exit fails closed.
    - Parameterized ISLAMU differs: `ConfigurationContractDiffer` (`.env.example`), `JsonSchemaContractDiffer` (JSON Schema 2020-12 files), `EfMigrationContractDiffer` (EF Core migrations), and `DefinitionStoreContractDiffer` (Configurator Definition Store manifests).
-6. **`Sealing/`**:
+   - `SchemaInputDomain` compares permitted input values for the supported subset. It intersects scalar enums with the applicable type set, expands `number` to include integers and distinguishes a missing enum from an explicit empty one. Unsupported validation keywords stop comparison. The pipeline and release evaluator use the same breaking classification. Property removal is an explicit product rule for generated clients, not a general statement about instance validation.
+6. **`Release.Infrastructure/FileSystem/`**:
+   - `StagedDirectory` owns a private sibling of an absent destination. Both preparation and sealing close their output streams before a single directory move. There is no copy fallback. Cancellation before promotion discards only scratch; after promotion the winner belongs to the caller. This is atomic visibility, not power-loss durability.
+   - `CapturedMetadata` binds catalog validation to the bytes staged. For consumption, `VerifiedBundle` binds the manifest to one captured checksum list; historical verification uses the archived inventory rather than the current package declarations.
    - `ReleaseImageManifestValidator` (`release-images.v1.json` for 0/1/N configured container images with immutable `@sha256:` digests across registries).
    - `ReleasePackageManifestBuilder` (`release-packages.v1.json` streaming hashes for binary archives, `nFPM` Linux packages, WASM bundles, `.nupkg`, and paired `Syft` CycloneDX SBOMs).
+     `ArtifactInventory` validates generated and imported entries against the same declarations, including format, media type, pattern, bounds and exact SBOM ownership. Rendering uses the validated ID order; sealing takes the same claims and checks bytes, never replacing an existing owner. Ownership ignores case; checksum lines use the original names in ordinal order.
    - `ReleaseArtifactSealer`: two-tier streaming single-read `TOCTOU`-free sealer (`ArrayPool<byte>` + `IncrementalHash` + `FileShare.Read` + atomic output staging):
      - Tier 1 (`Metadata`, <= 16 MiB) and Tier 2 (`BinaryPackage`, <= 1 GiB per file)
      - Emits lexicographically sorted LF-terminated `SHA256SUMS` and canonical `release-artifact-manifest.v1.json`, rejecting symlinks, non-NFC filenames, traversal, extra unsealed files, ceiling breaches, and output clobber.
-7. **`Trust/`**:
+7. **Infrastructure Git and OpenSSH adapters**:
    - `GitRepositoryValidator`, `GitTagSignatureVerifier` (`verify-release-tag`: annotated tag object check + `git verify-tag --raw` OpenSSH signature verification against `allowed-signers`), `SshBlobSignatureVerifier` (`verify-checksums`: offline `SHA256SUMS` byte checks + `ssh-keygen -Y verify` strictly bound to `trust.checksumNamespace`), and `PublicChangelogSynchronizer` (`sync-public-changelog [--check]`).
-8. **`Commands/`**:
+8. **CLI binding, composition, commands and presentation**:
+   - `SealRelease`, `VerifyRelease` and `SyncLedger` are application operations. Handlers supply parsed options to them, never instantiate an adapter. `SyncLedger` always requires a signature and verifies every historical bundle before invoking `ILedgerWriter`. It projects the checksum digest returned by `VerifyRelease` rather than reopening the evidence. Only the standalone verification command accepts optional signatures.
    - Pure-DI `CliApplication` built on `System.CommandLine 2.0.0` GA wiring all 12 subcommands (`preflight-commit`, `preflight-range`, `create-change`, `ensure-tools`, `verify-tools`, `verify-release-tag`, `diff-contracts`, `build-package-manifest`, `prepare`, `seal-artifacts`, `verify-checksums`, `sync-public-changelog`) with deterministic exit codes (`0`, `1`, `2`, `64`).
    - `CommandContextLoader` distinguishes an absent standalone configuration from an invalid input. A successful lock result without an override selects embedded pins; a failed result stops all four lock consumers. `ToolSelection` owns the four-tool default and rejects empty lists. Both tool commands buffer successful results until all requested tools pass.
 

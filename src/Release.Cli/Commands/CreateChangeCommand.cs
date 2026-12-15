@@ -1,20 +1,16 @@
 using System.CommandLine;
-using System.Text;
-using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Policy;
-using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
 internal sealed class CreateChangeCommand(
     CommandContextLoader contextLoader,
-    ChangeIdPolicy changeIdPolicy,
+    IChangeFragmentStore changeStore,
+    IReleaseInputs inputs,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly ChangeIdPolicy _changeIdPolicy = changeIdPolicy;
+    private readonly IChangeFragmentStore _changeStore = changeStore;
     private readonly ICommandOutput _output = output;
 
     public Command Build()
@@ -24,7 +20,8 @@ internal sealed class CreateChangeCommand(
         Option<string> titleOption = new("--title") { Description = "Short human-readable change title.", Required = true };
         Option<string> summaryOption = new("--summary") { Description = "Detailed change summary.", Required = true };
         Option<string?> groupOption = new("--group") { Description = "Optional changelog group override." };
-        Option<string?> targetOption = new("--target") { Description = "Optional target release ref." };
+        Option<string> versionOption = new("--version") { Description = "Target release version.", Required = true };
+        Option<string?> directoryOption = new("--release-dir") { Description = "Override the versioned author input directory." };
 
         Command command = new("create-change", "Allocate a deterministic optional high-impact CHG-YYYY-NNNN release fragment.")
         {
@@ -33,7 +30,8 @@ internal sealed class CreateChangeCommand(
             titleOption,
             summaryOption,
             groupOption,
-            targetOption,
+            versionOption,
+            directoryOption,
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>
@@ -54,7 +52,6 @@ internal sealed class CreateChangeCommand(
             string scope = parseResult.GetValue(scopeOption)!;
             string title = parseResult.GetValue(titleOption)!;
             string summary = parseResult.GetValue(summaryOption)!;
-            string group = parseResult.GetValue(groupOption) ?? "Features";
 
             CommitPolicyEvaluator evaluator = new(policies.Value.Policy, policies.Value.Scopes);
             OperationResult<CommitEvaluation> probe = evaluator.EvaluateMessage($"{type}({scope}): {title}");
@@ -63,27 +60,42 @@ internal sealed class CreateChangeCommand(
                 return _contextLoader.EmitFailure(probe);
             }
 
-            string changesDir = Path.Combine(ctx.Value!.RepositoryRoot, ctx.Value.Config.Changelog.ArchiveRoot.Value, "changes");
-            Directory.CreateDirectory(changesDir);
-
-            OperationResult<ChangeId> allocated = _changeIdPolicy.AllocateNextId(changesDir);
-            if (!allocated.IsSuccess)
+            var version = SemVerVersion.Parse(parseResult.GetValue(versionOption));
+            if (!version.IsSuccess)
             {
-                return _contextLoader.EmitFailure(allocated);
+                return _contextLoader.EmitFailure(version);
             }
 
-            ChangeFragment fragment = new(1, allocated.Value, type, scope, group, title, summary, Backport: false, Impacts: []);
-            string yaml = ChangeIdPolicy.FormatFragmentYaml(fragment);
-            string destPath = Path.Combine(changesDir, $"{allocated.Value.Value}.yaml");
-
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                destPath, new UTF8Encoding(false).GetBytes(yaml), overwrite: false, cancellationToken);
-            if (!write.IsSuccess)
+            var input = inputs.Resolve(ctx.Value!.RepositoryRoot, ctx.Value.Config, version.Value, parseResult.GetValue(directoryOption));
+            if (!input.IsSuccess)
             {
-                return _contextLoader.EmitFailure(write);
+                return _contextLoader.EmitFailure(input);
             }
 
-            _output.WriteLine($"created_change: {allocated.Value.Value} path={destPath}");
+            string group = parseResult.GetValue(groupOption) ?? probe.Value!.Group ?? "Changes";
+            if (probe.Value!.Visibility != CommitVisibility.Public || probe.Value.Type != type || probe.Value.Scope != scope
+                || string.IsNullOrWhiteSpace(group) || string.IsNullOrWhiteSpace(summary) || title.Any(char.IsControl))
+            {
+                return _contextLoader.EmitFailure(OperationResult.Fail(
+                    "change_fragment_invalid", "Provide a visible type and scope, a single-line title and nonempty guidance."));
+            }
+
+            var safety = ContentSafetyScanner.CheckPublicText($"{group}\n{title}\n{summary}", policies.Value.Policy.EmbargoKeywords, "change fragment");
+            if (!safety.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(safety);
+            }
+
+            var created = await _changeStore.CreateAsync(
+                versionTree: input.Value!.VersionTree, releaseDirectory: input.Value.Selected,
+                createFragment: id => new ChangeFragment(1, id, type, scope, group, title, summary, Backport: false, Impacts: []),
+                cancellationToken: cancellationToken);
+            if (!created.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(created);
+            }
+
+            _output.WriteLine($"created_change: {created.Value.Id.Value} path={created.Value.Path}");
             return ExitCodes.Success;
         });
 

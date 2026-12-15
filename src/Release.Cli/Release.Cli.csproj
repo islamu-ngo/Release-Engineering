@@ -18,31 +18,29 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
-  <!--
-    Standalone RID-specific self-contained single-file publishes resolve platform runtime packs
-    outside the RID-agnostic dotnet-tool lock file without mutating packages.lock.json.
-  -->
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(PackAsTool)' == 'false'">
-    <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
-    <RestoreLockedMode>false</RestoreLockedMode>
-  </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="MinVer" PrivateAssets="all" />
     <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
     <PackageReference Include="System.CommandLine" />
-    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Release.Cli.Tests" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="Resources\**" />
-    <EmbeddedResource Include="..\..\eng\release\toolchain.lock.json"
-                      Link="Resources\toolchain.lock.json"
-                      LogicalName="Release.Cli.Resources.toolchain.lock.json" />
+    <ProjectReference Include="../Release.Core/Release.Core.csproj" />
+    <ProjectReference Include="../Release.Application/Release.Application.csproj" />
+    <ProjectReference Include="../Release.Infrastructure/Release.Infrastructure.csproj" />
+    <Using Include="Release.Cli.Binding" />
+    <Using Include="Release.Cli.Composition" />
+    <Using Include="Release.Cli.Presentation" />
+    <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Application.Inputs" />
+    <Using Include="Release.Application.Operations" />
+    <Using Include="Release.Application.Outputs" />
+    <Using Include="Release.Application.Ports" />
+    <Using Include="Release.Application.Strategies" />
+    <Using Include="Release.Core.Models" />
+    <Using Include="Release.Core.Rules" />
+    <Using Include="Release.Core.Collections" />
   </ItemGroup>
 
   <ItemGroup>

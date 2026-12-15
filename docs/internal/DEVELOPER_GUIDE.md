@@ -6,6 +6,8 @@ A 5-minute mental model for contributing to **`islamu-ngo/Release-Engineering`**
 
 ## 1. Mental Model
 
+Keep decisions in `Release.Core`, operations and effect contracts in `Release.Application`, and local adapters in `Release.Infrastructure`. The CLI only composes and presents them. When dependencies change, review both ordinary project lockfiles and `eng/release/standalone-dependencies.json`. Standalone builds use `obj/packages.<RID>.lock.json` for each participating project, not the ordinary locks.
+
 Think of this repository as a **cryptographically verified release engine with zero product-specific knowledge**:
 
 - **`src/Release.Cli/`** (Layer 1, active — NuGet PackageId `ISLAMU.Release`, command `islamu-release`) is a lean `.NET 10` CLI bound by [`Release.slnx`](../../Release.slnx) that reads a consumer repo's `eng/release/release.config.yaml` and runs offline governance, contract diffing, `git-cliff` note rendering, deterministic two-tier streaming sealing, and OpenSSH verification.
@@ -102,6 +104,8 @@ When editing `docs/`, `README.md`, `CONTRIBUTING.md`, or `dev/`:
 Every capability added to `Release.Cli` (`ISLAMU.Release`) or `actions/*` is exercised by `Release-Engineering` itself before downstream consumer repositories (`Configurator`, `Event`) adopt it:
 
 - `Release-Engineering` validates its own commits with `.githooks/commit-msg` and `islamu-release preflight-commit` / `preflight-range`.
+- `create-change --version <version>` allocates a `CHG-YYYY-NNNN` ID under `eng/release/inputs/<version>/changes`. `ChangeFragmentStore` reserves the year before scanning and holds the reservation through the no-overwrite write. `ChangeIdPolicy` computes the next sequence from the supplied identifiers only.
+- `ChangeReservation` uses the lifetime of a named handle for local contention, without acquiring thread ownership across asynchronous writes. Only an existing live handle yields `change_allocation_busy`. The exclusive file also guards against other writers outside that namespace. If its creation fails, including a leftover file, return `change_allocation_failed`. Never infer contention from a later file lookup or delete a reservation you did not create. Independent clones still require conflict review.
 - `prepare` reads release inputs once and checks `--version` against `release.yaml`. `ReleaseRange` resolves `HEAD` and the previous tag's commit (or the required initial `baseCommitOid`) once. An explicit base that disagrees with the tag fails with `git_tag_target_mismatch`. The same commit IDs drive the policy range, contract diff and release context.
 - `CommitPolicyEvaluator` applies the same checks to preflight and preparation. It rejects embargo markers and detected secrets even in omitted commits, requires a reason for explicit skips, and rejects email addresses in public or breaking prose. Git co-author attribution stays out of the rendering context.
 - `Release-Engineering` seals its own NuGet `.nupkg` and self-contained single-file binaries in `release-packages.v1.json` and `SHA256SUMS`.

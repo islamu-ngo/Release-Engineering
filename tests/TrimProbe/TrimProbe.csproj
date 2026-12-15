@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>link</TrimMode>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Release.Core/Release.Core.csproj" />
+    <ProjectReference Include="../../src/Release.Application/Release.Application.csproj" />
+    <ProjectReference Include="../../src/Release.Infrastructure/Release.Infrastructure.csproj" />
+    <TrimmerRootAssembly Include="Release.Core" />
+    <TrimmerRootAssembly Include="Release.Application" />
+    <TrimmerRootAssembly Include="Release.Infrastructure" />
+  </ItemGroup>
+</Project>

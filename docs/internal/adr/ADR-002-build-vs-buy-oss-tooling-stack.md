@@ -10,7 +10,7 @@ Extracting `ISLAMU Event`'s full custom release codebase verbatim would have car
 
 ## Decision
 
-Adopt mature, permissively licensed (MIT / Apache-2.0), standalone OSS tools pinned by SHA-256 digest (`toolchain.lock.json` / `Directory.Packages.props`), reducing `ISLAMU.Release` to a lean **~4,000–5,000 LOC** governance and sealing core:
+Use permissively licensed specialists for commodity mechanisms. Pin downloaded tools by SHA-256 in `toolchain.lock.json` and managed dependencies by central version and per-project NuGet content hash. The original 4,000–5,000 line estimate was a planning assumption, not a measured result or acceptance target.
 
 | Capability | Adopted Tool | License | Replaces |
 |---|---|---|---|
@@ -22,6 +22,7 @@ Adopt mature, permissively licensed (MIT / Apache-2.0), standalone OSS tools pin
 | Container CVE scanning | **`Trivy`** | Apache-2.0 | Ad-hoc scanner wiring |
 | Keyless signing & SLSA provenance | **`cosign`** & **`actions/attest`** | Apache-2.0 / MIT | Custom signing/provenance plumbing |
 | Workflow linting & security auditing | **`actionlint`** & **`zizmor`** | MIT | Manual YAML review |
+| Compiled reference inspection (tests only) | **`Mono.Cecil`** (`0.11.6`) | MIT | Hand-decoded IL operands and signature grammar; project, package, public string and PDB checks stay separate |
 
 `ISLAMU.Release` retains **only** what no third-party tool provides: SHA-256 binary verification (`toolchain.lock.json`), ISLAMU commit/scope/embargo/fragment policy & zero-PII projection, narrow repo-specific differs (`.env.example`, JSON Schema, EF migrations, Configurator Definition Store), single-read `TOCTOU`-free sealing (`SHA256SUMS`, `release-images.v1.json`, `release-packages.v1.json`), offline OpenSSH namespace verification, and offline changelog sync.
 
@@ -34,5 +35,6 @@ Adopt mature, permissively licensed (MIT / Apache-2.0), standalone OSS tools pin
 
 ## Consequences
 
-- **Positive:** ~60–70% smaller custom C# footprint; instant OpenAPI 3.1 support via `oasdiff`; multi-distro Linux packages built cleanly on `ubuntu-24.04` via `nFPM`; full SBOM parity across containers and native binaries; 100% permissive MIT/Apache-2.0 license stack.
+- **Positive:** Maintainers can change release policy without maintaining the OpenAPI comparison algorithm, Linux package formats, IL decoder or SBOM generator. Compare the maintenance cost of each replacement, not line counts across unrelated repositories.
+- **Release identity:** Keep the [strict version and tag contract](../RELEASE_POLICY.md) distinct from package-manager ordering. Reconsider a library when it preserves case, numeric width and exact build identity without a second grammar or disproportionate distribution cost.
 - **Trade-off:** External binaries must be pinned and verified strictly via `toolchain.lock.json` SHA-256 hashes and tested with real-binary parity suites.

@@ -115,18 +115,19 @@ internal static partial class ConsumerSmoke
         await CommitAsync("chore(build): initialize sample");
         string baseline = await process.RunAsync("git", ["rev-parse", "HEAD"]);
         await CommitAsync("fix(cli): restore local notes");
-        await File.WriteAllTextAsync(Path.Combine(release, "release.yaml"), $"""
+        string inputs = Directory.CreateDirectory(Path.Combine(release, "inputs", "0.1.0")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(inputs, "release.yaml"), $"""
             schemaVersion: 1
             version: 0.1.0
             releaseDate: 2026-12-15
             previousPublishedTag: null
             baseCommitOid: {baseline}
             """);
-        await File.WriteAllTextAsync(Path.Combine(release, "summary.md"), "External consumer proof");
+        await File.WriteAllTextAsync(Path.Combine(inputs, "summary.md"), "External consumer proof");
         string[] prefix = command[1..];
         await process.RunAsync(command[0], [.. prefix, "--help"]);
         await process.RunAsync(command[0], [.. prefix, "verify-tools", "--tools", "git-cliff,oasdiff"]);
-        await process.RunAsync(command[0], [.. prefix, "prepare", "--version", "0.1.0", "--release-dir", release,
+        await process.RunAsync(command[0], [.. prefix, "prepare", "--version", "0.1.0",
             "--dry-run", "--output-dir", "prepared"]);
         string notes = await File.ReadAllTextAsync(Path.Combine(directory, "prepared", "release-notes.md"));
         if (!notes.Contains("External consumer proof", StringComparison.Ordinal)

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
+    <ProjectReference Include="../Release.Core/Release.Core.csproj" />
+    <InternalsVisibleTo Include="Release.Cli.Tests" />
+    <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Core.Models" />
+    <Using Include="Release.Core.Rules" />
+    <Using Include="Release.Core.Values" />
+    <Using Include="Release.Application.Inputs" />
+    <Using Include="Release.Application.Operations" />
+    <Using Include="Release.Application.Outputs" />
+    <Using Include="Release.Application.Ports" />
+    <Using Include="Release.Application.Strategies" />
+  </ItemGroup>
+</Project>

@@ -1,18 +1,14 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Trust;
-using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Commands;
 
 internal sealed class VerifyReleaseTagCommand(
     CommandContextLoader contextLoader,
-    GitTagSignatureVerifier tagVerifier,
+    ITagVerifier tagVerifier,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly GitTagSignatureVerifier _tagVerifier = tagVerifier;
+    private readonly ITagVerifier _tagVerifier = tagVerifier;
     private readonly ICommandOutput _output = output;
 
     public Command Build()
@@ -39,9 +35,7 @@ internal sealed class VerifyReleaseTagCommand(
             }
 
             string? signersOverride = parseResult.GetValue(allowedSignersOption);
-            OperationResult<string> signersPath = string.IsNullOrWhiteSpace(signersOverride)
-                ? PathSafety.ResolveContainedPath(ctx.Value!.RepositoryRoot, ctx.Value.Config.Trust.AllowedSignersPath)
-                : OperationResult<string>.Ok(Path.GetFullPath(signersOverride));
+            var signersPath = _contextLoader.ResolveSigners(ctx.Value!, signersOverride);
             if (!signersPath.IsSuccess)
             {
                 return _contextLoader.EmitFailure(signersPath);

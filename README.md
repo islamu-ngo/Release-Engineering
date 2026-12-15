@@ -29,6 +29,8 @@ ISLAMU Release Engineering powers release automation, contract diffing, multi-au
 
 ## About ISLAMU Release Engineering
 
+The CLI ships as one tool containing the host, application, infrastructure and core assemblies. CI checks the [standalone dependency manifest](eng/release/standalone-dependencies.json), publishes a separate rooted trim probe and runs the normal executable on each supported native target. See the [verification guide](docs/internal/TESTING.md) for what each check proves.
+
 **ISLAMU Release Engineering** is an **open-source (MIT), three-layer internal release platform for ISLAMU (`islamu-ngo/*`)** designed so every ISLAMU repository — whether a multi-container `.NET` platform (`ISLAMU Event`), a cross-platform native CLI/TUI/Desktop/WASM utility (`ISLAMU Configurator`), a NuGet library (`SecretKit`), or a future ISLAMU documentation/web repository — ships with **identical cryptographic rigor** and **zero copy-pasted release code**.
 
 Instead of duplicating tens of thousands of lines of custom C# and GitHub Actions YAML into every ISLAMU repository, this repository owns the release engine once and exposes clean, SHA-pinned building blocks that ISLAMU repositories adopt in under an hour. Keeping this internal tooling public ensures complete transparency for anyone verifying ISLAMU software releases.

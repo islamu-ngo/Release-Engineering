@@ -15,10 +15,11 @@ Operational governance standards for **`islamu-ngo/Release-Engineering`**.
 
 ## 2. Coding & Scripting Standards
 
-### C# / `.NET 10` (`src/Release.Cli/`, `tests/Release.Cli.Tests/`)
-- Solution format: [`Release.slnx`](../../Release.slnx) with file-scoped namespaces (`namespace Release.Cli.Sealing;`).
+### C# / `.NET 10` (`src/`, `tests/`)
+- Solution format: [`Release.slnx`](../../Release.slnx) with file-scoped namespaces (`namespace Release.Infrastructure.FileSystem;`).
 - **One top-level type per file:** Every `.cs` file declares exactly one top-level class, record, interface, struct, or enum (mechanically enforced via Embedded-PDB inspection in `ArchitectureBoundaryTests`).
-- **Strict layer direction & isolation:** `Console`, `System.CommandLine`, and `Environment.Exit` stay inside `Program.cs` / `Commands/`; `HttpClient` stays inside `Toolchain/ToolchainDownloader.cs`; zero hardcoded consumer names or namespaces anywhere in `Release.Cli`.
+- **Strict layer direction & isolation:** Keep console access, `System.CommandLine`, and exit mapping inside the CLI. `HttpClient` belongs only to `Release.Infrastructure.Tools.ToolchainDownloader`. Core references no project; Application references only Core. Local adapters depend inward and do not reference the host. See [ADR-004](adr/ADR-004-offline-project-boundaries.md). No consumer identifiers in any shipped assembly.
+- **Composition only:** `Release.Cli.Composition` wires the concrete adapters. Command handlers and option binding depend on application operations or narrow effect contracts. The compiled boundary test checks signatures and bodies; moving a construction into a handler is not an allowed convenience.
 - `Nullable=enable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `AnalysisMode=Recommended`, `AllowUnsafeBlocks=false`, `EnableTrimAnalyzer=true`, `EnableSingleFileAnalyzer=true`, `EnableAotAnalyzer=true`, `JsonSerializerIsReflectionEnabledByDefault=false`.
 - Central Package Management (`Directory.Packages.props`) with committed `packages.lock.json` and `RestoreLockedMode=true` in CI.
 - Immutable strongly typed domain primitives and data contracts (`readonly record struct`, `sealed record`, `IReadOnlyList<T>`, `IReadOnlyDictionary<TKey, TValue>`) instead of stringly typed APIs.
@@ -40,8 +41,9 @@ All commits and PR titles follow Conventional Commits (`type(scope): subject`), 
 - **Internal types (`internalTypes`):** `test`, `refactor`, `style`, `build`, `ci`, `chore`
 - **Public platform scopes (`publicScopes`):** `cli`, `differs`, `manifests`, `trust`, `actions`, `workflows`, `security`
 - **Engineering scopes (`engineeringScopes`):** `ci`, `dependencies`, `architecture`, `documentation`, `release`, `testing`, `build`
-- **Breaking signals:** `!` in the header or a `BREAKING CHANGE:` footer.
-- **Changelog omission:** Explicit `Changelog: skip` trailer paired with a non-empty `Changelog-Reason:` trailer.
+- **Breaking signals:** Our `bang: true` policy requires both `!` in the header and a nonempty `BREAKING CHANGE:` footer. Breaking commits remain visible, including internal types and engineering scopes.
+- **Changelog omission:** Nonbreaking internal types and engineering scopes are omitted automatically. Explicit `Changelog: skip` requires a nonempty `Changelog-Reason:` trailer. Never skip a breaking change.
+- **Vocabulary:** Type and scope names start with a lowercase ASCII letter and contain lowercase ASCII letters, digits or hyphens. `CommitVocabulary` supplies both the header grammar and the group used by policy and git-cliff. Custom visible types default to `Changes`.
 
 ---
 

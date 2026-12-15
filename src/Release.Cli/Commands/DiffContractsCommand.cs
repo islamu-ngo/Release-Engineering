@@ -1,18 +1,12 @@
 using System.CommandLine;
-using System.Text;
-using System.Text.Json;
-using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Differs;
-using Release.Cli.Differs.Models;
-using Release.Cli.Primitives;
-using Release.Cli.Serialization;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
 internal sealed class DiffContractsCommand(
     CommandContextLoader contextLoader,
     ContractDiffPipeline pipeline,
+    IArtifactStore store,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
@@ -50,7 +44,7 @@ internal sealed class DiffContractsCommand(
 
             GitOid? baseOid = null;
             string? rawBase = parseResult.GetValue(baseOption);
-            if (!string.IsNullOrWhiteSpace(rawBase))
+            if (rawBase is not null)
             {
                 OperationResult<GitOid> parsedBase = GitOid.Parse(rawBase);
                 if (!parsedBase.IsSuccess)
@@ -62,7 +56,7 @@ internal sealed class DiffContractsCommand(
             }
 
             bool isInitial = parseResult.GetValue(initialReleaseOption);
-            var lockOverride = CommandContextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
+            var lockOverride = _contextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
             if (!lockOverride.IsSuccess)
             {
                 return _contextLoader.EmitFailure(lockOverride);
@@ -73,7 +67,7 @@ internal sealed class DiffContractsCommand(
                 ctx.Value.Config.Contracts,
                 baseOid,
                 headOid.Value,
-                isInitial,
+                origin: isInitial ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ExplicitOids,
                 overrideToolchainLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
 
@@ -82,18 +76,14 @@ internal sealed class DiffContractsCommand(
                 return _contextLoader.EmitFailure(diffResult);
             }
 
-            string json = JsonSerializer.Serialize(diffResult.Value!, ReleaseJsonContext.Default.ContractDiffDocument)
-                .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-
-            OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                outPath, new UTF8Encoding(false).GetBytes(json), overwrite: true, cancellationToken);
+            OperationResult write = await store.WriteAsync(outPath, diffResult.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);
             }
 
-            _output.WriteLine($"contract_diff_ok: baseline={diffResult.Value!.BaselineStatus} changes={diffResult.Value.Changes.Count} breaking={diffResult.Value.HasBreakingChanges} output={outPath}");
+            _output.WriteLine($"contract_diff_ok: baseline={diffResult.Value!.BaselineStatus} changes={diffResult.Value.Changes.Count} breaking={diffResult.Value.HasBreakingChanges} {diffResult.Value.DescribeRange()} output={outPath}");
             return ExitCodes.Success;
         });
 

@@ -1,21 +1,14 @@
 using System.CommandLine;
-using Release.Cli.Abstractions;
-using Release.Cli.Configuration;
-using Release.Cli.Primitives;
-using Release.Cli.Sealing;
-using Release.Cli.Sealing.Models;
-using Release.Cli.Trust;
-using Release.Cli.Trust.Models;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
 internal sealed class VerifyChecksumsCommand(
     CommandContextLoader contextLoader,
-    SshBlobSignatureVerifier signatureVerifier,
+    VerifyRelease verify,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly SshBlobSignatureVerifier _signatureVerifier = signatureVerifier;
     private readonly ICommandOutput _output = output;
 
     public Command Build()
@@ -45,67 +38,28 @@ internal sealed class VerifyChecksumsCommand(
                 return _contextLoader.EmitFailure(ctx);
             }
 
-            OperationResult<SemVerVersion> version = SemVerVersion.Parse(parseResult.GetValue(versionOption));
-            OperationResult<SemVerVersion> tagVersion = SemVerVersion.ParseTag(parseResult.GetValue(tagOption));
-            OperationResult<GitOid> commit = GitOid.Parse(parseResult.GetValue(commitOption));
-            if (!version.IsSuccess)
+            var parsed = ReleaseIdentity.Parse(
+                version: parseResult.GetValue(versionOption),
+                tag: parseResult.GetValue(tagOption),
+                commit: parseResult.GetValue(commitOption));
+            if (!parsed.IsSuccess)
             {
-                return _contextLoader.EmitFailure(version);
+                return _contextLoader.EmitFailure(parsed);
             }
 
-            if (!tagVersion.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(tagVersion);
-            }
-
-            if (!string.Equals(version.Value.Value, tagVersion.Value.Value, StringComparison.Ordinal))
-            {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    DiagnosticCodes.ArtifactDigestMismatch,
-                    $"--version '{version.Value.Value}' does not match --tag '{tagVersion.Value.TagName}'."));
-            }
-
-            if (!commit.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(commit);
-            }
-
-            string dir = Path.GetFullPath(parseResult.GetValue(dirOption)!);
-            ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
-            OperationResult<ReleaseArtifactManifestDocument> verified = await sealer.VerifySealedDirectoryAsync(
-                dir, version.Value, commit.Value, cancellationToken);
+            ReleaseIdentity identity = parsed.Value!;
+            var verified = await verify.ExecuteAsync(ctx.Value!.Config, ctx.Value.RepositoryRoot,
+                directory: parseResult.GetValue(dirOption)!, version: identity.Version, expectedCommit: identity.Commit,
+                allowedSignersOverridePath: parseResult.GetValue(allowedSignersOption),
+                requireSignature: parseResult.GetValue(requireSignatureOption), cancellationToken: cancellationToken);
             if (!verified.IsSuccess)
             {
                 return _contextLoader.EmitFailure(verified);
             }
 
-            bool requireSig = parseResult.GetValue(requireSignatureOption);
-            string sumsPath = Path.Combine(dir, ReleaseArtifactSealer.Sha256SumsFileName);
-            string sigPath = sumsPath + ".sig";
-            string signerSummary = "unsigned";
-
-            if (requireSig || File.Exists(sigPath))
-            {
-                string? signersOverride = parseResult.GetValue(allowedSignersOption);
-                OperationResult<string> signersPath = string.IsNullOrWhiteSpace(signersOverride)
-                    ? PathSafety.ResolveContainedPath(ctx.Value.RepositoryRoot, ctx.Value.Config.Trust.AllowedSignersPath)
-                    : OperationResult<string>.Ok(Path.GetFullPath(signersOverride));
-                if (!signersPath.IsSuccess)
-                {
-                    return _contextLoader.EmitFailure(signersPath);
-                }
-
-                OperationResult<VerifiedBlobSignatureInfo> sigResult = await _signatureVerifier.VerifyAsync(
-                    sumsPath, sigPath, signersPath.Value!, ctx.Value.Config.Trust.ChecksumNamespace, cancellationToken);
-                if (!sigResult.IsSuccess)
-                {
-                    return _contextLoader.EmitFailure(sigResult);
-                }
-
-                signerSummary = sigResult.Value!.SignerPrincipal;
-            }
-
-            _output.WriteLine($"verified_checksums: version={version.Value.Value} artifacts={verified.Value!.Artifacts.Count} signer={signerSummary}");
+            var bundle = verified.Value!;
+            string signerSummary = bundle.Signer ?? "unsigned";
+            _output.WriteLine($"verified_checksums: version={identity.Version.Value} artifacts={bundle.Manifest.Artifacts.Count} signer={signerSummary}");
             return ExitCodes.Success;
         });
 

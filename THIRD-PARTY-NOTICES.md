@@ -42,6 +42,7 @@ Managed `.NET` NuGet dependencies are pinned centrally in [`Directory.Packages.p
 | **System.CommandLine** | `2.0.0` | MIT | Strongly typed CLI command tree, argument parsing, and deterministic exit codes |
 | **YamlDotNet** | `18.1.0` | MIT | Strict policy, scope registry, release config, and fragment YAML parsing |
 | **MinVer** | `8.0.0` | Apache-2.0 | Build-time (`PrivateAssets="all"`) Git-tag semantic versioning |
+| **Mono.Cecil** | `0.11.6` | MIT | Compiled reference inspection (test project only, `PrivateAssets="all"`) |
 | **TUnit** / **TUnit.Core** | `1.63.0` | MIT | Automated test framework (`Microsoft.Testing.Platform`, test project only) |
 | **Verify.TUnit** | `31.28.0` | MIT | Snapshot verification for rendered release notes and manifests (test project only) |
 | **SonarAnalyzer.CSharp** | `10.31.0.145097` | LGPL-3.0-only (build-time static analyzer only, never redistributed) | Compile-time static code analysis (`PrivateAssets="all"`) |

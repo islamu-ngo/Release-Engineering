@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Mono.Cecil" PrivateAssets="all" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="TUnit.Core" />
     <PackageReference Include="Verify.TUnit" />
@@ -16,6 +17,30 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Release.Cli\Release.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Release.Core\Release.Core.csproj" />
+    <ProjectReference Include="../../src/Release.Application/Release.Application.csproj" />
+    <ProjectReference Include="../../src/Release.Infrastructure/Release.Infrastructure.csproj" />
+    <Using Include="Release.Infrastructure.FileSystem" />
+    <Using Include="Release.Infrastructure.Git" />
+    <Using Include="Release.Infrastructure.OpenSsh" />
+    <Using Include="Release.Infrastructure.Processes" />
+    <Using Include="Release.Infrastructure.Tools" />
+    <Using Include="Release.Infrastructure.Json" />
+    <Using Include="Release.Infrastructure.Yaml" />
+    <Using Include="Release.Cli.Binding" />
+    <Using Include="Release.Cli.Composition" />
+    <Using Include="Release.Cli.Presentation" />
+    <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Application.Inputs" />
+    <Using Include="Release.Application.Operations" />
+    <Using Include="Release.Application.Outputs" />
+    <Using Include="Release.Application.Ports" />
+    <Using Include="Release.Application.Strategies" />
+    <Using Include="Release.Core.Models" />
+    <Using Include="Release.Core.Rules" />
+    <Using Include="Release.Core.Collections" />
     <ProjectReference Include="..\..\eng\automation\Release.Build\Release.Build.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TestChild\TestChild.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TrimProbe\TrimProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

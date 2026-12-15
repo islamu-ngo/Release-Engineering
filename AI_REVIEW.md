@@ -10,6 +10,8 @@ Use this checklist before proposing, authoring, or accepting changes to `islamu-
 
 ## 1. Scope & Layer Boundaries
 
+- [ ] **Compiled census:** Compare evaluated compile items and project references with assembly metadata and packed first-party DLLs. Include build-only and test roles, methodless declarations and signature-only dependencies. Verify the census identifies the exact checkout.
+
 - [ ] **Focused & Strictly ISLAMU-Scoped**: One logical change directly serving an `islamu-ngo/*` repository; no unrelated refactoring, speculative generic abstractions, external CI backends, or whitespace churn.
 - [ ] **Zero Product Hardcoding**: No consumer repo names, image lists, scopes, or OpenSSH namespaces (`islamu.event.*`, `islamu.configurator.*`) hardcoded in `Release.Cli` (`ISLAMU.Release`), Composite Actions, or reusable workflows (enforced by IL UserString scan in `ArchitectureBoundaryTests`).
 - [ ] **Layer Respect & One-Type-Per-File**: Layer 1 (`src/Release.Cli`, `Release.Cli.*`) stays strictly offline-first and provider-neutral with acyclic layer dependencies, `Console`/`System.CommandLine`/`Environment.Exit` isolated to `Commands/`, `HttpClient` isolated to `ToolchainDownloader`, and strictly one top-level type per `.cs` file (enforced via Embedded PDB check). Layer 2 (`actions/`, `.github/workflows/`) orchestrates CI cleanly without duplicating CLI business rules.
