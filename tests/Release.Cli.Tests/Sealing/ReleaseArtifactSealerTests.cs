@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
@@ -176,6 +177,26 @@ public sealed class ReleaseArtifactSealerTests
             await Assert.That(sealedOutcome.IsSuccess).IsTrue();
             string manifestJson = JsonSerializer.Serialize(sealedOutcome.Value!.Manifest, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
             await Verify(manifestJson, extension: "json");
+
+            const string expected = """
+                80f3d90666804a9335821cdb40782458835ffedaef33088bd1dc5eb3ef85ce61  contract-diff.v1.json
+                0d8499f09b0f70be22c661703fcd87993872825bfe9dc5669c61c9d977f87a3d  release-artifact-manifest.v1.json
+                80f3d90666804a9335821cdb40782458835ffedaef33088bd1dc5eb3ef85ce61  release-context.v1.json
+                536806a440f39a5b858706083400c274d8b79e7b4854ec30c955daf9166457c5  release-notes.md
+                e283e6477f75d88c352b68ea28aee6712ad11814050d12e2c11c6e086c2ff950  release-packages.v1.json
+                37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570  release-rendering-context.v1.json
+                2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  sample-cli-0.1.0-linux-x64.tar.gz
+                e3a851f1fa2cdc51abe1e2b9403fe108efeb7547bd9c1878fcbf4750ace837ed  sample-cli-0.1.0-linux-x64.tar.gz.cdx.json
+                """;
+            byte[] sums = await File.ReadAllBytesAsync(Path.Combine(outDir, "SHA256SUMS"));
+            await Assert.That(sums.SequenceEqual(Encoding.UTF8.GetBytes(expected + "\n"))).IsTrue();
+            await Assert.That(Directory.GetFiles(outDir).Length).IsEqualTo(9);
+            foreach (string line in expected.Split('\n'))
+            {
+                string[] fields = line.Split("  ", StringSplitOptions.None);
+                byte[] member = await File.ReadAllBytesAsync(Path.Combine(outDir, fields[1]));
+                await Assert.That(Convert.ToHexStringLower(SHA256.HashData(member))).IsEqualTo(fields[0]);
+            }
         }
         finally
         {

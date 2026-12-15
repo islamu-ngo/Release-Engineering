@@ -22,20 +22,6 @@ internal sealed class ReleaseArtifactSealer(
     // Ordinary Git storage constrains new releases, not verification of existing archives.
     private const long MaximumArchiveMemberBytes = 100L * 1024 * 1024;
 
-    private static readonly string[] CoreRequiredMetadataFiles =
-    [
-        "contract-diff.v1.json",
-        "release-context.v1.json",
-        "release-notes.md",
-        "release-rendering-context.v1.json",
-    ];
-
-    private static readonly HashSet<string> AllowedDetachedVerificationFiles =
-    [
-        "SHA256SUMS.sig",
-        "SHA256SUMS.sigstore.json",
-    ];
-
     private readonly ReleaseConfig _releaseConfig = releaseConfig;
     private readonly long _maximumMetadataFileBytes = maximumMetadataFileBytes;
     private readonly long _maximumBinaryFileBytes = maximumBinaryFileBytes;
@@ -241,8 +227,8 @@ internal sealed class ReleaseArtifactSealer(
         GitOid commitOid,
         CancellationToken cancellationToken)
     {
-        Dictionary<string, DeclaredArtifactDescriptor> declared = new(StringComparer.Ordinal);
-        foreach (string required in CoreRequiredMetadataFiles)
+        Dictionary<string, DeclaredArtifactDescriptor> declared = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string required in ArtifactInventory.CoreRequiredMetadataFiles)
         {
             declared[required] = new DeclaredArtifactDescriptor(required, ArtifactTier.Metadata);
         }
@@ -318,29 +304,16 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         ReleasePackageManifestBuilder builder = new(_releaseConfig.Deliverables, _maximumBinaryFileBytes, _maximumMetadataFileBytes);
-        OperationResult<ReleasePackageManifestDocument> validated = builder.ParseAndValidateSchema(json.Value!, version, commitOid);
+        OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!, version, commitOid);
         if (!validated.IsSuccess)
         {
             return validated.ToNonGeneric();
         }
 
         declared[PackageManifestFileName] = new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata);
-        foreach (ReleasePackageEntry pkg in validated.Value!.Packages)
+        foreach (DeclaredArtifactDescriptor claim in validated.Value!.Claims)
         {
-            declared[pkg.FileName] = new DeclaredArtifactDescriptor(
-                pkg.FileName,
-                ArtifactTier.Binary,
-                new Sha256Digest(pkg.Sha256),
-                pkg.SizeBytes);
-
-            if (!string.IsNullOrEmpty(pkg.SbomFileName))
-            {
-                declared[pkg.SbomFileName] = new DeclaredArtifactDescriptor(
-                    pkg.SbomFileName,
-                    ArtifactTier.Metadata,
-                    new Sha256Digest(pkg.SbomSha256!),
-                    pkg.SbomSizeBytes);
-            }
+            declared.Add(claim.FileName, claim);
         }
 
         return OperationResult.Ok();
@@ -405,14 +378,37 @@ internal sealed class ReleaseArtifactSealer(
         Dictionary<string, Sha256Digest> sumsMap,
         CancellationToken cancellationToken)
     {
-        HashSet<string> expectedFiles = manifest.Artifacts.Select(a => a.FileName).ToHashSet(StringComparer.Ordinal);
-        expectedFiles.Add(ArtifactManifestFileName);
-        expectedFiles.Add(Sha256SumsFileName);
+        HashSet<string> owners = new(ArtifactInventory.AllowedDetachedVerificationFiles, StringComparer.OrdinalIgnoreCase)
+        {
+            ArtifactManifestFileName,
+            Sha256SumsFileName,
+        };
+        HashSet<string> expectedFiles = new(StringComparer.Ordinal) { ArtifactManifestFileName, Sha256SumsFileName };
+        if (manifest.Artifacts is null)
+        {
+            return OperationResult.Fail(DiagnosticCodes.ArtifactDigestMismatch, "Missing artifact inventory.");
+        }
+
+        foreach (SealedArtifactEntry entry in manifest.Artifacts)
+        {
+            if (entry is null || !ArtifactName.IsPortable(entry.FileName) || !owners.Add(entry.FileName)
+                || entry.Tier is not ("metadata" or "binary") || entry.SizeBytes < 0)
+            {
+                return OperationResult.Fail(DiagnosticCodes.ArtifactDigestMismatch, "Invalid or duplicate artifact claim.");
+            }
+
+            expectedFiles.Add(entry.FileName);
+        }
+
+        if (!ArtifactInventory.CoreRequiredMetadataFiles.All(expectedFiles.Contains))
+        {
+            return OperationResult.Fail(DiagnosticCodes.ArtifactMissing, "Sealed manifest omits required metadata.");
+        }
 
         foreach (string actualPath in Directory.GetFiles(fullDir, "*", SearchOption.TopDirectoryOnly))
         {
             string name = Path.GetFileName(actualPath);
-            if (!expectedFiles.Contains(name) && !AllowedDetachedVerificationFiles.Contains(name))
+            if (!expectedFiles.Contains(name) && !ArtifactInventory.AllowedDetachedVerificationFiles.Contains(name))
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ArtifactExtraFileRejected,

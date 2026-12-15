@@ -50,7 +50,7 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
 
         string json = await File.ReadAllTextAsync(fullPath, cancellationToken);
         ReleasePackageManifestBuilder builder = new(deliverables);
-        OperationResult<ReleasePackageManifestDocument> validated = builder.ParseAndValidateSchema(json, version, head);
+        OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json, version, head);
         return validated.IsSuccess
             ? OperationResult<IReadOnlyList<RenderingPackageEntry>>.Ok(validated.Value!.Packages
                 .Select(p => new RenderingPackageEntry(p.Id, p.Surface, p.Rid, p.Format, p.FileName, p.Sha256, p.SizeBytes, p.SbomFileName))

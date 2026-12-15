@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
@@ -44,7 +43,6 @@ internal sealed class ReleasePackageManifestBuilder(
             .ToArray();
 
         List<ReleasePackageEntry> entries = [];
-        HashSet<string> claimedFiles = new(StringComparer.Ordinal);
 
         foreach (PackageDeliverableConfig pkgConfig in _deliverables.Packages.OrderBy(p => p.Id, StringComparer.Ordinal))
         {
@@ -52,7 +50,6 @@ internal sealed class ReleasePackageManifestBuilder(
                 fullStaging,
                 allFiles,
                 pkgConfig,
-                claimedFiles,
                 cancellationToken);
 
             if (!built.IsSuccess)
@@ -63,14 +60,20 @@ internal sealed class ReleasePackageManifestBuilder(
             entries.Add(built.Value!);
         }
 
+        var inventory = ValidateInventory(entries);
+        if (!inventory.IsSuccess)
+        {
+            return OperationResult<ReleasePackageManifestDocument>.FailFrom(inventory);
+        }
+
         return OperationResult<ReleasePackageManifestDocument>.Ok(new ReleasePackageManifestDocument(
             SchemaVersion: 1,
             Version: version.Value,
             CommitOid: commitOid.Value,
-            Packages: entries));
+            Packages: inventory.Value!.Packages));
     }
 
-    public OperationResult<ReleasePackageManifestDocument> ParseAndValidateSchema(
+    public OperationResult<ArtifactInventory> ParseAndValidateSchema(
         string jsonContent,
         SemVerVersion expectedVersion,
         GitOid expectedCommitOid)
@@ -82,14 +85,14 @@ internal sealed class ReleasePackageManifestBuilder(
         }
         catch (JsonException ex)
         {
-            return OperationResult<ReleasePackageManifestDocument>.Fail(
+            return OperationResult<ArtifactInventory>.Fail(
                 DiagnosticCodes.PackageManifestInvalid,
                 $"Failed to parse release-packages.v1.json: {ex.Message}");
         }
 
         if (document is null || document.SchemaVersion != 1 || document.Packages is null)
         {
-            return OperationResult<ReleasePackageManifestDocument>.Fail(
+            return OperationResult<ArtifactInventory>.Fail(
                 DiagnosticCodes.PackageManifestInvalid,
                 "release-packages.v1.json must declare schemaVersion 1 and a non-null packages array.");
         }
@@ -97,26 +100,25 @@ internal sealed class ReleasePackageManifestBuilder(
         if (!string.Equals(document.Version, expectedVersion.Value, StringComparison.Ordinal)
             || !string.Equals(document.CommitOid, expectedCommitOid.Value, StringComparison.Ordinal))
         {
-            return OperationResult<ReleasePackageManifestDocument>.Fail(
+            return OperationResult<ArtifactInventory>.Fail(
                 DiagnosticCodes.PackageManifestInvalid,
                 "release-packages.v1.json version or commitOid does not match the release target.");
         }
 
-        OperationResult validateEntries = ValidateDeclaredPackages(document.Packages);
-        return validateEntries.IsSuccess
-            ? OperationResult<ReleasePackageManifestDocument>.Ok(document)
-            : OperationResult<ReleasePackageManifestDocument>.FailFrom(validateEntries);
+        return ValidateInventory(document.Packages);
     }
+
+    private OperationResult<ArtifactInventory> ValidateInventory(IReadOnlyList<ReleasePackageEntry> entries) =>
+        ArtifactInventory.Create(_deliverables, entries, maximumPackageBytes: _maximumPackageBytes, maximumSbomBytes: _maximumSbomBytes);
 
     private async Task<OperationResult<ReleasePackageEntry>> BuildSinglePackageEntryAsync(
         string fullStaging,
         string[] allFiles,
         PackageDeliverableConfig pkgConfig,
-        HashSet<string> claimedFiles,
         CancellationToken cancellationToken)
     {
         List<string> matches = allFiles
-            .Where(path => MatchesPackage(Path.GetFileName(path), pkgConfig))
+            .Where(path => ArtifactInventory.MatchesPackage(Path.GetFileName(path), pkgConfig))
             .ToList();
 
         if (matches.Count == 0)
@@ -135,17 +137,11 @@ internal sealed class ReleasePackageManifestBuilder(
 
         string pkgFullPath = matches[0];
         string fileName = Path.GetFileName(pkgFullPath);
-        OperationResult<SafeRelativePath> safeName = SafeRelativePath.Parse(fileName);
-        if (!safeName.IsSuccess)
-        {
-            return OperationResult<ReleasePackageEntry>.FailFrom(safeName);
-        }
-
-        if (!claimedFiles.Add(fileName))
+        if (!ArtifactName.IsPortable(fileName))
         {
             return OperationResult<ReleasePackageEntry>.Fail(
                 DiagnosticCodes.PackageManifestInvalid,
-                $"Package file '{fileName}' was claimed by multiple deliverable declarations.");
+                $"Non-portable package filename for '{pkgConfig.Id}'.");
         }
 
         OperationResult<(Sha256Digest Digest, long SizeBytes)> pkgHash = await StreamingFileHasher.HashAndOptionallyStageAsync(
@@ -200,105 +196,9 @@ internal sealed class ReleasePackageManifestBuilder(
             fileName,
             pkgHash.Value.Digest.Value,
             pkgHash.Value.SizeBytes,
-            ResolveMediaType(pkgConfig.Format),
+            ArtifactInventory.MediaType(pkgConfig.Format),
             sbomFileName,
             sbomSha256,
             sbomSize));
     }
-
-    private OperationResult ValidateDeclaredPackages(IReadOnlyList<ReleasePackageEntry> packages)
-    {
-        Dictionary<string, PackageDeliverableConfig> expectedById =
-            _deliverables.Packages.ToDictionary(p => p.Id, StringComparer.Ordinal);
-        HashSet<string> seenIds = new(StringComparer.Ordinal);
-
-        foreach (ReleasePackageEntry entry in packages)
-        {
-            if (!expectedById.TryGetValue(entry.Id, out PackageDeliverableConfig? expected))
-            {
-                return OperationResult.Fail(DiagnosticCodes.PackageManifestInvalid, $"Undeclared package id '{entry.Id}' in release-packages.v1.json.");
-            }
-
-            if (!seenIds.Add(entry.Id))
-            {
-                return OperationResult.Fail(DiagnosticCodes.PackageManifestInvalid, $"Duplicate package id '{entry.Id}' in release-packages.v1.json.");
-            }
-
-            if (!SafeRelativePath.Parse(entry.FileName).IsSuccess || entry.FileName.Contains('/', StringComparison.Ordinal))
-            {
-                return OperationResult.Fail(DiagnosticCodes.ConfigPathInvalid, $"Invalid package filename '{entry.FileName}'.");
-            }
-
-            if (!Sha256Digest.Parse(entry.Sha256).IsSuccess || entry.SizeBytes < 0)
-            {
-                return OperationResult.Fail(DiagnosticCodes.PackageManifestInvalid, $"Invalid digest or size for package '{entry.Id}'.");
-            }
-
-            if (string.Equals(expected.Sbom, "cyclonedx-json", StringComparison.Ordinal)
-                && (string.IsNullOrEmpty(entry.SbomFileName)
-                    || !SafeRelativePath.Parse(entry.SbomFileName).IsSuccess
-                    || entry.SbomFileName.Contains('/', StringComparison.Ordinal)
-                    || !Sha256Digest.Parse(entry.SbomSha256).IsSuccess
-                    || entry.SbomSizeBytes is null or < 0))
-            {
-                return OperationResult.Fail(
-                    DiagnosticCodes.PackageManifestInvalid,
-                    $"Package '{entry.Id}' requires valid CycloneDX SBOM metadata in release-packages.v1.json.");
-            }
-        }
-
-        string? missing = expectedById.Keys.FirstOrDefault(id => !seenIds.Contains(id));
-        return missing is not null
-            ? OperationResult.Fail(DiagnosticCodes.PackageManifestInvalid, $"Configured package '{missing}' is missing from release-packages.v1.json.")
-            : OperationResult.Ok();
-    }
-
-    private static bool MatchesPackage(string fileName, PackageDeliverableConfig pkgConfig)
-    {
-        if (fileName.EndsWith(".cdx.json", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(pkgConfig.FilePattern))
-        {
-            return MatchesWildcard(fileName, pkgConfig.FilePattern);
-        }
-
-        string requiredSuffix = "." + pkgConfig.Format;
-        if (!fileName.EndsWith(requiredSuffix, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (string.Equals(pkgConfig.Rid, "any", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return fileName.Contains(pkgConfig.Rid, StringComparison.OrdinalIgnoreCase)
-            && fileName.Contains(pkgConfig.Surface, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool MatchesWildcard(string text, string pattern)
-    {
-        string regexPattern = @"\A" + Regex.Escape(pattern)
-            .Replace("\\*", ".*", StringComparison.Ordinal)
-            .Replace("\\?", ".", StringComparison.Ordinal) + @"\z";
-
-        return Regex.IsMatch(text, regexPattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    }
-
-    private static string ResolveMediaType(string format) =>
-        format.ToLowerInvariant() switch
-        {
-            "tar.gz" or "tgz" => "application/gzip",
-            "zip" => "application/zip",
-            "nupkg" => "application/zip",
-            "deb" => "application/vnd.debian.binary-package",
-            "rpm" => "application/x-rpm",
-            "pkg.tar.zst" => "application/zstd",
-            "apk" => "application/vnd.alpine.package",
-            _ => "application/octet-stream",
-        };
 }

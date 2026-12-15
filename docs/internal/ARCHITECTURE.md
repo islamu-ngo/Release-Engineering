@@ -86,6 +86,7 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 6. **`Sealing/`**:
    - `ReleaseImageManifestValidator` (`release-images.v1.json` for 0/1/N configured container images with immutable `@sha256:` digests across registries).
    - `ReleasePackageManifestBuilder` (`release-packages.v1.json` streaming hashes for binary archives, `nFPM` Linux packages, WASM bundles, `.nupkg`, and paired `Syft` CycloneDX SBOMs).
+     `ArtifactInventory` validates generated and imported entries against the same declarations, including format, media type, pattern, bounds and exact SBOM ownership. Rendering uses the validated ID order; sealing takes the same claims and checks bytes, never replacing an existing owner. Ownership ignores case; checksum lines use the original names in ordinal order.
    - `ReleaseArtifactSealer`: two-tier streaming single-read `TOCTOU`-free sealer (`ArrayPool<byte>` + `IncrementalHash` + `FileShare.Read` + atomic output staging):
      - Tier 1 (`Metadata`, <= 16 MiB) and Tier 2 (`BinaryPackage`, <= 1 GiB per file)
      - Emits lexicographically sorted LF-terminated `SHA256SUMS` and canonical `release-artifact-manifest.v1.json`, rejecting symlinks, non-NFC filenames, traversal, extra unsealed files, ceiling breaches, and output clobber.

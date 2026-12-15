@@ -306,4 +306,10 @@ contents:
       mode: 0755
 ```
 
-Every emitted package is hashed into `release-packages.v1.json` via `build-package-manifest`, paired with its offline `Syft` CycloneDX SBOM, sealed in a single streaming pass into `SHA256SUMS` via `seal-artifacts`, signed with Cosign, and attested with `actions/attest`.
+### Package filenames
+
+Use one flat name per asset, up to 255 ASCII characters including any SBOM suffix. Start with a letter or digit. Only letters, digits, `.`, `_`, `-` and `+` are allowed. No trailing dot, Windows device name, release metadata name, checksum or detached signature name is allowed. Names must be unique even ignoring case.
+
+The extension must match `format`. A case-sensitive `filePattern` (`*` or `?`) narrows that match. Without a pattern, the name must contain both surface and RID unless the RID is `any`. Use nonempty packages. For `cyclonedx-json`, supply a nonempty `<exact-package-filename>.cdx.json`; for `none`, omit all SBOM fields and files.
+
+`build-package-manifest` records package and configured SBOM hashes in `release-packages.v1.json`. `seal-artifacts` checks them while streaming into the sealed set. The caller signs `SHA256SUMS` with Cosign and attests with `actions/attest`.
