@@ -27,7 +27,7 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `policy.cliffConfigPath` | No | Safe relative path or `null` | Optional custom `cliff.toml` override; defaults to dynamic synthesis from the bundled neutral 3-persona template. |
 | `deliverables.images` | No | List of lowercase IDs (`[a-z0-9][a-z0-9-]*`) | Container image identifiers validated in `release-images.v1.json` (e.g., `[api, blazor, standalone, migration]`). Leave `[]` for non-container repositories. |
 | `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |
-| `contracts.differs` | No | List of differ entries | Ordered contract differs executed by `diff-contracts` and `prepare`. Allowed `kind` values: `oasdiff`, `configuration`, `json-schemas`, `ef-migrations`, `definition-store`. Each entry accepts `kind`, optional `paths` (list), `path`, `root`, and `baselineArchiveFile`. |
+| `contracts.differs` | No | List of mappings | Configure each `kind` once. `oasdiff` requires `path` or nonempty `paths` for committed specs. `configuration` uses those fields or defaults to `.env.example`. `json-schemas` accepts files or a `root` for recursive JSON discovery. `ef-migrations` accepts a migration search `root` or paths to directories. `definition-store` requires a single `root`. |
 | `changelog.publicPage` | Yes | Safe relative path | Entries-only public changelog ledger containing bounded `<!-- BEGIN GENERATED RELEASES -->` ... `<!-- END GENERATED RELEASES -->` markers. |
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
@@ -116,8 +116,7 @@ deliverables:
 contracts:
   differs:
     - kind: oasdiff
-      path: artifacts/openapi/current.json
-      baselineArchiveFile: openapi-baseline.json
+      path: docs/openapi/v1.json
     - kind: configuration
       path: .env.example
     - kind: ef-migrations
@@ -254,6 +253,8 @@ embargoKeywords:
 - `prepare` checks maintainer summaries, fragment headings and prose, and every impact category, disposition, detail and reference. Guidance from `release.yaml` and change fragments is normalized once for both required categories and rendering. Restricted text in public JSON or final Markdown, including text added by a custom template, rejects preparation before any public file is written. Correct the source rather than editing the generated notes.
 
 ### Choosing the release range for `prepare`
+
+Comparisons read committed Git objects, not generated staging files or an archived baseline. Do not mix `path`, `paths` and `root`. A required target must exist in at least one selected revision; an empty required root, unreadable revision or unsupported setting stops preparation.
 
 `create-change` and `prepare` both require `--version` and use `eng/release/inputs/<version>` by default. Use the same `--release-dir` for both if overriding this location. Neither `create-change` nor `preflight-commit` accepts `--target`; `preflight-range` still requires its comparison target.
 

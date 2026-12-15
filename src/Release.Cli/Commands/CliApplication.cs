@@ -35,7 +35,7 @@ internal sealed class CliApplication
             new JsonSchemaContractDiffer(gitObjectReader),
             new EfMigrationContractDiffer(gitObjectReader),
             new DefinitionStoreContractDiffer(gitObjectReader),
-        ]);
+        ], gitObjectReader);
         GitCliffRenderer cliffRenderer = new(toolchainStore, processRunner);
         GitTagSignatureVerifier tagVerifier = new(processRunner, gitValidator);
         SshBlobSignatureVerifier blobVerifier = new(processRunner);

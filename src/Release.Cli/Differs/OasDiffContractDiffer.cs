@@ -12,7 +12,6 @@ internal sealed class OasDiffContractDiffer(
     IProcessRunner processRunner,
     IGitObjectReader gitObjectReader) : IContractDiffer
 {
-    private const int ExitCodeInvalidUsage = 101;
     private const int ExitCodeSpecParseFailure = 102;
 
     private readonly IToolchainStore _toolchainStore = toolchainStore;
@@ -175,7 +174,7 @@ internal sealed class OasDiffContractDiffer(
                     $"oasdiff failed to parse OpenAPI specification '{specPath.Value}' (exit 102): {process.StandardError.Trim()}");
             }
 
-            if (process.ExitCode == ExitCodeInvalidUsage || process.ExitCode != 0)
+            if (process.ExitCode != 0)
             {
                 return OperationResult<IReadOnlyList<ContractDiffEntry>>.Fail(
                     DiagnosticCodes.OasDiffExecutionFailed,

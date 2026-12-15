@@ -154,7 +154,7 @@ internal sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObje
         return roots.Distinct(StringComparer.Ordinal).ToList();
     }
 
-    private static bool IsMigrationSourceFile(SafeRelativePath path)
+    internal static bool IsMigrationSourceFile(SafeRelativePath path)
     {
         string fileName = Path.GetFileName(path.Value);
         if (fileName.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase)

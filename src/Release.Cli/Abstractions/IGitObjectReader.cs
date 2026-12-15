@@ -4,6 +4,8 @@ namespace Release.Cli.Abstractions;
 
 internal interface IGitObjectReader
 {
+    Task<OperationResult> RequireCommitAsync(string repositoryRoot, GitOid commitOid, CancellationToken cancellationToken);
+
     Task<OperationResult<string>> ReadBlobTextAsync(
         string repositoryRoot,
         GitOid commitOid,

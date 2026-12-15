@@ -135,7 +135,7 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
         return OperationResult.Ok();
     }
 
-    private static HashSet<string> ExtractStoreKeys(string storeRoot, IReadOnlyList<SafeRelativePath> files)
+    internal static HashSet<string> ExtractStoreKeys(string storeRoot, IReadOnlyList<SafeRelativePath> files)
     {
         HashSet<string> keys = new(StringComparer.Ordinal);
         string prefix = storeRoot.TrimEnd('/') + "/";

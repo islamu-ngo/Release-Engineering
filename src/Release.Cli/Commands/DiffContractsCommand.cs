@@ -50,7 +50,7 @@ internal sealed class DiffContractsCommand(
 
             GitOid? baseOid = null;
             string? rawBase = parseResult.GetValue(baseOption);
-            if (!string.IsNullOrWhiteSpace(rawBase))
+            if (rawBase is not null)
             {
                 OperationResult<GitOid> parsedBase = GitOid.Parse(rawBase);
                 if (!parsedBase.IsSuccess)

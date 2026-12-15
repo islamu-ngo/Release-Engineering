@@ -10,6 +10,27 @@ namespace Release.Cli.Tests.Configuration;
 
 public sealed class ReleaseConfigLoaderTests
 {
+    [Test]
+    [Arguments("oasdiff")]
+    [Arguments("kind: oasdiff")]
+    [Arguments("kind: oasdiff\n      path: spec.json\n      baselineArchiveFile: old.json")]
+    [Arguments("kind: json-schemas\n      root: schema\n      path: other.json")]
+    [Arguments("kind: definition-store\n      path: definitions")]
+    [Arguments("kind: configuration\n      root: config")]
+    [Arguments("kind: ef-migrations")]
+    [Arguments("kind: configuration\n      paths: []")]
+    [Arguments("kind: configuration\n    - kind: configuration")]
+    public async Task DifferPlan_RejectsInertOrAmbiguousSettings(string entry)
+    {
+        var runner = new Release.Cli.Toolchain.ProcessRunner();
+        var source = await runner.RunAsync(new Release.Cli.Abstractions.ProcessExecutionRequest(
+            "git", ["rev-parse", "--show-toplevel"], AppContext.BaseDirectory));
+        string config = await File.ReadAllTextAsync(Path.Combine(source.Value!.StandardOut.Trim(), "eng/release/release.config.yaml"));
+        var result = new ReleaseConfigLoader().Parse(config.Replace("differs: []", $"differs:\n    - {entry}", StringComparison.Ordinal));
+        await Assert.That(result.IsSuccess).IsFalse();
+        await Assert.That(result.DiagnosticCode is "config_differ_invalid" or "config_unknown_key").IsTrue();
+    }
+
     private readonly ReleaseConfigLoader _loader = new();
 
     [Test]

@@ -70,7 +70,6 @@ internal sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024
         "paths",
         "path",
         "root",
-        "baselineArchiveFile",
     ];
 
     private static readonly HashSet<string> ChangelogKeys =
@@ -527,6 +526,11 @@ internal sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024
                     return OperationResult<ContractsConfig>.Fail(differResult.DiagnosticCode!, differResult.Message!);
                 }
 
+                if (differs.Any(existing => existing.Kind == differResult.Value!.Kind))
+                {
+                    return OperationResult<ContractsConfig>.Fail(DiagnosticCodes.ConfigDifferInvalid, "Specify each differ kind only once.");
+                }
+
                 differs.Add(differResult.Value!);
             }
         }
@@ -536,19 +540,9 @@ internal sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024
 
     private static OperationResult<ContractDifferConfig> ParseDifferEntry(IStrictYamlNode item)
     {
-        if (item is StrictYamlScalar { IsNullLiteral: false, Value: { Length: > 0 } bareKind })
-        {
-            if (!AllowedDifferKinds.Contains(bareKind))
-            {
-                return OperationResult<ContractDifferConfig>.Fail("config_differ_invalid", $"Unknown contract differ kind '{bareKind}'.");
-            }
-
-            return OperationResult<ContractDifferConfig>.Ok(new ContractDifferConfig(bareKind, []));
-        }
-
         if (item is not StrictYamlMapping map)
         {
-            return OperationResult<ContractDifferConfig>.Fail("config_invalid_type", "Each contracts.differs entry must be a string or mapping.");
+            return OperationResult<ContractDifferConfig>.Fail(DiagnosticCodes.ConfigDifferInvalid, "Each contracts.differs entry must be a mapping.");
         }
 
         OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(map, "contracts.differs[]", DifferKeys);
@@ -603,17 +597,32 @@ internal sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024
             return OperationResult<ContractDifferConfig>.Fail(rootPath.DiagnosticCode!, rootPath.Message!);
         }
 
-        OperationResult<SafeRelativePath?> baselineArchiveFile = ParseOptionalRelativePath(map, "baselineArchiveFile", "contracts.differs[]");
-        if (!baselineArchiveFile.IsSuccess)
+        bool hasRoot = rootPath.Value.HasValue;
+        bool hasPaths = paths.Count > 0;
+        bool validShape = kind.Value switch
         {
-            return OperationResult<ContractDifferConfig>.Fail(baselineArchiveFile.DiagnosticCode!, baselineArchiveFile.Message!);
+            "configuration" => !hasRoot,
+            "oasdiff" => hasPaths && !hasRoot,
+            "definition-store" => hasRoot && !hasPaths,
+            "ef-migrations" or "json-schemas" => hasRoot != hasPaths,
+            _ => false,
+        };
+        if (!validShape || paths.Distinct().Count() != paths.Count
+            || map.Entries.ContainsKey("root") != hasRoot
+            || map.Entries.ContainsKey("path") != singlePath.Value.HasValue
+            || map.Entries.ContainsKey("paths") != (rawPaths.Value.Count > 0)
+            || (singlePath.Value.HasValue && rawPaths.Value.Count > 0))
+        {
+            return OperationResult<ContractDifferConfig>.Fail(
+                DiagnosticCodes.ConfigDifferInvalid, $"Invalid or ambiguous targets for '{kind.Value}'.");
         }
 
-        return OperationResult<ContractDifferConfig>.Ok(new ContractDifferConfig(
-            kind.Value!,
-            paths,
-            rootPath.Value,
-            baselineArchiveFile.Value));
+        if (kind.Value == "configuration" && !hasPaths)
+        {
+            paths.Add(new SafeRelativePath(".env.example"));
+        }
+
+        return OperationResult<ContractDifferConfig>.Ok(new ContractDifferConfig(kind.Value!, paths, rootPath.Value));
     }
 
     private static OperationResult<ChangelogConfig> ParseChangelog(StrictYamlMapping root)

@@ -7,6 +7,11 @@ internal sealed class InMemoryGitObjectReader : IGitObjectReader
 {
     private readonly Dictionary<(string Commit, string Path), string> _blobs = new();
 
+    public Task<OperationResult> RequireCommitAsync(string repositoryRoot, GitOid commitOid, CancellationToken cancellationToken) =>
+        Task.FromResult(_blobs.Keys.Any(key => key.Commit == commitOid.Value)
+            ? OperationResult.Ok()
+            : OperationResult.Fail(DiagnosticCodes.ContractDiffFailed, "Unknown fixture revision."));
+
     public void AddFile(GitOid commitOid, string relativePath, string content)
     {
         _blobs[(commitOid.Value, relativePath)] = content;

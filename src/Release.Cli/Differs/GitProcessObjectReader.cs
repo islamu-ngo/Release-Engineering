@@ -7,6 +7,20 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
 {
     private readonly IProcessRunner _processRunner = processRunner;
 
+    public async Task<OperationResult> RequireCommitAsync(string repositoryRoot, GitOid commitOid, CancellationToken cancellationToken)
+    {
+        var result = await _processRunner.RunAsync(new ProcessExecutionRequest(
+            "git", ["-C", repositoryRoot, "cat-file", "-t", commitOid.Value], Timeout: TimeSpan.FromSeconds(15)), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return result.ToNonGeneric();
+        }
+
+        return result.Value!.ExitCode == 0 && result.Value.StandardOut.Trim() == "commit"
+            ? OperationResult.Ok()
+            : OperationResult.Fail(DiagnosticCodes.ContractDiffFailed, $"Expected a readable Git commit at {commitOid.ShortValue}.");
+    }
+
     public async Task<OperationResult<string>> ReadBlobTextAsync(
         string repositoryRoot,
         GitOid commitOid,
@@ -16,7 +30,7 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
         OperationResult<ProcessExecutionResult> result = await _processRunner.RunAsync(
             new ProcessExecutionRequest(
                 FileName: "git",
-                Arguments: ["-C", repositoryRoot, "cat-file", "-p", $"{commitOid.Value}:{path.Value}"],
+                Arguments: ["-C", repositoryRoot, "cat-file", "blob", $"{commitOid.Value}:{path.Value}"],
                 Timeout: TimeSpan.FromSeconds(30)),
             cancellationToken);
 
@@ -41,11 +55,11 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
         string? pathPrefix = null,
         CancellationToken cancellationToken = default)
     {
-        List<string> args = ["-C", repositoryRoot, "ls-tree", "-r", "--name-only", commitOid.Value];
+        List<string> args = ["-C", repositoryRoot, "--literal-pathspecs", "ls-tree", "-rz", "--name-only", commitOid.Value];
         if (!string.IsNullOrWhiteSpace(pathPrefix))
         {
             args.Add("--");
-            args.Add(pathPrefix);
+            args.Add(pathPrefix.TrimEnd('/') + "/");
         }
 
         OperationResult<ProcessExecutionResult> result = await _processRunner.RunAsync(
@@ -65,11 +79,10 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
         }
 
         List<SafeRelativePath> files = [];
-        string[] lines = result.Value.StandardOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] lines = result.Value.StandardOut.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         foreach (string rawLine in lines)
         {
-            string trimmed = rawLine.TrimEnd('\r');
-            OperationResult<SafeRelativePath> parsed = SafeRelativePath.Parse(trimmed);
+            OperationResult<SafeRelativePath> parsed = SafeRelativePath.Parse(rawLine);
             if (!parsed.IsSuccess)
             {
                 return OperationResult<IReadOnlyList<SafeRelativePath>>.FailFrom(parsed);
@@ -91,7 +104,7 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
         OperationResult<ProcessExecutionResult> result = await _processRunner.RunAsync(
             new ProcessExecutionRequest(
                 FileName: "git",
-                Arguments: ["-C", repositoryRoot, "cat-file", "-e", $"{commitOid.Value}:{path.Value}"],
+                Arguments: ["-C", repositoryRoot, "--literal-pathspecs", "ls-tree", "-z", commitOid.Value, "--", path.Value],
                 Timeout: TimeSpan.FromSeconds(15)),
             cancellationToken);
 
@@ -100,6 +113,18 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
             return OperationResult<bool>.FailFrom(result);
         }
 
-        return OperationResult<bool>.Ok(result.Value!.ExitCode == 0);
+        ProcessExecutionResult listing = result.Value!;
+        if (listing.ExitCode == 0 && listing.StandardOut.Length == 0)
+        {
+            return OperationResult<bool>.Ok(false);
+        }
+
+        if (listing.ExitCode != 0 || !listing.StandardOut.StartsWith("100", StringComparison.Ordinal)
+            || !listing.StandardOut.EndsWith($"\t{path.Value}\0", StringComparison.Ordinal))
+        {
+            return OperationResult<bool>.Fail(DiagnosticCodes.ContractDiffFailed, $"Expected a regular file at {commitOid.ShortValue}:{path.Value}.");
+        }
+
+        return OperationResult<bool>.Ok(true);
     }
 }

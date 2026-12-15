@@ -19,7 +19,8 @@ public sealed class ContractDiffPipelineTests
     public async Task RunAsync_WhenInitialReleaseWithNullBaseOid_EmitsInitialReleaseBaselineAndSkipsDiffingAsync()
     {
         InMemoryGitObjectReader reader = new();
-        ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)]);
+        reader.AddFile(HeadOid, ".env.example", "PORT=8080\n");
+        ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)], reader);
         ContractsConfig config = new([new ContractDifferConfig("configuration", [new SafeRelativePath(".env.example")])]);
 
         OperationResult<ContractDiffDocument> result = await pipeline.RunAsync(
@@ -48,7 +49,7 @@ public sealed class ContractDiffPipelineTests
         ContractDiffPipeline pipeline = new([
             new ConfigurationContractDiffer(reader),
             new EfMigrationContractDiffer(reader),
-        ]);
+        ], reader);
 
         ContractsConfig config = new([
             new ContractDifferConfig("ef-migrations", [], Root: new SafeRelativePath("migrations")),
