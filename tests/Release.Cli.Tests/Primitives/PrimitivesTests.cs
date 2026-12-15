@@ -10,6 +10,25 @@ namespace Release.Cli.Tests.Primitives;
 public sealed class PrimitivesTests
 {
     [Test]
+    public async Task NumericPrerelease_ShuffledWideIdentifiersKeepTotalPrecedenceWithoutSplittingIntoStrings()
+    {
+        string wide = new('9', 256);
+        string wider = "1" + new string('0', 256);
+        string[] ordered = ["1.0.0-rc", "1.0.0-rc.2", "1.0.0-rc.10", $"1.0.0-rc.{wide}",
+            $"1.0.0-rc.{wider}", "1.0.0-rc.a", "1.0.0"];
+        SemVerVersion[] shuffled = [.. ordered.Reverse().Select(text => SemVerVersion.Parse(text).Value)];
+        Array.Sort(shuffled);
+        await Assert.That(shuffled.Select(version => version.Value).SequenceEqual(ordered)).IsTrue();
+        await Assert.That(SemVerVersion.Parse("1.0.0-rc.00").IsSuccess).IsFalse();
+
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        int comparison = shuffled[3].CompareTo(shuffled[4]);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        await Assert.That(comparison).IsLessThan(0);
+        await Assert.That(allocated).IsEqualTo(0L);
+    }
+
+    [Test]
     public async Task Identity_RejectsDefaultsAndBuildMetadataMismatch()
     {
         var version = SemVerVersion.Parse("1.2.3+one").Value;

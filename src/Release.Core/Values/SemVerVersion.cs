@@ -140,41 +140,50 @@ public readonly partial record struct SemVerVersion : IComparable<SemVerVersion>
 
     private static int ComparePreReleaseIdentifiers(string left, string right)
     {
-        string[] leftParts = left.Split('.');
-        string[] rightParts = right.Split('.');
-        int count = Math.Min(leftParts.Length, rightParts.Length);
-
-        for (int i = 0; i < count; i++)
+        ReadOnlySpan<char> leftText = left;
+        ReadOnlySpan<char> rightText = right;
+        var leftParts = leftText.Split('.');
+        var rightParts = rightText.Split('.');
+        while (leftParts.MoveNext())
         {
-            string l = leftParts[i];
-            string r = rightParts[i];
-            if (string.Equals(l, r, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            bool lNumeric = l.All(char.IsAsciiDigit);
-            bool rNumeric = r.All(char.IsAsciiDigit);
-
-            if (lNumeric && rNumeric)
-            {
-                return l.Length == r.Length ? string.CompareOrdinal(l, r) : l.Length.CompareTo(r.Length);
-            }
-
-            if (lNumeric)
-            {
-                return -1;
-            }
-
-            if (rNumeric)
+            if (!rightParts.MoveNext())
             {
                 return 1;
             }
 
-            return string.CompareOrdinal(l, r);
+            var leftPart = leftText[leftParts.Current];
+            var rightPart = rightText[rightParts.Current];
+            if (leftPart.SequenceEqual(rightPart))
+            {
+                continue;
+            }
+
+            bool leftNumeric = IsNumericIdentifier(leftPart);
+            bool rightNumeric = IsNumericIdentifier(rightPart);
+            if (leftNumeric != rightNumeric)
+            {
+                return leftNumeric ? -1 : 1;
+            }
+
+            return leftNumeric && leftPart.Length != rightPart.Length
+                ? leftPart.Length.CompareTo(rightPart.Length)
+                : leftPart.SequenceCompareTo(rightPart);
         }
 
-        return leftParts.Length.CompareTo(rightParts.Length);
+        return rightParts.MoveNext() ? -1 : 0;
+    }
+
+    private static bool IsNumericIdentifier(ReadOnlySpan<char> identifier)
+    {
+        foreach (char character in identifier)
+        {
+            if (!char.IsAsciiDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     [GeneratedRegex(

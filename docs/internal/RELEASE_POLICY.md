@@ -6,6 +6,8 @@ Governs how **`islamu-ngo/Release-Engineering`** versions, publishes, and rolls 
 
 ## 1. Versioning Strategy (SemVer 2.0 + `MinVer`)
 
+Compare numeric prerelease identifiers by digit count and then ordinal digits, without integer conversion. Numeric identifiers cannot contain leading zeros. Build metadata never changes precedence, but the version and tag must identify exactly the same build.
+
 A breaking comparison is sufficient to trigger version and required-impact checks, even with no breaking commit. For example, narrowing a string to `enum: ["prod"]` after `v1.1.0` excludes `"dev"`: `1.1.1` fails. Propose `2.0.0` and provide every category configured in `requiredBreakingImpacts`. A widening alone does not require that bump. The release context reports breaking findings without inventing breaking commits.
 
 - Versions are derived deterministically from offline-signed annotated Git tags (`vMAJOR.MINOR.PATCH`, optional `-rc.N` / `-alpha.N`) via **`MinVer`** (`MinVerTagPrefix=v`).

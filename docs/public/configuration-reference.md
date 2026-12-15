@@ -214,6 +214,8 @@ engineeringScopes:
 
 ## 3. `eng/release/policy/release-policy.yaml`
 
+Prerelease ordering is numeric even for identifiers wider than a machine integer: `1.0.0-rc.10` follows `1.0.0-rc.2`. Build metadata does not change precedence. For sealing and verification, `--version 1.0.0+one` still requires the exact tag `v1.0.0+one`.
+
 Governs Conventional Commit types, breaking-change rules, skip trailers, message byte limits, and embargo keyword rejection:
 
 ```yaml
