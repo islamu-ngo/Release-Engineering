@@ -10,6 +10,11 @@ public sealed class RequiredGateTests
     private const string Job = "build-and-test";
     private const string Suite = "Run full TUnit test suite";
     private const string Ledger = "Check publication ledger";
+    private const string Consumer = "Verify packed consumer";
+    private const string BuildHost = "Build release automation";
+    private const string HostCommand = "dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal";
+    private const string ConsumerCommand =
+        "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke \"$RUNNER_TEMP\"/nupkg/ISLAMU.Release.*.nupkg";
     private const string TestCommand =
         "set -euo pipefail\ndotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build";
     private const string CheckCommand =
@@ -32,6 +37,7 @@ public sealed class RequiredGateTests
     [Arguments("tolerate-step", Ledger)]
     [Arguments("write-ledger", Ledger)]
     [Arguments("wrong-project", Suite)]
+    [Arguments("remove-consumer", Consumer)]
     public async Task Ci_WhenGateIsWeakened_IdentifiesLostObligationAsync(string mutation, string expected)
     {
         YamlMappingNode workflow = ReadWorkflow();
@@ -71,6 +77,9 @@ public sealed class RequiredGateTests
             case "wrong-project":
                 FindStep(steps, Suite).Children["run"] = TestCommand.Replace("Release.Cli.Tests.csproj", "Other.csproj", StringComparison.Ordinal);
                 break;
+            case "remove-consumer":
+                steps.Children.Remove(FindStep(steps, Consumer));
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(mutation));
         }
@@ -101,7 +110,10 @@ public sealed class RequiredGateTests
             return Job;
         }
 
-        foreach ((string name, string command) in new[] { (Suite, TestCommand), (Ledger, CheckCommand) })
+        foreach ((string name, string command) in new[]
+        {
+            (Suite, TestCommand), (Ledger, CheckCommand), (BuildHost, HostCommand), (Consumer, ConsumerCommand),
+        })
         {
             if (!steps.Children.OfType<YamlMappingNode>().Any(step =>
                     Named(step, name) && IsRequired(step)

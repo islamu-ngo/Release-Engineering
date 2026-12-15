@@ -46,6 +46,7 @@ public sealed class RehearsalConsumerTests
                 });
 
             ProcessExecutionResult positive = await RunAsync(smoke);
+            await Assert.That(positive.StandardOut).Contains("resources_ok embedded_lock=verified default_template=rendered usage_exit=64");
             await Assert.That(positive.StandardOut).Contains($"consumer_ok sdk={sdk} id=ISLAMU.Release version={version} sha256={digest} tool={version}");
             File.Delete(package);
             ProcessExecutionResult rejected = await RunAsync(smoke, expectedExit: 1);

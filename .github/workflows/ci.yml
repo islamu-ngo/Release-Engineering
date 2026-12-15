@@ -47,6 +47,10 @@ jobs:
           dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity minimal
           dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity minimal
 
+      - name: Build release automation
+        shell: bash
+        run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+
       - name: Provision SHA-256-verified OSS tools (git-cliff, oasdiff)
         shell: bash
         run: |
@@ -87,21 +91,13 @@ jobs:
           set -euo pipefail
           dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
 
-      - name: Smoke test anonymous NuGet .NET Tool pack and local restore
+      - name: Pack consumer candidate
         shell: bash
-        run: |
-          set -euo pipefail
-          SMOKE_DIR="$(mktemp -d)"
-          trap 'rm -rf "$SMOKE_DIR"' EXIT
-          dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$SMOKE_DIR/nupkg" --verbosity minimal
-          mkdir -p "$SMOKE_DIR/tool"
-          (
-            cd "$SMOKE_DIR/tool"
-            dotnet new tool-manifest --output . >/dev/null
-            dotnet tool install ISLAMU.Release --prerelease --add-source "$SMOKE_DIR/nupkg"
-            dotnet tool run islamu-release -- --version
-            dotnet tool run islamu-release -- --help >/dev/null
-          )
+        run: dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$RUNNER_TEMP/nupkg" --verbosity minimal
+
+      - name: Verify packed consumer
+        shell: bash
+        run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$RUNNER_TEMP"/nupkg/ISLAMU.Release.*.nupkg
 
       - name: Smoke test trimmed self-contained single-file linux-x64 binary
         shell: bash
@@ -124,3 +120,4 @@ jobs:
           printf 'feat(cli): verify trimmed single-file binary\n' > "$SMOKE_DIR/commit.msg"
           "$SMOKE_DIR/singlefile/Release.Cli" preflight-commit "$SMOKE_DIR/commit.msg"
           "$SMOKE_DIR/singlefile/Release.Cli" verify-tools --tools git-cliff,oasdiff
+          dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- binary-smoke "$SMOKE_DIR/singlefile/Release.Cli"

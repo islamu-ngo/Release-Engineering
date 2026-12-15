@@ -27,8 +27,11 @@ internal static class Program
                 case ["consumer-smoke", var package]:
                     await ConsumerSmoke.RunAsync(root, workspace.Path, Path.GetFullPath(package));
                     break;
+                case ["binary-smoke", var binary]:
+                    await ConsumerSmoke.RunBinaryAsync(root, workspace.Path, Path.GetFullPath(binary));
+                    break;
                 default:
-                    await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE");
+                    await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY");
                     return 64;
             }
 

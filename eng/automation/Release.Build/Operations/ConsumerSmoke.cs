@@ -67,7 +67,78 @@ internal static partial class ConsumerSmoke
             throw new InvalidDataException("Invoked tool version differs from the package manifest.");
         }
 
+        await ExerciseResourcesAsync(root, consumer, process, ["dotnet", "tool", "run", "islamu-release", "--"]);
         Console.WriteLine($"consumer_ok sdk={sdk} id=ISLAMU.Release version={version} sha256={digest} tool={identity}");
+    }
+
+    public static async Task RunBinaryAsync(string root, string scratch, string binary)
+    {
+        BuildProcess process = new(scratch, new Dictionary<string, string?>());
+        await ExerciseResourcesAsync(root, scratch, process, [binary]);
+    }
+
+    private static async Task ExerciseResourcesAsync(string root, string directory, BuildProcess process, string[] command)
+    {
+        string release = Directory.CreateDirectory(Path.Combine(directory, "eng", "release")).FullName;
+        foreach (string file in new[] { "release-policy.yaml", "scope-registry.yaml" })
+        {
+            File.Copy(Path.Combine(root, "eng", "release", "policy", file), Path.Combine(release, file));
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(release, "release.config.yaml"), """
+            schemaVersion: 1
+            repository:
+              slug: islamu-ngo/sample-smoke
+              displayName: Sample Smoke
+              defaultBranch: main
+              publicationBase: https://github.com/islamu-ngo/sample-smoke/blob/
+            trust:
+              allowedSignersPath: eng/release/trust/allowed-signers
+              checksumNamespace: islamu.sample-smoke.release-checksums
+            policy:
+              releasePolicyPath: eng/release/release-policy.yaml
+              scopeRegistryPath: eng/release/scope-registry.yaml
+            deliverables:
+              images: []
+              packages: []
+            contracts:
+              differs: []
+            changelog:
+              publicPage: docs/public/changelog/README.md
+              manifestPath: docs/public/changelog/publication-manifest.v1.json
+              archiveRoot: docs/internal/releases
+            """);
+
+        await process.RunAsync("git", ["init", "--quiet"]);
+        await CommitAsync("chore(build): initialize sample");
+        string baseline = await process.RunAsync("git", ["rev-parse", "HEAD"]);
+        await CommitAsync("fix(cli): restore local notes");
+        await File.WriteAllTextAsync(Path.Combine(release, "release.yaml"), $"""
+            schemaVersion: 1
+            version: 0.1.0
+            releaseDate: 2026-12-15
+            previousPublishedTag: null
+            baseCommitOid: {baseline}
+            """);
+        await File.WriteAllTextAsync(Path.Combine(release, "summary.md"), "External consumer proof");
+        string[] prefix = command[1..];
+        await process.RunAsync(command[0], [.. prefix, "--help"]);
+        await process.RunAsync(command[0], [.. prefix, "verify-tools", "--tools", "git-cliff,oasdiff"]);
+        await process.RunAsync(command[0], [.. prefix, "prepare", "--version", "0.1.0", "--release-dir", release,
+            "--dry-run", "--output-dir", "prepared"]);
+        string notes = await File.ReadAllTextAsync(Path.Combine(directory, "prepared", "release-notes.md"));
+        if (!notes.Contains("External consumer proof", StringComparison.Ordinal)
+            || !notes.Contains("restore local notes", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("Default template did not render the synthetic release.");
+        }
+
+        await process.RunAsync(command[0], [.. prefix, "verify-tools", "--invalid-smoke-option"], expectedExit: 64);
+        Console.WriteLine("resources_ok embedded_lock=verified default_template=rendered usage_exit=64");
+
+        Task<string> CommitAsync(string message) => process.RunAsync("git",
+            ["-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "-c", "commit.gpgSign=false",
+                "commit", "--allow-empty", "--message", message]);
     }
 
     private static string ReadVersion(string path)

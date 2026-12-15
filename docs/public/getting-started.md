@@ -47,6 +47,8 @@ dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration R
 dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke /path/to/ISLAMU.Release.0.1.0.nupkg
 ```
 
+Provision `git-cliff` and `oasdiff` with the built CLI's `ensure-tools --tools git-cliff,oasdiff` before the smoke test. Both `consumer-smoke` and `binary-smoke /absolute/path/to/Release.Cli` run in a temporary Git repository, verify cached tools against embedded pins, render release notes with the bundled template and check that an invalid option returns 64. Neither publishes anything.
+
 ### Option B: Non-`.NET` ISLAMU Repositories (Docs, Static Sites, or Future Non-`.NET` Tools)
 
 The release workflow packages self-contained binaries for Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`). [Verify the archive](verification-and-trust.md) before extracting it. For Linux CI, pin the extracted executable's SHA-256 independently and pass `cli-mode: standalone`, `cli-path` and `cli-sha256` to preflight and preparation. The actions never fall back to an arbitrary executable on `PATH`.
