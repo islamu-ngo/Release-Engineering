@@ -6,6 +6,27 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-15 Europe/Brussels] — Verify archived bytes from the Git index
+
+**Context**: An operator needs to verify the complete countersigned bundle from a different checkout.
+
+**Symptom / Observation**: Ordinary staging omitted `Sample.0.1.0.nupkg`. After restoring package inclusion alone, `release-context.v1.json` shrank from 4 to 3 bytes and `release-notes.md` from 22 to 19. Both SHA-256 digests changed.
+
+**Root Cause**: `.gitignore:89` overrode the earlier archive inclusion. The global LF attributes also normalized text after sealing. Checking the original directory concealed both problems.
+
+**Resolution**: Exempt only flat archived tool packages and disable conversion under the archive root. Run `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter "/*/*/*ArchiveRoundTripTests/*"` after building. Test the 100 MiB Git budget separately from historical verification.
+
+**Why This Matters for Future Work**: A working directory is not evidence that a different checkout can recover every signed byte.
+
+**References**:
+- `tests/Release.Cli.Tests/Trust/ArchiveRoundTripTests.cs`
+- `docs/internal/RELEASE_RUNBOOK.md`
+
+**Promotion Consideration**:
+- [x] Stays in journal only; operational guidance is in the runbook.
+
+---
+
 [2026-12-15 Europe/Brussels] — Match both workflow linters to GitHub self references
 
 **Context**: The reusable gate and caller-owned signing jobs need same-commit references without floating branches.

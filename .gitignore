@@ -88,6 +88,8 @@ ScaffoldingReadMe.txt
 
 *.nupkg
 *.snupkg
+# The flat, versioned archive must contain the actual sealed tool package.
+!/docs/internal/releases/*/*.nupkg
 **/[Pp]ackages/*
 !**/[Pp]ackages/build/
 *.nuget.props

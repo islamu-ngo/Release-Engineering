@@ -19,6 +19,9 @@ internal sealed class ReleaseArtifactSealer(
     public const string ImageManifestFileName = "release-images.v1.json";
     public const string PackageManifestFileName = "release-packages.v1.json";
 
+    // Ordinary Git storage constrains new releases, not verification of existing archives.
+    private const long MaximumArchiveMemberBytes = 100L * 1024 * 1024;
+
     private static readonly string[] CoreRequiredMetadataFiles =
     [
         "contract-diff.v1.json",
@@ -115,6 +118,14 @@ internal sealed class ReleaseArtifactSealer(
             .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
         byte[] manifestBytes = new UTF8Encoding(false).GetBytes(manifestJson);
         Sha256Digest manifestDigest = Sha256Digest.Compute(manifestBytes);
+        string sha256Sums = BuildCanonicalSha256Sums(sealedEntries, manifestDigest);
+        byte[] sha256SumsBytes = Encoding.UTF8.GetBytes(sha256Sums);
+        if (manifestBytes.Length > MaximumArchiveMemberBytes || sha256SumsBytes.Length > MaximumArchiveMemberBytes)
+        {
+            return OperationResult<SealedReleaseOutcome>.Fail(
+                DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                $"Generated manifest or checksums exceed the Git archive limit of {MaximumArchiveMemberBytes} bytes.");
+        }
 
         string manifestPath = Path.Combine(fullOutput, ArtifactManifestFileName);
         OperationResult writeManifest = await PathSafety.WriteFileAtomicallyAsync(
@@ -124,8 +135,6 @@ internal sealed class ReleaseArtifactSealer(
             return OperationResult<SealedReleaseOutcome>.FailFrom(writeManifest);
         }
 
-        string sha256Sums = BuildCanonicalSha256Sums(sealedEntries, manifestDigest);
-        byte[] sha256SumsBytes = new UTF8Encoding(false).GetBytes(sha256Sums);
         string sha256SumsPath = Path.Combine(fullOutput, Sha256SumsFileName);
         OperationResult writeSums = await PathSafety.WriteFileAtomicallyAsync(
             sha256SumsPath, sha256SumsBytes, overwrite: false, cancellationToken);
@@ -352,14 +361,14 @@ internal sealed class ReleaseArtifactSealer(
 
         string sourcePath = Path.Combine(fullStaging, descriptor.FileName);
         string? destPath = copyToSeparateOutput ? Path.Combine(fullOutput, descriptor.FileName) : null;
-        long maxBytes = descriptor.Tier == ArtifactTier.Binary ? _maximumBinaryFileBytes : _maximumMetadataFileBytes;
+        long tierLimit = descriptor.Tier == ArtifactTier.Binary ? _maximumBinaryFileBytes : _maximumMetadataFileBytes;
 
         OperationResult<(Sha256Digest Digest, long SizeBytes)> streamed = await StreamingFileHasher.HashAndOptionallyStageAsync(
             sourcePath,
             fullStaging,
             destPath,
-            maxBytes,
-            cancellationToken);
+            maximumBytes: Math.Min(tierLimit, MaximumArchiveMemberBytes),
+            cancellationToken: cancellationToken);
 
         if (!streamed.IsSuccess)
         {

@@ -41,6 +41,8 @@ bash eng/release/rehearse.sh 0.1.0
 
 Substitute the intended version. The first run may need to restore runtime packs for all four RIDs. With warm caches, `unshare --user --map-root-user --net -- bash eng/release/rehearse.sh 0.1.0` proves offline operation on Linux hosts allowing user namespaces. The rehearsal overrides MinVer in that process only, validates signing subjects without requesting OIDC, removes temporary files, and never creates a tag or publishes.
 
+Check the Git archive budget during rehearsal and again when sealing the real candidate. Each member must fit **100 MiB (104,857,600 bytes)** or any smaller repository limit. The binary safety ceiling of 1 GiB is not an archive allowance. Stop before tagging or publishing on failure; reduce the candidate and rehearse again. Do not omit files, force-add ignored output or substitute LFS pointers.
+
 ---
 
 ## 3. Cut and Push the Offline-Signed Annotated Tag
@@ -117,7 +119,8 @@ After the GitHub Release is live:
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check
    ```
-   - Commit `docs/internal/releases/<VERSION>/**` (including `SHA256SUMS.sig`), [`docs/public/changelog/README.md`](../public/changelog/README.md), and `docs/public/changelog/publication-manifest.v1.json` in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
+   - Stage `docs/internal/releases/<VERSION>/**` (including the `.nupkg` and `SHA256SUMS.sig`), [`docs/public/changelog/README.md`](../public/changelog/README.md), and `docs/public/changelog/publication-manifest.v1.json` normally. Never stage a private key.
+   - Export the index with `git checkout-index --all --prefix="<absolute-empty-directory>/"`. In that directory rerun `sync-public-changelog --check` with the already built CLI. Compare the exported file list and digests with the verified download, including detached evidence. Stop on any difference. Submit the archive and ledger together in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
 
 ---
 
