@@ -1,0 +1,67 @@
+name: Reusable workflow security
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit caller workflows and actions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout validators at the called workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy
+          sparse-checkout: eng/ci
+          persist-credentials: false
+
+      - name: Checkout caller separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Validate pins and workflow permissions
+        shell: bash
+        working-directory: source
+        env:
+          POLICY_REPO: ${{ job.workflow_repository }}
+          POLICY_SHA: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ -n "$POLICY_REPO" && "$POLICY_SHA" == "$(git -C ../policy rev-parse HEAD)" ]]
+          ../policy/eng/ci/validate-action-pins.sh
+          ../policy/eng/ci/validate-dockerfile-pins.sh
+          ../policy/eng/ci/validate-workflow-permissions.sh
+          mkdir -p actions
+
+      - name: Verify and run actionlint
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          tools="$(mktemp -d "$RUNNER_TEMP/actionlint.XXXXXXXX")"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz \
+            -o "$tools/archive"
+          printf '%s  %s\n' 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f "$tools/archive" | sha256sum --check
+          tar -xzf "$tools/archive" -C "$tools" actionlint
+          "$tools/actionlint"
+
+      - name: Audit caller workflows and composite actions offline
+        uses: zizmorcore/zizmor-action@7bb00a7818c4d515db0e8288a84e3d9d643647d0 # v0.10.0-rc1
+        env:
+          ZIZMOR_OFFLINE: "true"
+        with:
+          version: "1.33.1"
+          inputs: source/.github/workflows source/actions
+          strict-collection: true
+          advanced-security: false
+          online-audits: false
+          token: ""
