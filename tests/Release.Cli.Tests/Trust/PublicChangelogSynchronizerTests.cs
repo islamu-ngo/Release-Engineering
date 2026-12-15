@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Primitives;
@@ -16,6 +18,74 @@ namespace Release.Cli.Tests.Trust;
 public sealed class PublicChangelogSynchronizerTests
 {
     private const string SampleCommit = "9d1588801234567890abcdef1234567890abcdef";
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CheckOnly_LeavesCanonicalAndStaleTreesUntouchedAsync(bool withReleases)
+    {
+        using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
+        string root = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repository")).FullName;
+        ReleaseConfig config = PolicyTestFixtures.CreateSampleReleaseConfig(
+            slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums");
+        string signers = await steward.WriteAllowedSignersAsync("allowed-signers", config.Trust.ChecksumNamespace.Value);
+        ReleaseArtifactSealer sealer = new(config);
+        PublicChangelogSynchronizer sync = new(config, sealer, new SshBlobSignatureVerifier(new ProcessRunner()));
+        if (withReleases)
+        {
+            foreach (string version in new[] { "0.2.0", "0.10.0" })
+            {
+                string archive = Path.Combine(root, "docs", "internal", "releases", version);
+                Directory.CreateDirectory(archive);
+                await File.WriteAllTextAsync(Path.Combine(archive, "release-notes.md"), $"# {version}\n");
+                await File.WriteAllTextAsync(Path.Combine(archive, "release-context.v1.json"), "{}\n");
+                await File.WriteAllTextAsync(Path.Combine(archive, "release-rendering-context.v1.json"), "[]\n");
+                await File.WriteAllTextAsync(Path.Combine(archive, "contract-diff.v1.json"), "{}\n");
+                var sealedRelease = await sealer.SealAsync(archive, SemVerVersion.Parse(version).Value, new GitOid(SampleCommit));
+                await Assert.That(sealedRelease.IsSuccess).IsTrue();
+                await steward.SignBlobAsync(sealedRelease.Value!.Sha256SumsPath, config.Trust.ChecksumNamespace.Value);
+            }
+        }
+
+        var generated = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers);
+        await Assert.That(generated.IsSuccess).IsTrue();
+        PublicChangelogSyncResult ledger = generated.Value!;
+        string page = await File.ReadAllTextAsync(ledger.PublicPagePath);
+        using JsonDocument manifest = JsonDocument.Parse(await File.ReadAllTextAsync(ledger.ManifestPath));
+        string versions = string.Join(',', manifest.RootElement.GetProperty("releases").EnumerateArray()
+            .Select(record => record.GetProperty("version").GetString()));
+        await Assert.That(versions).IsEqualTo(withReleases ? "0.10.0,0.2.0" : "");
+        if (withReleases)
+        {
+            await Assert.That(page).Contains("[v0.10.0]");
+            await Assert.That(page).Contains("[v0.2.0]");
+            await Assert.That(page.IndexOf("[v0.10.0]", StringComparison.Ordinal))
+                .IsLessThan(page.IndexOf("[v0.2.0]", StringComparison.Ordinal));
+        }
+        else
+        {
+            await Assert.That(page).Contains("No verified releases published yet.");
+        }
+
+        string canonical = Snapshot(root);
+        var clean = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers, checkOnly: true);
+        await Assert.That(clean.IsSuccess).IsTrue();
+        await Assert.That(Snapshot(root)).IsEqualTo(canonical);
+
+        await File.WriteAllTextAsync(ledger.PublicPagePath,
+            page.Replace("<!-- END GENERATED RELEASES -->", "stale\n<!-- END GENERATED RELEASES -->", StringComparison.Ordinal));
+        string stale = Snapshot(root);
+        var rejected = await sync.SynchronizeAsync(root, allowedSignersOverridePath: signers, checkOnly: true);
+        await Assert.That(rejected.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChangelogOutOfSync);
+        await Assert.That(Snapshot(root)).IsEqualTo(stale);
+    }
+
+    private static string Snapshot(string root) =>
+        string.Join('\n', Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal)
+            .Select(path => Directory.Exists(path)
+                ? $"{path}/"
+                : $"{path} {File.GetLastWriteTimeUtc(path).Ticks} {Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))}"));
 
     [Test]
     public async Task SynchronizeAsync_WhenArchiveSignedUnderConfiguredNamespace_SyncsAndPassesCheckModeAndRejectsCrossRepoReplayAsync()

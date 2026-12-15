@@ -1,0 +1,141 @@
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+using YamlDotNet.RepresentationModel;
+
+namespace Release.Cli.Tests;
+
+public sealed class RequiredGateTests
+{
+    private const string Job = "build-and-test";
+    private const string Suite = "Run full TUnit test suite";
+    private const string Ledger = "Check publication ledger";
+    private const string TestCommand =
+        "set -euo pipefail\ndotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build";
+    private const string CheckCommand =
+        "dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check";
+
+    [Test]
+    public async Task Ci_RequiresFullSuiteAndReadOnlyLedgerOnMainAsync()
+    {
+        await Assert.That(MissingGate(ReadWorkflow())).IsNull();
+    }
+
+    [Test]
+    [Arguments("remove-pr", "pull_request")]
+    [Arguments("restrict-push", "push")]
+    [Arguments("restrict-pr", "pull_request")]
+    [Arguments("skip-job", Job)]
+    [Arguments("tolerate-job", Job)]
+    [Arguments("remove-step", Ledger)]
+    [Arguments("skip-step", Ledger)]
+    [Arguments("tolerate-step", Ledger)]
+    [Arguments("write-ledger", Ledger)]
+    [Arguments("wrong-project", Suite)]
+    public async Task Ci_WhenGateIsWeakened_IdentifiesLostObligationAsync(string mutation, string expected)
+    {
+        YamlMappingNode workflow = ReadWorkflow();
+        YamlMappingNode events = (YamlMappingNode)workflow["on"];
+        YamlMappingNode job = (YamlMappingNode)workflow["jobs"][Job];
+        YamlSequenceNode steps = (YamlSequenceNode)job["steps"];
+        YamlMappingNode ledger = FindStep(steps, Ledger);
+        switch (mutation)
+        {
+            case "remove-pr":
+                events.Children.Remove("pull_request");
+                break;
+            case "restrict-push":
+                ((YamlMappingNode)events["push"]).Add("paths", new YamlSequenceNode("src/**"));
+                break;
+            case "restrict-pr":
+                ((YamlSequenceNode)events["pull_request"]["branches"]).Children[0] = "develop";
+                break;
+            case "skip-job":
+                job.Add("if", "false");
+                break;
+            case "tolerate-job":
+                job.Add("continue-on-error", "true");
+                break;
+            case "remove-step":
+                steps.Children.Remove(ledger);
+                break;
+            case "skip-step":
+                ledger.Add("if", "false");
+                break;
+            case "tolerate-step":
+                ledger.Add("continue-on-error", "true");
+                break;
+            case "write-ledger":
+                ledger.Children["run"] = CheckCommand.Replace(" --check", "", StringComparison.Ordinal);
+                break;
+            case "wrong-project":
+                FindStep(steps, Suite).Children["run"] = TestCommand.Replace("Release.Cli.Tests.csproj", "Other.csproj", StringComparison.Ordinal);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(mutation));
+        }
+
+        await Assert.That(MissingGate(workflow)).IsEqualTo(expected);
+    }
+
+    private static string? MissingGate(YamlMappingNode workflow)
+    {
+        foreach (string trigger in new[] { "pull_request", "push" })
+        {
+            if (workflow["on"] is not YamlMappingNode events
+                || !events.Children.TryGetValue(trigger, out YamlNode? node)
+                || node is not YamlMappingNode { Children.Count: 1 } filters
+                || !filters.Children.TryGetValue("branches", out YamlNode? branches)
+                || branches is not YamlSequenceNode { Children: [YamlScalarNode { Value: "main" }] })
+            {
+                return trigger;
+            }
+        }
+
+        if (workflow["jobs"] is not YamlMappingNode jobs
+            || !jobs.Children.TryGetValue(Job, out YamlNode? candidate)
+            || candidate is not YamlMappingNode job || !IsRequired(job)
+            || !job.Children.TryGetValue("steps", out YamlNode? sequence)
+            || sequence is not YamlSequenceNode steps)
+        {
+            return Job;
+        }
+
+        foreach ((string name, string command) in new[] { (Suite, TestCommand), (Ledger, CheckCommand) })
+        {
+            if (!steps.Children.OfType<YamlMappingNode>().Any(step =>
+                    Named(step, name) && IsRequired(step)
+                    && step.Children.TryGetValue("run", out YamlNode? body)
+                    && body is YamlScalarNode script && script.Value?.Trim() == command))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsRequired(YamlMappingNode node) =>
+        !node.Children.ContainsKey("if") && !node.Children.ContainsKey("continue-on-error");
+
+    private static bool Named(YamlMappingNode step, string name) =>
+        step.Children.TryGetValue("name", out YamlNode? value) && value is YamlScalarNode scalar && scalar.Value == name;
+
+    private static YamlMappingNode FindStep(YamlSequenceNode steps, string name) =>
+        steps.Children.OfType<YamlMappingNode>().Single(step => Named(step, name));
+
+    private static YamlMappingNode ReadWorkflow()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Release.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        string repository = root?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
+        using StreamReader reader = File.OpenText(Path.Combine(repository, ".github", "workflows", "ci.yml"));
+        YamlStream stream = new();
+        stream.Load(reader);
+        return (YamlMappingNode)stream.Documents.Single().RootNode;
+    }
+}

@@ -60,6 +60,10 @@ jobs:
           set -euo pipefail
           dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
 
+      - name: Check publication ledger
+        shell: bash
+        run: dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check
+
       - name: Verify whitespace formatting
         shell: bash
         run: |

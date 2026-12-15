@@ -11,6 +11,7 @@
     <PackageReference Include="TUnit" />
     <PackageReference Include="TUnit.Core" />
     <PackageReference Include="Verify.TUnit" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 
   <ItemGroup>
