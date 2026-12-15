@@ -20,6 +20,7 @@ Whenever a PR modifies any external surface below, **both** the Public Guide and
 
 | External Surface Changed | Public Guide (`docs/public/`) | Internal Anchor (`docs/internal/`) |
 |---|---|---|
+| End-to-end consumer release lifecycle, everyday PR vs. signed-tag loops, multi-repo chain, and Dependabot rollout | [`release-lifecycle.md`](../public/release-lifecycle.md) | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`SECURITY_MODEL.md`](SECURITY_MODEL.md), [`RELEASE_POLICY.md`](RELEASE_POLICY.md), [`RELEASE_RUNBOOK.md`](RELEASE_RUNBOOK.md) |
 | Consumer onboarding, `.config/dotnet-tools.json`, `.githooks/commit-msg`, standalone binary distribution | [`getting-started.md`](../public/getting-started.md) | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) |
 | `release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, `nfpm.yaml`, manifest schemas | [`configuration-reference.md`](../public/configuration-reference.md) | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`QUICK_REFERENCE.md`](QUICK_REFERENCE.md) |
 | Composite Actions (`actions/*`), reusable workflows (`_container-build.yml`, `_workflow-security.yml`), registry variables | [`actions-and-workflows.md`](../public/actions-and-workflows.md) | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`SECURITY_MODEL.md`](SECURITY_MODEL.md), [`ADR-003`](adr/ADR-003-composite-actions-oidc-identity-isolation.md) |

@@ -6,6 +6,24 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-15 Europe/Brussels] — Match both workflow linters to GitHub self references
+
+**Context**: The reusable gate and caller-owned signing jobs need same-commit references without floating branches.
+
+**Symptom / Observation**: `zizmor` 1.33.1 reported `self-repository` on `./.github/workflows/_workflow-security.yml` (exit 12); rhysd/actionlint 1.7.12 did not accept the recommended `$/` form.
+
+**Root Cause**: The two releases recognize different generations of GitHub.com workflow syntax.
+
+**Resolution**: Pin the MIT kjanat/actionlint 1.17.1 archive by SHA-256, accept `$/` only for local paths and run `actionlint` plus `zizmor --offline --pedantic .github/workflows actions`. Both passed without exclusions.
+
+**Why This Matters for Future Work**: Verify new versions against both nested reusable calls and same-commit Composite Actions before changing the pins.
+
+**References**: `.github/workflows/_workflow-security.yml`, `eng/ci/validate-action-pins.sh`, `tests/Actions/validators.sh`.
+
+**Promotion Consideration**: Stays in the journal and developer setup instructions.
+
+---
+
 [2026-12-13 Europe/Brussels] — Copy-and-adjust release code caused 28.8k LOC drift in ISLAMU Configurator
 
 **Context**: Audited `/home/amir/ISLAMU/Github/Configurator` right after completing ISLAMU Event's release-engineering modernization (`PR #93`) to decide whether to copy Event's updated release tooling per repo or centralize it.

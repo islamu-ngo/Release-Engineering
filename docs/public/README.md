@@ -10,6 +10,7 @@ These guides serve two concrete purposes:
 
 | Guide | Who It Is For | What You Will Accomplish |
 |---|---|---|
+| **[End-to-End Release Lifecycle](release-lifecycle.md)** | ISLAMU maintainers, operators & auditors | Understand everyday commit/PR governance vs. signed tag-driven releases, the 6-job release chain, Event vs. Configurator differences, and Dependabot fleet upgrades. |
 | **[Verification & Trust](verification-and-trust.md)** | Self-hosters, security auditors & operators | Independently verify signed Git tags, keyless Cosign signatures, GitHub SLSA attestations, Syft/Buildx SBOMs, and air-gapped `SHA256SUMS.sig` countersignatures across ISLAMU releases. |
 | **[Getting Started](getting-started.md)** | ISLAMU repository maintainers | Onboard an `islamu-ngo/*` repository onto `ISLAMU.Release` (`islamu-release`) and the SHA-pinned Composite Actions in under an hour. |
 | **[Configuration Reference](configuration-reference.md)** | ISLAMU repository maintainers | Write and validate `eng/release/release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and optional Linux `nfpm.yaml` descriptors. |

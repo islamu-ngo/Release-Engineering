@@ -48,3 +48,7 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - Existing published (non-draft) GitHub Release for target tag → **aborts without modifying release**.
    - Existing draft release with mismatched `.tag_name`, `.prerelease`, or stale extra asset → **fails closed**.
    - Untrusted tag/input containing shell metacharacters (`$(id)`, `; rm -rf`) → **treated as literal data via `env:` quoting**.
+
+After a Release build, run `for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done` on Linux. `preflight.sh` creates a disposable repository and SSH identity, tests the real CLI and simulates GitHub responses. `validators.sh` checks both YAML surfaces, Dockerfile stages and permissions. `sign-and-attest.sh` checks caller identity, sealed subject membership and tampering. `publication.sh` replaces curl only, records writes and stores uploaded binary bytes independently for download. It exercises tag movement, paginated collisions, exact draft resume, asset substitution, checksum and bundle corruption, and handle-only body updates under API failure. No credentials or live repository are required.
+
+The test assumes the caller has verified the bundle and serialized publication per tag. Rechecking the draft, asset IDs and remote tag immediately before `PATCH` narrows but cannot eliminate concurrent edits by other writers. The fixture does not test GitHub permissions, HTTP redirects or server-side immutability.

@@ -17,6 +17,14 @@ Reusable workflows are used strictly for build and security-lint jobs (`_contain
 
 ## 1. Composite Actions (`actions/*`)
 
+Use Linux runners and full Git history for preflight and preparation. Both accept `cli-mode`:
+
+| Mode | Resolution |
+|---|---|
+| `tool` (default) | Restore `.config/dotnet-tools.json` and invoke `dotnet tool run islamu-release`. |
+| `source` | Build this repository's `src/Release.Cli` in Release configuration for self-publication. |
+| `standalone` | Require an executable `cli-path` and trusted 64-character lowercase `cli-sha256` of the extracted executable. |
+
 ### `actions/preflight-tag`
 Verifies the release tag and enforces immutability before any build runs.
 
@@ -26,40 +34,50 @@ Verifies the release tag and enforces immutability before any build runs.
   3. Verifies exact tag-object SHA identity against `refs/tags/<tag>` (prevents tag spoofing).
   4. Fails closed if a published (non-draft) GitHub Release already exists for `<tag>` (non-clobber guard).
 - **Required permissions:** `contents: read`
-- **Outputs:** `version`, `prerelease` (`true`/`false`), `tag_object`, `commit_sha`.
+- **Inputs:** `token` (caller job token); optional `registry` and `registry-user` together for a secondary registry. No registry password is needed here.
+- **Outputs:** `version`, `prerelease` (`true`/`false`), `tag-object` (annotated object), `commit` (peeled commit), `mirror` (`true`/`false`). The checkout, event commit, signed tag name and live remote reference must agree.
 
 ### `actions/prepare-and-seal`
 Generates contract diffs, renders 3-persona release notes, produces binary SBOMs (if configured), and seals deterministic manifests in a single `TOCTOU`-free read pass.
 
+- **Required:** `version`, `commit` from preflight and `directory`, a fresh flat directory containing package files and any `release-images.v1.json`. Do not put human inputs or existing seals there.
+- **Optional:** `release-dir` (defaults to `<changelog.archiveRoot>/<version>`), `nfpm-config` plus `nfpm-formats` (comma-separated `deb,rpm,apk,archlinux`), and `sbom-files` (one literal staged filename per line, including any newly generated packages that require SBOMs). `RELEASE_VERSION` is available to nFPM. Syft writes `<filename>.cdx.json`. The CLI checks the result against the repository catalog.
+- **Outputs:** `directory` is a new verified directory, not the input directory. `subjects` is a JSON array containing `files`, every SBOM-backed package filename, and each declared canonical OCI reference. Transfer the directory, not just its path, between runners.
+
 - **Steps performed:**
-  1. Restores `ISLAMU.Release` (`islamu-release`) and verifies external binaries (`git-cliff`, `oasdiff`, `Syft`) against `toolchain.lock.json` SHA-256 digests.
+  1. Resolves `ISLAMU.Release` and provisions `git-cliff`, `oasdiff`, `nFPM` and `Syft` with `ensure-tools --print-paths`. Only provisioning and dependency restoration need network access.
   2. Runs configured contract differs (`oasdiff` for OpenAPI 3.0/3.1, plus `.env.example`, JSON Schema, EF migrations, or Definition Store).
   3. Invokes `git-cliff --no-exec` offline over allowlisted zero-PII JSON context to generate Operator, User, and Developer release notes and public changelog entries.
   4. Generates CycloneDX SBOMs via `Syft` for any configured binary/WASM/Linux packages.
-  5. Seals `release-artifact-manifest.v1.json`, `release-images.v1.json` (if images exist), `release-packages.v1.json` (if packages exist), and `SHA256SUMS` in one verified read pass.
+  5. Seals the optional image manifest, package manifest (empty array for image-only builds), notes, JSON contexts and deliverables. Emits `release-artifact-manifest.v1.json` and `SHA256SUMS`, then runs `verify-checksums`.
 - **Required permissions:** `contents: read`
 
 ### `actions/sign-and-attest`
 Produces keyless OIDC signatures and SLSA Build provenance attestations directly under the caller repository's identity.
 
+Run one matrix leg per `subject` from preparation, passing the downloaded `directory` to each. `token` defaults to the caller token. Only `files` (default) returns `bundle`, the verified file outside the sealed directory. Upload it separately. The action requires the caller's `.github/workflows/release.yml` on the release tag. Authenticate to the target registry before an OCI leg.
+
 - **Steps performed:**
-  1. Signs `SHA256SUMS` and sealed manifests with Sigstore **`cosign sign-blob`** (keyless OIDC) and immediately self-verifies each bundle with **`cosign verify-blob`** against the caller's exact `--certificate-identity`.
+  1. Cosign `3.1.6` signs `SHA256SUMS` (covering the manifests) and immediately verifies `SHA256SUMS.sigstore.json` against the exact caller identity and GitHub OIDC issuer.
   2. Signs OCI image digests (when `release-images.v1.json` is present) by immutable `@sha256:...` digest.
-  3. Emits GitHub SLSA Build provenance attestations (`actions/attest`) for every sealed archive, package, and container digest.
+  3. `actions/attest` `4.2.2` emits file and image provenance, and a separate CycloneDX predicate for each paired **package** digest. OCI provenance is also pushed to the registry.
 - **Required permissions:** `contents: read`, `id-token: write`, `attestations: write` (plus `packages: write` when signing GHCR container digests).
 
 ### `actions/publish-release`
 Creates or safely resumes a draft GitHub Release, verifies uploaded bytes end-to-end, and publishes atomically once.
 
+- **Inputs:** `directory` (flat sealed files), `bundle` (the separately verified `SHA256SUMS.sigstore.json` outside that directory), `tag` (`v` plus SemVer), `tag-object` (annotated object SHA), `commit` (peeled commit SHA), and `token` (caller job token). The tag determines prerelease status; build metadata does not.
+- **Outputs:** `release-id` and `url` after successful publication.
+- **Runner:** Linux with Bash, GNU coreutils, curl and jq. Allow temporary disk space for a private copy of the inputs. Serialize runs per tag without cancelling an active publisher.
 - **Guards enforced:**
   1. Refuses to overwrite an already-published release.
-  2. When resuming a failed draft release, validates `.tag_name`, `.prerelease`, and exact asset inventory identity before continuing.
+  2. Only a new draft receives uploads. A resumed draft must match the tag, prerelease flag, sealed notes and full asset set, including the original bundle. Investigate partial drafts manually; reruns never repair or replace assets.
   3. Performs round-trip SHA-256 verification of uploaded release assets against the sealed `SHA256SUMS` before flipping `draft: false`.
   4. Emits an auditable GitHub Step Summary listing exact image digests, package digests, and verification commands.
 - **Required permissions:** `contents: write`
 
 ### `actions/append-contributors`
-Appends Model 2 email-free mutable contributor credits (GitHub handle / display name only — zero email addresses) to release notes after publication without altering sealed `SHA256SUMS` artifacts.
+Pass `release-id` from publication, the same `directory`, and `token`. The action resolves public commits in `release-rendering-context.v1.json` to GitHub user handles only. It appends credits once to the current published body, never to sealed files. Missing identities are skipped; API failure does not invalidate publication.
 
 - **Required permissions:** `contents: write`
 
@@ -70,6 +88,8 @@ Appends Model 2 email-free mutable contributor credits (GitHub handle / display 
 ### `_container-build.yml`
 Digest-only, multi-arch OCI container build, scan, SBOM, and variable-driven registry publication workflow.
 
+Inputs: `image-suffix` (default: repository name), `context` (`.`) and `dockerfile` (`Dockerfile`). The caller grants `contents: read` and `packages: write`, never signing privileges. Outputs are `digest`, `ghcr-reference` and `secondary-reference` (empty without a mirror). The caller assembles `release-images.v1.json` using these outputs, one entry per configured image. There is no tagged push mode.
+
 - **Zero-Config GHCR Default:** With zero repository variables or secrets configured, publishes automatically to `ghcr.io/<repo-owner>/<image-suffix>` using the built-in `GITHUB_TOKEN`.
 - **Optional Secondary Registry Mirroring (e.g., Docker Hub later, zero YAML edits):**
   Configure in GitHub Repository Settings → *Secrets and variables → Actions*:
@@ -79,14 +99,14 @@ Digest-only, multi-arch OCI container build, scan, SBOM, and variable-driven reg
   - **Repository Secret:**
     - `CONTAINER_REGISTRY_PASSWORD` (access token with push scope)
 
-  When set, the single Buildx build pushes the identical multi-arch image digest to both GHCR and the secondary registry and seals every exact registry URL and `@sha256:...` digest into `release-images.v1.json`.
+  Forward the optional password explicitly under `secrets:` when calling the workflow. All three settings must be present together. Use a lowercase DNS hostname without port or scheme and a lowercase namespace. Buildx pushes by digest to both destinations. No tag is promoted; only after both Linux platform scans pass does the workflow expose references to the caller.
 - **Security Gates Included:**
   - Digest-pinned `FROM ...@sha256:...` base image verification
   - Buildx SBOM & provenance generation
   - **`Trivy`** CVE vulnerability scan gate prior to digest promotion
 
 ### `_workflow-security.yml`
-Reusable CI security gate called by every consumer repository on pull requests touching `.github/**`, `actions/**`, or `**/Dockerfile`:
+No inputs or secrets. Grant `contents: read`. The [self-caller](../../.github/workflows/workflow-security.yml) runs on PRs and pushes to `main` and on manual dispatch. The gate checks out the validators at the defining workflow's exact SHA separately from the caller. Same-repository `$/` references require GitHub.com; consumer calls still use full commit SHAs.
 
 - Runs **`actionlint`** for static workflow syntax, expression typing, and shellcheck analysis.
 - Runs **`zizmor`** for GitHub Actions security auditing (script injection, overly broad token permissions, unpinned actions, cache poisoning).

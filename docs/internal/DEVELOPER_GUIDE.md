@@ -10,8 +10,8 @@ Think of this repository as a **cryptographically verified release engine with z
 
 - **`src/Release.Cli/`** (Layer 1, active — NuGet PackageId `ISLAMU.Release`, command `islamu-release`) is a lean `.NET 10` CLI bound by [`Release.slnx`](../../Release.slnx) that reads a consumer repo's `eng/release/release.config.yaml` and runs offline governance, contract diffing, `git-cliff` note rendering, deterministic two-tier streaming sealing, and OpenSSH verification.
 - **`tests/Release.Cli.Tests/`** (active) enforces behavioral contracts, IL/Embedded-PDB architecture boundaries (1-type-per-file, acyclic layer direction, zero consumer hardcoding), `Verify.TUnit` snapshots, Worst Break adversarial invariants, and real-binary parity (`git-cliff`, `oasdiff`, `git`, `ssh-keygen -Y`).
-- **`actions/*`** (Layer 2, planned `PR-ACTIONS-AND-RELEASE`) are five SHA-pinned GitHub Composite Actions that wire `islamu-release`, `cosign`, and `actions/attest` directly inside a consumer repo's job so Fulcio binds OIDC certificates to the consumer repo's own identity.
-- **`.github/workflows/_*.yml`** (Layer 2, planned `PR-ACTIONS-AND-RELEASE`) are reusable workflows for multi-arch container builds (`_container-build.yml`) and workflow security auditing (`_workflow-security.yml`).
+- **`actions/*`** (Layer 2) contains five Composite Actions that wire `islamu-release`, `cosign`, and `actions/attest` directly inside a consumer repo's job so Fulcio binds OIDC certificates to the consumer repo's own identity.
+- **`.github/workflows/_*.yml`** (Layer 2) are reusable workflows for multi-arch container builds (`_container-build.yml`) and workflow security auditing (`_workflow-security.yml`).
 - **`eng/release/`** is this repository's **own** consumer configuration — `Release-Engineering` dogfoods its own CLI and trust model when validating commits and cutting `vX.Y.Z` releases of itself.
 
 ---
@@ -21,7 +21,7 @@ Think of this repository as a **cryptographically verified release engine with z
 - **`.NET 10` SDK** matching [`global.json`](../../global.json) (`10.0.404`).
 - **Git** (`>= 2.34` for OpenSSH `gpg.format=ssh` tag signing and verification).
 - **OpenSSH** (`ssh-keygen -Y` support for offline `SHA256SUMS.sig` verification).
-- **Workflow linters** (when editing `.github/` or `actions/`): `actionlint` (`1.7.12`) and `zizmor` (`1.33.1`).
+- **Workflow linters:** `kjanat/actionlint` `1.17.1` (supports GitHub.com `$/` syntax) and `zizmor` `1.33.1`. Verify the Linux x64 actionlint archive against the SHA-256 in [`_workflow-security.yml`](../../.github/workflows/_workflow-security.yml).
 
 ---
 
@@ -76,8 +76,10 @@ dotnet publish src/Release.Cli/Release.Cli.csproj --configuration Release -r lin
 ### Workflow & Action Linting
 
 ```bash
+for gate in eng/ci/validate-*.sh; do "$gate" || exit 1; done
+for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
 actionlint
-zizmor --offline --pedantic .github/workflows
+zizmor --offline --pedantic .github/workflows actions
 ```
 
 ### Documentation Verification

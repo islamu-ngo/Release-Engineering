@@ -25,9 +25,9 @@ These standalone permissively licensed tools are not vendored in Git source; the
 | **oasdiff** | `1.44.0` | https://github.com/oasdiff/oasdiff | Apache-2.0 | OpenAPI 3.0 & 3.1 contract diffing and breaking-change detection (`changelog --format json`) |
 | **nFPM** | `2.49.2` | https://github.com/goreleaser/nfpm | MIT | Zero-dependency Linux native packaging (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`) |
 | **Syft** | `1.57.2` | https://github.com/anchore/syft | Apache-2.0 | Offline CycloneDX / SPDX SBOM generation for binary/directory artifacts |
-| **Trivy** | Pinned in Wave 2 CI | https://github.com/aquasecurity/trivy | Apache-2.0 | OCI container image and SBOM CVE vulnerability scanning |
-| **Cosign** | Pinned in Wave 2 CI | https://github.com/sigstore/cosign | Apache-2.0 | Keyless OIDC blob and container signing & verification |
-| **actionlint** | `1.7.12` | https://github.com/rhysd/actionlint | MIT | Static GitHub Actions workflow validation |
+| **Trivy** | `0.77.0` | https://github.com/aquasecurity/trivy | Apache-2.0 | Linux amd64 and arm64 OCI vulnerability scan gate |
+| **Cosign** | `3.1.6` | https://github.com/sigstore/cosign | Apache-2.0 | Keyless OIDC blob and container signing & verification |
+| **actionlint** | `1.17.1` | https://github.com/kjanat/actionlint | MIT (Kaj Kowalski, rhysd) | Workflow validation including same-commit `$/` references |
 | **zizmor** | `1.33.1` | https://github.com/zizmorcore/zizmor | MIT | Static security analysis for GitHub Actions workflows and Composite Actions |
 | **OpenSSH** | System `>= 8.2` | https://www.openssh.com/ | BSD / OpenSSH | Offline Ed25519 & FIDO2 Git tag and `SHA256SUMS.sig` signing/verification |
 
@@ -47,3 +47,17 @@ Managed `.NET` NuGet dependencies are pinned centrally in [`Directory.Packages.p
 | **SonarAnalyzer.CSharp** | `10.31.0.145097` | LGPL-3.0-only (build-time static analyzer only, never redistributed) | Compile-time static code analysis (`PrivateAssets="all"`) |
 
 > **Policy Note:** Build-time-only static analyzers (`PrivateAssets="all"`) are never bundled into published CLI binaries or NuGet packages. Every redistributed runtime dependency must be permissively licensed (MIT, Apache-2.0, BSD, or ISC). See [`docs/internal/IP_GOVERNANCE.md`](docs/internal/IP_GOVERNANCE.md).
+
+## 4. CI-only GitHub Actions
+
+These are invoked at the full commit IDs in [workflows](.github/workflows/) and [Composite Actions](actions/), not redistributed in `ISLAMU.Release`.
+
+| Upstream | Version | License |
+|---|---|---|
+| `actions/checkout`, `actions/setup-dotnet` | `7.0.1`, `6.1.0` | MIT |
+| `actions/upload-artifact`, `actions/download-artifact` | `7.0.2`, `8.0.2` | MIT |
+| `actions/attest` | `4.2.2` | MIT |
+| `sigstore/cosign-installer` | `4.1.4` | Apache-2.0 |
+| `NuGet/login` | `1.2.0` | Apache-2.0 |
+| `docker/setup-qemu-action`, `docker/setup-buildx-action`, `docker/login-action` | `4.4.0`, `4.4.1`, `4.8.0` | Apache-2.0 |
+| `zizmorcore/zizmor-action` | `0.10.0-rc1` | MIT |

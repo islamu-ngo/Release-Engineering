@@ -12,7 +12,7 @@ ISLAMU Release Engineering powers release automation, contract diffing, multi-au
 
 > 🏛️ **Scope — Open-Source for Trust, Strictly ISLAMU-Internal:** This repository is public and **MIT-licensed** so self-hosters, adopters, and security auditors can inspect every line of ISLAMU's release supply chain (and fork freely under MIT). However, **it is designed, scoped, and maintained exclusively for ISLAMU's own repositories** — we do not build general-purpose CI adapters or unbounded features outside what ISLAMU projects actually need.
 
-> 🚧 **Active Pre-Release Development:** ISLAMU Release Engineering has **no official release yet**. Repository governance, architectural decisions, and specifications are initialized; extraction of the shared `ISLAMU.Release` (`islamu-release`) CLI, SHA-pinned Composite Actions, and reusable workflows from ISLAMU Event is actively underway.
+> 🚧 **Pre-release:** The CLI, five Composite Actions and two reusable workflows are implemented. No official release has been published yet. See the [operator runbook](docs/internal/RELEASE_RUNBOOK.md) for the rehearsal and hosted prerequisites.
 
 [![GitHub License][github-license-shield]][github-license-link]
 [![GitHub Repo Stars][github-stars-shield]][github-stars-link]
@@ -131,13 +131,18 @@ git clone https://github.com/islamu-ngo/Release-Engineering.git
 cd Release-Engineering
 ```
 
-Once Wave 1 projects are added under `src/` and `tests/`, build and test under the constrained local profile:
+Build and test one project at a time under the constrained local profile:
 
 ```bash
 export TMPDIR="$HOME/.cache/agent-tmp" ISLAMU_EXECUTION_PROFILE=constrained \
   DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1 MSBUILDDISABLENODEREUSE=1 DOTNET_GCConserveMemory=5
-dotnet build <Project.csproj> --configuration Release -m:1 -nr:false --verbosity quiet
-dotnet test --project <TestProject.csproj> --configuration Release --no-build --verbosity quiet
+mkdir -p "$TMPDIR"
+dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
+dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
+for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
+bash eng/release/rehearse.sh 0.1.0
 ```
 
 ### Contributor Onboarding Path
@@ -173,6 +178,7 @@ ISLAMU Release Engineering maintains a deliberate separation between **Public Ad
 ### 🌐 1. Public Consumer & Adopter Documentation (`docs/public/`)
 
 * **[Public Documentation Overview](docs/public/README.md)** — Entry point for repository maintainers and self-hosters.
+* **[End-to-End Release Lifecycle](docs/public/release-lifecycle.md)** — How ISLAMU repositories use `ISLAMU.Release` day-to-day vs. signed tag releases, the 6-job pipeline, and Dependabot fleet upgrades.
 * **[Getting Started (ISLAMU Repo Onboarding)](docs/public/getting-started.md)** — Onboard an `islamu-ngo/*` repository in under an hour.
 * **[Configuration Reference](docs/public/configuration-reference.md)** — Complete `release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and `nfpm.yaml` reference with side-by-side Event & Configurator examples.
 * **[Composite Actions & Reusable Workflows](docs/public/actions-and-workflows.md)** — Inputs, outputs, permissions, SHA pinning, and variable-driven container registry configuration.

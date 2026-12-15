@@ -46,12 +46,16 @@ Sigstore Fulcio issues short-lived X.509 signing certificates containing the Git
 
 Every workflow under `.github/workflows/` and every Composite Action under `actions/` must satisfy:
 
-- Top-level `permissions: { contents: read }` with explicit least-privilege elevation per job.
+- Default to `permissions: {}` or `contents: read`. Only the caller's signing job gets `id-token: write` and `attestations: write` together. The separate NuGet job exchanges OIDC for a temporary key. Only the publisher gets `contents: write`. All three privileged jobs use the protected `release` environment.
 - `concurrency:` guard preventing overlapping release runs on the same tag (`cancel-in-progress: false` for release pipelines so mid-publish jobs are never abruptly severed).
-- Every `uses:` pinned to a 40-character lowercase hex commit SHA with an inline version comment.
+- Every external Action or reusable workflow pinned to a 40-character lowercase hex commit SHA with an inline version comment. GitHub.com `$/` calls resolve at the defining workflow's commit. The reusable audit checks out `job.workflow_repository` at `job.workflow_sha` separately from the caller.
 - Zero `${{ ... }}` expressions referencing inputs, branch/tag names, PR titles, or commit messages inside `run:` scripts; bind through `env:` and expand strictly as `"$VAR"`.
 - Zero `continue-on-error: true` on security, verification, linting, or attestation steps.
 - Clean pass of `actionlint` and `zizmor .github/workflows actions`.
+
+The [self-release workflow](../../.github/workflows/release.yml) transfers package and sealed artifacts by immutable ID with digest mismatch treated as an error. The `files` matrix leg creates a verified Cosign v3 bundle named separately by sealed artifact ID; the remaining legs attest CycloneDX SBOMs for their specific packages. A new draft receives streamed uploads. A resumed draft must already have exactly the expected assets and bytes. Immediately before publishing, the action rechecks draft identity, inventory and the remote annotated tag. Restrict other writers: GitHub's draft update cannot lock the other resources in the same transaction. Enable immutable releases before the first tag.
+
+The public changelog verifies the OpenSSH principal locally. Neither its Markdown nor its JSON projection includes that principal. Optional contributor enrichment uses public GitHub handles from visible commits only and is the sole best-effort publication step.
 
 ---
 

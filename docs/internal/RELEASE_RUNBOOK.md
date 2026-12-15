@@ -8,8 +8,10 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 - Clean checkout of `main` at the exact release commit (`git status` clean, all CI checks green).
 - Your dedicated offline release SSH private key (`~/.ssh/islamu_release_ed25519` or hardware-backed FIDO2 key) corresponding to the public key enrolled in [`eng/release/trust/allowed-signers`](../../eng/release/trust/allowed-signers) (`SHA256:/+dDHXg2xUiZlIZgYV2gC6/UzxcrdCxC6b5egPbfJEw`).
-- `cosign`, `gh`, `sha256sum`, and `ssh-keygen` installed locally.
-- NuGet Trusted Publishing policy configured on `nuget.org` for package `ISLAMU.Release`, repository `islamu-ngo/Release-Engineering`, workflow `release.yml`, and environment `nuget-release`.
+- Linux with Bash, `jq`, `tar`, `zip`, `cosign` 3.1.6, `gh`, `sha256sum`, and `ssh-keygen`. Use the linter versions from the [developer guide](DEVELOPER_GUIDE.md).
+- Protect `main` and `v*` tags, require CI and Workflow security, and enable immutable releases in repository settings **before** the first release. Restrict the `release` environment to release tags and configure reviewers.
+- Set repository variable `NUGET_USER` to the NuGet account name. Configure NuGet Trusted Publishing for `islamu-ngo/Release-Engineering`, workflow `release.yml`, environment `release`. Never store an API key. Set `APPEND_CONTRIBUTORS=true` only to enable public handle credits.
+- Commit `eng/release/inputs/<VERSION>/{release.yaml,summary.md}` before signing. Confirm the intended publication date and baseline in the [first-release example](../../eng/release/inputs/0.1.0/release.yaml). For later releases set `previousPublishedTag` to the previous published tag; remove the initial `baseCommitOid` unless pinning the same target explicitly. Keep author inputs out of the verified archive.
 
 ---
 
@@ -26,14 +28,18 @@ git log -n 5 --oneline
 Verify local tests, workflow linting, and offline release preparation dry-run:
 
 ```bash
+for gate in eng/ci/validate-*.sh; do "$gate" || exit 1; done
 actionlint
-zizmor --offline --pedantic .github/workflows
+zizmor --offline --pedantic .github/workflows actions
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
-dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- \
-  prepare --version "<VERSION>" --tag "v<VERSION>" --commit "$(git rev-parse HEAD)" --output-dir "/tmp/release-dry-run-<VERSION>"
+for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
+bash eng/release/rehearse.sh 0.1.0
 ```
+
+Substitute the intended version. The first run may need to restore runtime packs for all four RIDs. With warm caches, `unshare --user --map-root-user --net -- bash eng/release/rehearse.sh 0.1.0` proves offline operation on Linux hosts allowing user namespaces. The rehearsal overrides MinVer in that process only, validates signing subjects without requesting OIDC, removes temporary files, and never creates a tag or publishes.
 
 ---
 
@@ -42,7 +48,7 @@ dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release 
 Replace `<VERSION>` (e.g., `0.1.0`):
 
 ```bash
-git -c gpg.format=ssh -c user.signingKey=~/.ssh/islamu_release_ed25519 \
+git -c gpg.format=ssh -c user.signingKey="$HOME/.ssh/islamu_release_ed25519" \
   tag -s "v<VERSION>" "$(git rev-parse HEAD^{commit})" -m "Release v<VERSION>"
 
 # Verify locally BEFORE pushing (both native git and islamu-release)
@@ -51,7 +57,7 @@ git -c gpg.format=ssh \
   verify-tag "v<VERSION>"
 
 dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- \
-  verify-release-tag --tag "v<VERSION>" --expected-commit "$(git rev-parse HEAD^{commit})"
+  verify-release-tag --tag "v<VERSION>" --event-sha "$(git rev-parse HEAD^{commit})"
 
 # Push the immutable signed tag to trigger .github/workflows/release.yml
 git push origin "v<VERSION>"
@@ -65,9 +71,11 @@ Watch `.github/workflows/release.yml` execute:
 1. `preflight` — runs `islamu-release verify-release-tag` against `eng/release/trust/allowed-signers` and confirms no published release already exists for `v<VERSION>`.
 2. `build` — packs `ISLAMU.Release` NuGet tool (version stamped by `MinVer`) and publishes trimmed self-contained single-file binaries (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`).
 3. `prepare-and-seal` — runs `git-cliff --no-exec --offline`, generates `Syft` CycloneDX SBOMs, runs `build-package-manifest`, and executes two-tier streaming `seal-artifacts` to emit `release-packages.v1.json`, `release-artifact-manifest.v1.json`, and `SHA256SUMS`.
-4. `sign-and-attest` — signs `SHA256SUMS` with keyless Cosign OIDC under `https://github.com/islamu-ngo/Release-Engineering/.github/workflows/release.yml@refs/tags/v<VERSION>` and emits `actions/attest` SLSA attestations.
+4. `sign-and-attest` — the `files` matrix leg signs and verifies `SHA256SUMS` with keyless Cosign OIDC under `https://github.com/islamu-ngo/Release-Engineering/.github/workflows/release.yml@refs/tags/v<VERSION>` and attests file provenance. Four package legs use `actions/attest` v4 with their paired CycloneDX predicates.
 5. `publish-nuget` — authenticates via NuGet Trusted Publishing OIDC (`NuGet/login`) and pushes `ISLAMU.Release.<VERSION>.nupkg` to `nuget.org`.
-6. `publish-release` — verifies uploaded asset round-trip SHA-256 digests and publishes the GitHub Release atomically.
+6. `publish-release` — verifies uploaded asset round-trip SHA-256 digests and publishes the GitHub Release atomically, followed by optional contributor enrichment.
+
+NuGet and GitHub are not one transaction. If GitHub publication fails after NuGet succeeds, verify the existing package and rerun only failed jobs with the original sealed artifact and bundle. NuGet uses `--skip-duplicate`; this is not a content comparison. A complete matching draft can resume. Investigate partial drafts, moved tags and mismatched assets manually: never overwrite a release, replace assets or recreate a tag.
 
 ---
 
@@ -79,8 +87,6 @@ After the GitHub Release is live:
    ```bash
    mkdir -p "docs/internal/releases/<VERSION>"
    gh release download "v<VERSION>" --repo islamu-ngo/Release-Engineering \
-     --pattern "SHA256SUMS" --pattern "SHA256SUMS.sigstore.json" \
-     --pattern "release-artifact-manifest.v1.json" --pattern "release-packages.v1.json" \
      --dir "docs/internal/releases/<VERSION>"
 
    cosign verify-blob \
@@ -88,7 +94,10 @@ After the GitHub Release is live:
      --certificate-identity "https://github.com/islamu-ngo/Release-Engineering/.github/workflows/release.yml@refs/tags/v<VERSION>" \
      --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
      "docs/internal/releases/<VERSION>/SHA256SUMS"
+   (cd "docs/internal/releases/<VERSION>" && sha256sum --strict --check SHA256SUMS)
    ```
+
+   Verify SLSA and each package's CycloneDX attestation using the [verification guide](../public/verification-and-trust.md) before countersigning. Keep all sealed files locally: `sync-public-changelog` checks the entire archive, not just its JSON manifests.
 
 2. **Countersign `SHA256SUMS` offline under the hierarchical repository namespace:**
    ```bash
@@ -99,7 +108,8 @@ After the GitHub Release is live:
 
    # Verify offline signature immediately via islamu-release verify-checksums
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- \
-     verify-checksums --directory "docs/internal/releases/<VERSION>" --require-signature
+     verify-checksums --directory "docs/internal/releases/<VERSION>" --require-signature \
+       --version "<VERSION>" --tag "v<VERSION>" --commit "$(git rev-parse 'refs/tags/v<VERSION>^{commit}')"
    ```
 
 3. **Sync the public changelog ledger offline and open the post-release sync PR:**

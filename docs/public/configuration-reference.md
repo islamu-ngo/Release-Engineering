@@ -18,7 +18,7 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `repository.slug` | Yes | `<owner>/<repo>` | Canonical repository identifier (e.g., `islamu-ngo/Release-Engineering`, `islamu-ngo/Event`). |
 | `repository.displayName` | Yes | Non-empty string | Human-readable display name rendered in release note headings and manifests (e.g., `ISLAMU Event`). |
 | `repository.defaultBranch` | Yes | Non-empty string | Default integration branch name (e.g., `main` or `develop`). |
-| `repository.publicationBase` | Yes | `https://...` URL | Base HTTPS URL used for linking published release documentation and archives. |
+| `repository.publicationBase` | Yes | `https://...` URL | Base URL for the post-release archive. The ledger appends `defaultBranch` and the archived notes path because the notes are committed after tagging. |
 | `trust.allowedSignersPath` | Yes | Safe relative path | Path to the OpenSSH `allowed-signers` file (typically `eng/release/trust/allowed-signers`). |
 | `trust.checksumNamespace` | Yes | `\Aislamu\.[a-z0-9-]+\.release-checksums\z` | Domain-separated OpenSSH blob-signing namespace preventing cross-repository signature replay. |
 | `policy.releasePolicyPath` | Yes | Safe relative path | Path to `release-policy.yaml` governing commit types, breaking signals, skip trailers, and embargo keywords. |
@@ -29,7 +29,7 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |
 | `contracts.differs` | No | List of differ entries | Ordered contract differs executed by `diff-contracts` and `prepare`. Allowed `kind` values: `oasdiff`, `configuration`, `json-schemas`, `ef-migrations`, `definition-store`. Each entry accepts `kind`, optional `paths` (list), `path`, `root`, and `baselineArchiveFile`. |
 | `changelog.publicPage` | Yes | Safe relative path | Entries-only public changelog ledger containing bounded `<!-- BEGIN GENERATED RELEASES -->` ... `<!-- END GENERATED RELEASES -->` markers. |
-| `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. |
+| `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
 
 ---

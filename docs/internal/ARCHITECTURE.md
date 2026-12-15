@@ -3,6 +3,8 @@
 **ISLAMU Release Engineering** is an **open-source (MIT), three-layer internal release platform for ISLAMU (`islamu-ngo/*`)** that eliminates cross-repository release tooling duplication across ISLAMU projects while preserving strict cryptographic isolation and full public transparency for adopters verifying ISLAMU releases.
 
 > **Scope Invariant:** Every module, differ, Action, and artifact format exists solely to serve `islamu-ngo/*` repositories. We do not design for external organizations, non-GitHub CI providers, or speculative capabilities outside ISLAMU's roadmap.
+>
+> **Operational Chain Overview:** For the end-to-end consumer repository lifecycle (everyday PR/push governance vs. signed-tag release automation, the 6-job pipeline, per-repository differences, and Dependabot fleet rollout), see [`docs/public/release-lifecycle.md`](../public/release-lifecycle.md).
 
 ---
 
@@ -75,7 +77,7 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 4. **`Policy/`**:
    - `ReleasePolicyLoader`, `CommitPolicyEvaluator` (`preflight-commit`, `preflight-range`), `ChangeIdPolicy` (`create-change`), `ContentSafetyScanner` (emails, tokens, private keys, embargo markers), `ReleaseInputValidator`, `ReleaseContextEvaluator`, `GitCliffConfigSynthesizer` (dynamically generates `cliff.toml` from `scope-registry.yaml` + neutral bundled Tera template), `GitCliffContextEnricher` (allowlisted zero-PII JSON projection), and `GitCliffRenderer` (strictly `--no-exec --offline`).
 5. **`Differs/`**:
-   - Config-driven `ContractDiffPipeline` supporting initial-release baselines (`baselineStatus: initial-release` vs `compared`).
+   - Config-driven `ContractDiffPipeline` supporting initial-release baselines (`baselineStatus: initial-release` vs `tag-anchored`).
    - `OasDiffContractDiffer`: thin adapter invoking SHA-256-verified `oasdiff changelog --format json` (native OpenAPI 3.0/3.1 + JSON Schema 2020-12) with fail-closed exit-code handling (exit `0`/`1` valid diff; exit `102` / parse failure fails closed).
    - Parameterized ISLAMU differs: `ConfigurationContractDiffer` (`.env.example`), `JsonSchemaContractDiffer` (JSON Schema 2020-12 files), `EfMigrationContractDiffer` (EF Core migrations), and `DefinitionStoreContractDiffer` (Configurator Definition Store manifests).
 6. **`Sealing/`**:
@@ -116,6 +118,6 @@ Every release of `islamu-ngo/Release-Engineering` distributes `ISLAMU.Release` i
 ## 4. Delivery Roadmap (Waves 1–4)
 
 1. **Wave 1 (`PR-CLI-CORE` — Active):** Implemented `Release.slnx`, `src/Release.Cli/`, `tests/Release.Cli.Tests/` (`TUnit` + `Verify.TUnit` snapshots + IL boundary gates + Worst Break adversarial & real-binary parity tests), unified 4-tool `toolchain.lock.json` v2, self-dogfooding `eng/release/`, and self-CI (`.github/workflows/ci.yml`).
-2. **Wave 2 (`PR-ACTIONS-AND-RELEASE` — Next):** Implement the 5 Composite Actions, 2 reusable workflows, POSIX supply-chain validators, `.github/workflows/release.yml`, configure NuGet Trusted Publishing, and cut `v0.1.0` via self-dogfooding.
+2. **Wave 2 (`PR-ACTIONS-AND-RELEASE` — implemented):** Five Composite Actions, two reusable workflows, Bash supply-chain validators and `.github/workflows/release.yml`. Hosted settings, signed `v0.1.0` and live verification remain operator steps in the [runbook](RELEASE_RUNBOOK.md).
 3. **Wave 3 (`ISLAMU Configurator` Migration):** Delete Configurator's ~28.8k LOC legacy pre-PR1 release theater, retire stale `CHG-*.yaml` backlog, adopt `ISLAMU.Release`, `MinVer`, `nFPM`, `Syft`, and a thin ~160-line `release.yml`.
 4. **Wave 4 (`ISLAMU Event` Cutover & Org Rollout):** Migrate `ISLAMU Event` from its in-repo `eng/release/ISLAMU.ReleaseEngineering` to `.config/dotnet-tools.json` + SHA-pinned Actions, then onboard remaining ISLAMU repos (`SecretKit`, `Control-Plane`, `PaaSKit`, etc.).

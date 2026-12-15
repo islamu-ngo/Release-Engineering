@@ -42,7 +42,7 @@ dotnet tool run islamu-release -- --version
 
 ### Option B: Non-`.NET` ISLAMU Repositories (Docs, Static Sites, or Future Non-`.NET` Tools)
 
-Every `islamu-ngo/Release-Engineering` GitHub Release also publishes self-contained single-file binaries for Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`) alongside `SHA256SUMS` and Cosign signatures so future non-`.NET` ISLAMU repositories can run `islamu-release` without installing the `.NET` SDK. Composite Actions automatically download and SHA-256-verify the standalone binary when `.config/dotnet-tools.json` is absent.
+The release workflow packages self-contained binaries for Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`). [Verify the archive](verification-and-trust.md) before extracting it. For Linux CI, pin the extracted executable's SHA-256 independently and pass `cli-mode: standalone`, `cli-path` and `cli-sha256` to preflight and preparation. The actions never fall back to an arbitrary executable on `PATH`.
 
 ## Step 2: Wire the Local Commit-Message Hook
 
@@ -81,7 +81,7 @@ See the [Configuration Reference](configuration-reference.md) for complete examp
 
 ## Step 4: Add a Thin `.github/workflows/release.yml`
 
-Your repository owns **only** the job that builds its own artifacts. Tag verification, contract diffing, release-note rendering, SBOM generation, sealing, keyless Cosign/SLSA signing, and hardened GitHub Release publishing are delegated to SHA-pinned Composite Actions:
+Use the [complete release workflow](../../.github/workflows/release.yml) as the job graph. Replace `$/actions/...` references with `islamu-ngo/Release-Engineering/actions/...@<40-char-sha>` and a version comment. Use your own build steps and omit NuGet publication if not applicable. The following **preflight job** illustrates the consumer interface. Install the matching SDK before restoring a local tool.
 
 ```yaml
 name: Release
@@ -89,7 +89,7 @@ name: Release
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+*"
+      - "v*"
 
 permissions:
   contents: read
@@ -104,55 +104,23 @@ jobs:
     outputs:
       version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
-      tag_object: ${{ steps.tag.outputs.tag_object }}
+      tag-object: ${{ steps.tag.outputs.tag-object }}
+      commit: ${{ steps.tag.outputs.commit }}
     steps:
-      - uses: actions/checkout@<40-char-sha>
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
       - id: tag
         uses: islamu-ngo/Release-Engineering/actions/preflight-tag@<40-char-sha> # v0.1.0
-
-  build:
-    needs: preflight
-    # Build ONLY what makes your product unique:
-    # - Call _container-build.yml for OCI images, OR
-    # - Run dotnet publish + nFPM for native CLI/Desktop/WASM packages.
-
-  prepare-and-seal:
-    needs: [preflight, build]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@<40-char-sha>
         with:
-          fetch-depth: 0
-      - uses: islamu-ngo/Release-Engineering/actions/prepare-and-seal@<40-char-sha> # v0.1.0
-        with:
-          version: ${{ needs.preflight.outputs.version }}
-
-  sign-and-attest:
-    needs: [preflight, prepare-and-seal]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-      packages: write
-    steps:
-      - uses: islamu-ngo/Release-Engineering/actions/sign-and-attest@<40-char-sha> # v0.1.0
-        with:
-          version: ${{ needs.preflight.outputs.version }}
-
-  publish-release:
-    needs: [preflight, sign-and-attest]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: islamu-ngo/Release-Engineering/actions/publish-release@<40-char-sha> # v0.1.0
-        with:
-          version: ${{ needs.preflight.outputs.version }}
-          prerelease: ${{ needs.preflight.outputs.prerelease }}
+          token: ${{ github.token }}
 ```
+
+Commit `release.yaml` and `summary.md` under `eng/release/inputs/<version>/` before tagging. Pass this path as `release-dir` and keep the post-release archive separate. Transfer outputs between jobs using immutable artifact IDs with digest checking. Pass `fromJSON(needs.prepare-and-seal.outputs.subjects)` to the signing matrix and require the entire matrix before publishing. See [the action contracts](actions-and-workflows.md) for registry credentials and permissions.
 
 > **Why Composite Actions instead of one giant reusable workflow?** Because Composite Actions run inside your repository's own job, Sigstore Fulcio binds the OIDC signing certificate directly to `https://github.com/islamu-ngo/<YOUR-REPO>/.github/workflows/release.yml@refs/tags/v<version>` instead of a generic shared URL.
 
@@ -166,6 +134,7 @@ Add `github-actions` and `nuget` ecosystems to `.github/dependabot.yml` (groupin
 
 ## Next Steps
 
+- Read the [End-to-End Release Lifecycle](release-lifecycle.md) for the full everyday vs. signed-tag release chain across ISLAMU repositories.
 - Read the [Configuration Reference](configuration-reference.md) for every field in `release.config.yaml`.
 - Review [Actions & Reusable Workflows](actions-and-workflows.md) for container registry mirroring (`CONTAINER_REGISTRY`) and workflow security linting.
 - Walk through the [Verification & Trust Guide](verification-and-trust.md) before cutting your first signed tag.

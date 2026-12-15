@@ -15,7 +15,7 @@ docs/
 
 | I am a... | Goal | Go To |
 |---|---|---|
-| **Repository Maintainer** | Onboarding `Event`, `Configurator`, or another repository onto `ISLAMU.Release` and SHA-pinned Actions | 📖 **[Consumer Quick Start](public/getting-started.md)** & **[Configuration Reference](public/configuration-reference.md)** |
+| **Repository Maintainer** | Onboarding `Event`, `Configurator`, or another repository onto `ISLAMU.Release` and SHA-pinned Actions | 📖 **[End-to-End Release Lifecycle](public/release-lifecycle.md)**, **[Consumer Quick Start](public/getting-started.md)** & **[Configuration Reference](public/configuration-reference.md)** |
 | **CI / Workflow Author** | Wiring `preflight-tag`, `prepare-and-seal`, `sign-and-attest`, `publish-release`, or `_container-build.yml` | ⚙️ **[Actions & Reusable Workflows](public/actions-and-workflows.md)** |
 | **Self-Hoster / Adopter** | Verifying an ISLAMU release online (Cosign + SLSA) or air-gapped offline (`allowed-signers` + `SHA256SUMS.sig`) | 🔐 **[Verification & Trust Guide](public/verification-and-trust.md)** |
 | **Core Contributor** | Building `ISLAMU.Release`, hardening Composite Actions, or writing `TUnit` invariant-breaker tests | 💻 **[Internal Developer Guide](internal/DEVELOPER_GUIDE.md)** & **[Architecture](internal/ARCHITECTURE.md)** |
@@ -28,6 +28,7 @@ docs/
 Curated for downstream repository maintainers, release operators, and adopters verifying ISLAMU software. Plain Markdown, actionable examples, and zero internal C# implementation noise.
 
 - **[Public Documentation Overview](public/README.md)**: Guided map of all consumer and adopter guides.
+- **[End-to-End Release Lifecycle](public/release-lifecycle.md)**: How `islamu-ngo/*` repositories use `ISLAMU.Release` day-to-day vs. tag-driven releases, the 6-job release chain, repo topology comparison, and Dependabot fleet rollouts.
 - **[Getting Started](public/getting-started.md)**: Step-by-step onboarding for `islamu-ngo/*` repositories in under an hour.
 - **[Configuration Reference](public/configuration-reference.md)**: Full specification of `eng/release/release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and `nfpm.yaml` with side-by-side Event and Configurator examples.
 - **[Actions & Reusable Workflows](public/actions-and-workflows.md)**: Complete contract for all five SHA-pinned Composite Actions, `_container-build.yml`, `_workflow-security.yml`, and variable-driven container registry mirroring.

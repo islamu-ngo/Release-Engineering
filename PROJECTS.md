@@ -13,14 +13,16 @@ Authoritative map of all surfaces in **`islamu-ngo/Release-Engineering`**, their
 | `.githooks/commit-msg` | Local Git Hook | Active | Thin POSIX `sh` hook delegating commit validation to `islamu-release preflight-commit`. |
 | `eng/release/release.config.yaml` & `policy/` & `toolchain.lock.json` | Policy & Toolchain Lock | Active | Repository's own self-dogfooding `release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and unified 4-tool SHA-256 `toolchain.lock.json` v2. |
 | `eng/release/trust/` | Trust Root | Active | Enrolled public SSH signing keys (`allowed-signers`) scoped to `git,islamu.release-engineering.release-checksums` and `rotation-history.md`. |
-| `actions/preflight-tag/` | GitHub Composite Action | Planned (`PR-ACTIONS-AND-RELEASE`) | Verifies offline-signed annotated SSH tags (`allowed-signers`), tag-object identity, and non-clobber existing-release guard. |
-| `actions/prepare-and-seal/` | GitHub Composite Action | Planned (`PR-ACTIONS-AND-RELEASE`) | Runs `diff-contracts`, offline `git-cliff` 3-persona rendering, `Syft` binary SBOMs (when configured), and single-read `seal-artifacts`. |
-| `actions/sign-and-attest/` | GitHub Composite Action | Planned (`PR-ACTIONS-AND-RELEASE`) | Executes Cosign keyless OIDC signing and GitHub SLSA `actions/attest` directly inside the caller repo's job (`ADR-003`). |
-| `actions/publish-release/` | GitHub Composite Action | Planned (`PR-ACTIONS-AND-RELEASE`) | Hardened draft create/resume, `.tag_name`/`.prerelease`/asset-identity verification, round-trip byte check, and atomic publish-once. |
-| `actions/append-contributors/` | GitHub Composite Action | Planned (`PR-ACTIONS-AND-RELEASE`) | Model 2 email-free mutable contributor credit updater. |
-| `.github/workflows/_container-build.yml` | Reusable Workflow | Planned (`PR-ACTIONS-AND-RELEASE`) | Digest-only multi-arch Docker Buildx, Buildx SBOM, Trivy CVE scan, and variable-driven GHCR / optional secondary registry push. |
-| `.github/workflows/_workflow-security.yml` | Reusable Workflow | Planned (`PR-ACTIONS-AND-RELEASE`) | Reusable `actionlint`, `zizmor`, 40-char Action SHA-pin audit, and Dockerfile digest-pin audit. |
-| `.github/workflows/release.yml` | Dogfood Release Workflow | Planned (`PR-ACTIONS-AND-RELEASE`) | Self-releases `ISLAMU.Release` to NuGet.org (Trusted Publishing OIDC) and GitHub Releases (`v0.1.0+`). |
+| `eng/ci/`, `tests/Actions/` | Bash gates | Active | Action and Dockerfile pins, container permissions, offline action tests and fixtures. |
+| `eng/release/inputs/`, `package-cli.sh`, `rehearse.sh` | Self-release | Active | Versioned author inputs, four-RID packaging and local verification without publishing. |
+| `actions/preflight-tag/` | Composite Action | Active | Verifies annotated SSH tags, remote object identity and release state. |
+| `actions/prepare-and-seal/` | Composite Action | Active | Resolves the CLI via `actions/lib/cli.sh`, provisions pinned tools, builds optional Linux packages, generates SBOMs, prepares notes and seals artifacts. |
+| `actions/sign-and-attest/` | Composite Action | Active | Caller-owned keyless signing and provenance, package SBOM and image attestations. |
+| `actions/publish-release/` | Composite Action | Active | Draft creation or exact resume, round-trip verification, and single publication update. |
+| `actions/append-contributors/` | Composite Action | Active | Optional public handles in the mutable release body. |
+| `.github/workflows/_container-build.yml` | Reusable Workflow | Active | Digest-only multi-arch Buildx, SBOM, Trivy scans, GHCR and optional secondary registry. |
+| `.github/workflows/_workflow-security.yml`, `workflow-security.yml` | Reusable Workflow and self-caller | Active | Trusted validator checkout, actionlint, offline zizmor and pin audits. |
+| `.github/workflows/release.yml` | Self-release workflow | Pre-release | NuGet.org Trusted Publishing and GitHub Releases. Requires [operator configuration](docs/internal/RELEASE_RUNBOOK.md). |
 | `docs/public/` | Public Guides | Active | Consumer repository onboarding, configuration reference, Actions/workflows reference, verification & trust guide, and changelog ledger. |
 | `docs/internal/` | Internal Specifications | Active | Architecture, security model, ADRs, developer guide, testing standards, release runbook/policy/checklist, governance, and IP policy. |
 | `dev/` | Local Workbench | Active | Tracked scaffolding (`README.md`, `active/README.md`, `backlog/README.md`, `_journal/`) plus gitignored local plans, backlogs, and reports. |
@@ -43,7 +45,8 @@ export TMPDIR="$HOME/.cache/agent-tmp" ISLAMU_EXECUTION_PROFILE=constrained \
 | Changed Surface | Verification Commands |
 |---|---|
 | `src/Release.Cli/**`, `tests/Release.Cli.Tests/**`, `Directory.*.props` | `dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet`<br>`dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet`<br>`dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build`<br>`dotnet format whitespace Release.slnx --verify-no-changes --no-restore` |
-| `.github/workflows/**` or `actions/**` | `actionlint`<br>`zizmor --offline --pedantic .github/workflows` *(plus `actions` once Wave 2 lands)* |
+| `.github/workflows/**`, `eng/ci/**` or `actions/**` | `actionlint` (kjanat 1.17.1)<br>`zizmor --offline --pedantic .github/workflows actions`<br>`for f in eng/ci/validate-*.sh tests/Actions/*.sh; do bash "$f" || exit 1; done` after the CLI build |
+| `eng/release/*.sh` or `eng/release/inputs/**` | `bash eng/release/rehearse.sh 0.1.0` with all four verified tools and runtime packs cached |
 | `eng/release/policy/**`, `eng/release/release.config.yaml` | `dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD` |
 | `eng/release/trust/**` | `ssh-keygen -Y find-principals -f eng/release/trust/allowed-signers -s <sig>` / format & fingerprint check against `rotation-history.md` |
 | `docs/**`, `README.md`, `CONTRIBUTING.md`, `dev/**` | Verify relative Markdown links resolve, `git diff --check`, zero `ABOUTME:` headers, and dual-track parity (`docs/public/` <-> `docs/internal/`) |
