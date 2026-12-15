@@ -30,35 +30,42 @@ internal sealed class ReleaseArtifactSealer(
         string stagingDirectory,
         SemVerVersion version,
         GitOid commitOid,
-        string? outputDirectory = null,
+        string outputDirectory,
+        string? preparedDirectory = null,
         CancellationToken cancellationToken = default)
     {
         string fullStaging = Path.GetFullPath(stagingDirectory);
-        string fullOutput = Path.GetFullPath(string.IsNullOrWhiteSpace(outputDirectory) ? fullStaging : outputDirectory);
-        bool copyToSeparateOutput = !string.Equals(fullStaging, fullOutput, StringComparison.Ordinal);
-
-        if (!Directory.Exists(fullStaging))
+        string? prepared = preparedDirectory is null ? null : Path.GetFullPath(preparedDirectory);
+        if (prepared is not null && PathSafety.Overlap(fullStaging, prepared))
         {
-            return OperationResult<SealedReleaseOutcome>.Fail(
-                DiagnosticCodes.ArtifactMissing,
-                $"Staging directory '{fullStaging}' does not exist.",
-                ExitCodeCategory.NotConfigured);
+            return OperationResult<SealedReleaseOutcome>.Fail(DiagnosticCodes.ConfigPathInvalid,
+                "Prepared metadata and package directories must be disjoint.");
         }
 
-        OperationResult stagingCheck = EnsureCleanFlatDirectory(fullStaging);
-        if (!stagingCheck.IsSuccess)
+        string[] sources = prepared is null ? [fullStaging] : [fullStaging, prepared];
+        foreach (string source in sources)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(stagingCheck);
+            if (!Directory.Exists(source))
+            {
+                return OperationResult<SealedReleaseOutcome>.Fail(DiagnosticCodes.ArtifactMissing,
+                    $"Input directory '{source}' does not exist.", ExitCodeCategory.NotConfigured);
+            }
+
+            OperationResult clean = EnsureCleanFlatDirectory(source);
+            if (!clean.IsSuccess)
+            {
+                return OperationResult<SealedReleaseOutcome>.FailFrom(clean);
+            }
         }
 
-        Directory.CreateDirectory(fullOutput);
-        if (File.Exists(Path.Combine(fullOutput, ArtifactManifestFileName))
-            || File.Exists(Path.Combine(fullOutput, Sha256SumsFileName)))
+        var staged = StagedDirectory.TryCreate(outputDirectory, out var created, sources);
+        using StagedDirectory? workspace = created;
+        if (workspace is null)
         {
-            return OperationResult<SealedReleaseOutcome>.Fail(
-                DiagnosticCodes.OutputExistsNoClobber,
-                $"Sealed outputs already exist in '{fullOutput}'; refusing to clobber.");
+            return OperationResult<SealedReleaseOutcome>.FailFrom(staged);
         }
+
+        string fullOutput = workspace.Scratch;
 
         OperationResult<Dictionary<string, DeclaredArtifactDescriptor>> declaredResult =
             await BuildDeclaredInventoryAsync(fullStaging, version, commitOid, cancellationToken);
@@ -68,7 +75,18 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         Dictionary<string, DeclaredArtifactDescriptor> declared = declaredResult.Value!;
-        OperationResult extraFileCheck = VerifyExactStagingInventory(fullStaging, declared.Keys);
+        var metadata = ArtifactInventory.CoreRequiredMetadataFiles;
+        if (prepared is not null)
+        {
+            OperationResult preparedCheck = VerifyExactStagingInventory(prepared, metadata);
+            if (!preparedCheck.IsSuccess)
+            {
+                return OperationResult<SealedReleaseOutcome>.FailFrom(preparedCheck);
+            }
+        }
+
+        OperationResult extraFileCheck = VerifyExactStagingInventory(fullStaging,
+            prepared is null ? declared.Keys : declared.Keys.Except(metadata, StringComparer.Ordinal));
         if (!extraFileCheck.IsSuccess)
         {
             return OperationResult<SealedReleaseOutcome>.FailFrom(extraFileCheck);
@@ -78,9 +96,8 @@ internal sealed class ReleaseArtifactSealer(
         foreach (DeclaredArtifactDescriptor descriptor in declared.Values.OrderBy(d => d.FileName, StringComparer.Ordinal))
         {
             OperationResult<SealedArtifactEntry> sealedFile = await SealSingleFileAsync(
-                fullStaging,
+                prepared is not null && metadata.Contains(descriptor.FileName) ? prepared : fullStaging,
                 fullOutput,
-                copyToSeparateOutput,
                 descriptor,
                 cancellationToken);
 
@@ -129,11 +146,17 @@ internal sealed class ReleaseArtifactSealer(
             return OperationResult<SealedReleaseOutcome>.FailFrom(writeSums);
         }
 
+        OperationResult promoted = workspace.Promote(cancellationToken);
+        if (!promoted.IsSuccess)
+        {
+            return OperationResult<SealedReleaseOutcome>.FailFrom(promoted);
+        }
+
         return OperationResult<SealedReleaseOutcome>.Ok(new SealedReleaseOutcome(
             manifest,
             sha256Sums,
-            manifestPath,
-            sha256SumsPath));
+            Path.Combine(workspace.Destination, ArtifactManifestFileName),
+            Path.Combine(workspace.Destination, Sha256SumsFileName)));
     }
 
     public async Task<OperationResult<VerifiedBundle>> VerifySealedDirectoryAsync(
@@ -285,7 +308,7 @@ internal sealed class ReleaseArtifactSealer(
             return validated.ToNonGeneric();
         }
 
-        declared[ImageManifestFileName] = new DeclaredArtifactDescriptor(ImageManifestFileName, ArtifactTier.Metadata);
+        declared.Add(ImageManifestFileName, new DeclaredArtifactDescriptor(ImageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
         return OperationResult.Ok();
     }
 
@@ -318,7 +341,7 @@ internal sealed class ReleaseArtifactSealer(
             return validated.ToNonGeneric();
         }
 
-        declared[PackageManifestFileName] = new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata);
+        declared.Add(PackageManifestFileName, new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
         foreach (DeclaredArtifactDescriptor claim in validated.Value!.Claims)
         {
             declared.Add(claim.FileName, claim);
@@ -330,7 +353,6 @@ internal sealed class ReleaseArtifactSealer(
     private async Task<OperationResult<SealedArtifactEntry>> SealSingleFileAsync(
         string fullStaging,
         string fullOutput,
-        bool copyToSeparateOutput,
         DeclaredArtifactDescriptor descriptor,
         CancellationToken cancellationToken)
     {
@@ -341,7 +363,23 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         string sourcePath = Path.Combine(fullStaging, descriptor.FileName);
-        string? destPath = copyToSeparateOutput ? Path.Combine(fullOutput, descriptor.FileName) : null;
+        string destPath = Path.Combine(fullOutput, descriptor.FileName);
+        if (descriptor.Capture is { } capture)
+        {
+            if (capture.SizeBytes > MaximumArchiveMemberBytes)
+            {
+                return OperationResult<SealedArtifactEntry>.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                    $"Metadata '{descriptor.FileName}' exceeds archive limit.");
+            }
+
+            var written = await PathSafety.WriteFileAtomicallyAsync(
+                destPath, Encoding.UTF8.GetBytes(capture.Text), overwrite: false, cancellationToken);
+            return written.IsSuccess
+                ? OperationResult<SealedArtifactEntry>.Ok(new SealedArtifactEntry(
+                    descriptor.FileName, "metadata", capture.Digest.Value, capture.SizeBytes))
+                : OperationResult<SealedArtifactEntry>.FailFrom(written);
+        }
+
         long tierLimit = descriptor.Tier == ArtifactTier.Binary ? _maximumBinaryFileBytes : _maximumMetadataFileBytes;
 
         OperationResult<(Sha256Digest Digest, long SizeBytes)> streamed = await StreamingFileHasher.HashAndOptionallyStageAsync(
@@ -358,7 +396,6 @@ internal sealed class ReleaseArtifactSealer(
 
         if (descriptor.ExpectedDigest is { } expectedDigest && !streamed.Value.Digest.FixedTimeEquals(expectedDigest))
         {
-            TryDeleteStagedCopy(destPath);
             return OperationResult<SealedArtifactEntry>.Fail(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 $"Artifact '{descriptor.FileName}' digest mismatch during single-read sealing: expected '{expectedDigest.Value}', got '{streamed.Value.Digest.Value}'.");
@@ -366,7 +403,6 @@ internal sealed class ReleaseArtifactSealer(
 
         if (descriptor.ExpectedSizeBytes is { } expectedSize && streamed.Value.SizeBytes != expectedSize)
         {
-            TryDeleteStagedCopy(destPath);
             return OperationResult<SealedArtifactEntry>.Fail(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 $"Artifact '{descriptor.FileName}' byte length mismatch: expected {expectedSize}, got {streamed.Value.SizeBytes}.");
@@ -569,23 +605,4 @@ internal sealed class ReleaseArtifactSealer(
         return OperationResult<Dictionary<string, Sha256Digest>>.Ok(map);
     }
 
-    private static void TryDeleteStagedCopy(string? path)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            return;
-        }
-
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort rollback of unverified staged artifact copy.
-        }
-    }
 }

@@ -17,7 +17,8 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
         Option<string> versionOption = new("--version") { Description = "Release SemVer version (X.Y.Z).", Required = true };
         Option<string> tagOption = new("--tag") { Description = "Release Git tag (vX.Y.Z).", Required = true };
         Option<string> commitOption = new("--commit") { Description = "Target Git commit OID.", Required = true };
-        Option<string?> outputDirOption = new("--output-dir") { Description = "Optional separate output directory for atomic single-read sealing." };
+        Option<string> outputDirOption = new("--output-dir") { Description = "Fresh destination for the sealed bundle.", Required = true };
+        Option<string?> preparedOption = new("--prepared-dir") { Description = "Separate prepared metadata directory when sealing a package stage." };
 
         Command command = new("seal-artifacts", "Seal release metadata, manifests, binaries, and SBOMs in one streaming pass into SHA256SUMS.")
         {
@@ -26,6 +27,7 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
             tagOption,
             commitOption,
             outputDirOption,
+            preparedOption,
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>
@@ -66,8 +68,9 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
                 parseResult.GetValue(dirOption)!,
                 version.Value,
                 commit.Value,
-                parseResult.GetValue(outputDirOption),
-                cancellationToken);
+                outputDirectory: parseResult.GetValue(outputDirOption)!,
+                preparedDirectory: parseResult.GetValue(preparedOption),
+                cancellationToken: cancellationToken);
 
             if (!outcome.IsSuccess)
             {

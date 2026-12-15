@@ -35,13 +35,14 @@ public sealed class PublicChangelogSynchronizerTests
         {
             foreach (string version in new[] { "0.2.0", "0.10.0" })
             {
-                string archive = Path.Combine(root, "docs", "internal", "releases", version);
+                string archive = Path.Combine(root, "stage", version);
                 Directory.CreateDirectory(archive);
                 await File.WriteAllTextAsync(Path.Combine(archive, "release-notes.md"), $"# {version}\n");
                 await File.WriteAllTextAsync(Path.Combine(archive, "release-context.v1.json"), "{}\n");
                 await File.WriteAllTextAsync(Path.Combine(archive, "release-rendering-context.v1.json"), "[]\n");
                 await File.WriteAllTextAsync(Path.Combine(archive, "contract-diff.v1.json"), "{}\n");
-                var sealedRelease = await sealer.SealAsync(archive, SemVerVersion.Parse(version).Value, new GitOid(SampleCommit));
+                var sealedRelease = await sealer.SealAsync(archive, SemVerVersion.Parse(version).Value, new GitOid(SampleCommit),
+                    outputDirectory: Path.Combine(root, "docs", "internal", "releases", version));
                 await Assert.That(sealedRelease.IsSuccess).IsTrue();
                 await steward.SignBlobAsync(sealedRelease.Value!.Sha256SumsPath, config.Trust.ChecksumNamespace.Value);
             }
@@ -93,7 +94,7 @@ public sealed class PublicChangelogSynchronizerTests
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync("steward@openislamu.invalid");
 
         string repoRoot = Path.Combine(steward.RootDirectory, "repo");
-        string archiveVersionDir = Path.Combine(repoRoot, "docs", "internal", "releases", "0.1.0");
+        string archiveVersionDir = Path.Combine(repoRoot, "stage", "0.1.0");
         string changelogDir = Path.Combine(repoRoot, "docs", "public", "changelog");
         string trustDir = Path.Combine(repoRoot, "eng", "release", "trust");
         Directory.CreateDirectory(archiveVersionDir);
@@ -125,7 +126,8 @@ public sealed class PublicChangelogSynchronizerTests
         OperationResult<SealedReleaseOutcome> sealedOutcome = await sealer.SealAsync(
             archiveVersionDir,
             SemVerVersion.Parse("0.1.0").Value,
-            new GitOid(SampleCommit));
+            new GitOid(SampleCommit),
+            outputDirectory: Path.Combine(repoRoot, "docs", "internal", "releases", "0.1.0"));
         await Assert.That(sealedOutcome.IsSuccess).IsTrue();
 
         await steward.SignBlobAsync(sealedOutcome.Value!.Sha256SumsPath, config.Trust.ChecksumNamespace.Value);

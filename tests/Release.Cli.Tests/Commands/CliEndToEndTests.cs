@@ -87,7 +87,7 @@ public sealed partial class CliEndToEndTests
         // 5. diff-contracts --initial-release
         string stageDir = Path.Combine(steward.RootDirectory, "stage");
         Directory.CreateDirectory(stageDir);
-        string diffOut = Path.Combine(stageDir, "contract-diff.v1.json");
+        string diffOut = Path.Combine(steward.RootDirectory, "contract-diff.v1.json");
         await AssertCommandOkAsync(
             ["--repo", repoRoot, "diff-contracts", "--head", headCommit, "--initial-release", "--output", diffOut],
             "contract_diff_ok: baseline=initial-release");
@@ -99,7 +99,7 @@ public sealed partial class CliEndToEndTests
             ["--repo", repoRoot, "build-package-manifest", "--directory", stageDir, "--version", "0.1.0", "--commit", headCommit, "--output", pkgManifestOut],
             "package_manifest_ok: packages=1");
 
-        // 7. prepare --dry-run into stageDir
+        string prepared = Path.Combine(steward.RootDirectory, "prepared");
         string releaseMetaDir = Path.Combine(repoRoot, "eng/release/inputs/0.1.0");
         Directory.CreateDirectory(releaseMetaDir);
         await File.WriteAllTextAsync(
@@ -112,11 +112,13 @@ public sealed partial class CliEndToEndTests
                 "--repo", repoRoot, "prepare",
                 "--version", "0.1.0",
                 "--package-manifest", pkgManifestOut,
-                "--output-dir", stageDir,
+                "--output-dir", prepared,
                 "--dry-run",
             ],
             "prepare_ok: version=0.1.0 baseline=initial-release dry_run=True");
-        string preparedNotes = await File.ReadAllTextAsync(Path.Combine(stageDir, "release-notes.md"));
+        await Assert.That(Directory.GetFiles(prepared).Length).IsEqualTo(4);
+        await Assert.That(Directory.GetFiles(stageDir).Length).IsEqualTo(2);
+        string preparedNotes = await File.ReadAllTextAsync(Path.Combine(prepared, "release-notes.md"));
         await Assert.That(preparedNotes).Contains("Initial CLI");
         await Assert.That(preparedNotes).Contains("Ship initial CLI.");
 
@@ -126,6 +128,7 @@ public sealed partial class CliEndToEndTests
             [
                 "--repo", repoRoot, "seal-artifacts",
                 "--directory", stageDir,
+                "--prepared-dir", prepared,
                 "--version", "0.1.0",
                 "--tag", "v0.1.0",
                 "--commit", headCommit,

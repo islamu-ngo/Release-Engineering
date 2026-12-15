@@ -92,13 +92,15 @@ public sealed class ArchiveRoundTripTests
         string stage = await PrepareCandidateAsync(fixture.RootDirectory, packageBytes);
         ReleaseArtifactSealer sealer = new(Config);
 
-        OperationResult<SealedReleaseOutcome> result = await sealer.SealAsync(stage, Version, Commit);
+        string destination = Path.Combine(fixture.RootDirectory, "sealed");
+        OperationResult<SealedReleaseOutcome> result = await sealer.SealAsync(stage, Version, Commit, outputDirectory: destination);
 
         await Assert.That(result.IsSuccess).IsEqualTo(fits);
         if (!fits)
         {
             await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
             await Assert.That(File.Exists(Path.Combine(stage, "SHA256SUMS"))).IsFalse();
+            await Assert.That(Directory.Exists(destination)).IsFalse();
         }
     }
 

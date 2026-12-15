@@ -10,6 +10,29 @@ namespace Release.Cli.Tests.Commands;
 public sealed partial class CliEndToEndTests
 {
     [Test]
+    public async Task Prepare_RequiresFreshOutputUnlessPreviewing()
+    {
+        using var steward = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
+        await InitializeSyntheticRepoAsync(steward, repo);
+        await steward.RunGitAsync(repo, "commit", "-S", "--allow-empty", "-m", "fix(cli): handle missing inputs");
+        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
+            "schemaVersion: 1\nversion: 0.1.1\nreleaseDate: 2026-12-14\npreviousPublishedTag: v0.1.0\n");
+        string[] args = ["--repo", repo, "prepare", "--release-dir", repo, "--version", "0.1.1"];
+        using BufferedCommandOutput missing = new();
+        await Assert.That(await CreateApp(missing).RunAsync(args)).IsEqualTo(ExitCodes.Usage);
+        await Assert.That(missing.OutText).IsEqualTo(string.Empty);
+        await AssertCommandOkAsync([.. args, "--dry-run"], "output_dir=preview-only");
+        string existing = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "prepared")).FullName;
+        using BufferedCommandOutput collision = new();
+        int exit = await CreateApp(collision).RunAsync([.. args, "--output-dir", existing]);
+        await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
+        await Assert.That(collision.ErrorText).Contains("output_exists_no_clobber");
+        await Assert.That(Directory.GetFileSystemEntries(existing).Length).IsEqualTo(0);
+        await Assert.That(File.Exists(Path.Combine(repo, "release-notes.md"))).IsFalse();
+    }
+
+    [Test]
     [Arguments("1.1.1", false, "release_semver_bump_mismatch")]
     [Arguments("2.0.0", false, "release_required_impact_missing")]
     [Arguments("2.0.0", true, null)]
@@ -38,7 +61,7 @@ public sealed partial class CliEndToEndTests
             : "";
         await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
             $"schemaVersion: 1\nversion: {version}\nreleaseDate: 2026-12-15\npreviousPublishedTag: v1.1.0\n{impacts}");
-        string output = Path.Combine(repo, "prepared");
+        string output = Path.Combine(steward.RootDirectory, "prepared");
         using BufferedCommandOutput console = new();
         int exit = await CreateApp(console).RunAsync(["--repo", repo, "prepare", "--version", version,
             "--release-dir", repo, "--output-dir", output]);
@@ -75,7 +98,7 @@ public sealed partial class CliEndToEndTests
         string head = await steward.RunGitAsync(repo, "rev-parse", "HEAD");
         await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
             "schemaVersion: 1\nversion: 0.1.1\nreleaseDate: 2026-12-14\npreviousPublishedTag: v0.1.0\n");
-        string output = Path.Combine(repo, "prepared");
+        string output = Path.Combine(steward.RootDirectory, "prepared");
 
         await AssertCommandOkAsync(
             ["--repo", repo, "prepare", "--release-dir", repo, "--version", "0.1.1", "--output-dir", output],
@@ -100,7 +123,7 @@ public sealed partial class CliEndToEndTests
         string earlier = await steward.RunGitAsync(repo, "rev-parse", "HEAD~1");
         await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
             $"schemaVersion: 1\nversion: 0.1.1\nreleaseDate: 2026-12-14\npreviousPublishedTag: {previous}\nbaseCommitOid: {earlier}\n");
-        string output = Path.Combine(repo, "prepared");
+        string output = Path.Combine(steward.RootDirectory, "prepared");
         using BufferedCommandOutput console = new();
 
         int exit = await CreateApp(console).RunAsync(

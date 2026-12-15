@@ -5,6 +5,31 @@ namespace Release.Cli.Configuration;
 
 internal static class PathSafety
 {
+    public static bool Overlap(string first, string second) =>
+        Contains(first, second) || Contains(second, first);
+
+    private static bool Contains(string root, string candidate)
+    {
+        string relative = Path.GetRelativePath(root, candidate);
+        return !Path.IsPathRooted(relative)
+            && relative != ".."
+            && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
+    }
+
+    public static OperationResult EnsureNoLinkedAncestor(string path)
+    {
+        for (DirectoryInfo? current = new(path); current is not null; current = current.Parent)
+        {
+            if (IsSymlinkOrReparsePoint(current.FullName))
+            {
+                return OperationResult.Fail(DiagnosticCodes.PathSymlinkRejected,
+                    $"Linked input or output path '{current.FullName}' is forbidden.");
+            }
+        }
+
+        return OperationResult.Ok();
+    }
+
     public static OperationResult EnsureNoSymlinkOrReparsePointInChain(string fullPath, string stopAtRoot)
     {
         string normalizedRoot = Path.GetFullPath(stopAtRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

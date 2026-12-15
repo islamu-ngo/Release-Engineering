@@ -313,3 +313,11 @@ Use one flat name per asset, up to 255 ASCII characters including any SBOM suffi
 The extension must match `format`. A case-sensitive `filePattern` (`*` or `?`) narrows that match. Without a pattern, the name must contain both surface and RID unless the RID is `any`. Use nonempty packages. For `cyclonedx-json`, supply a nonempty `<exact-package-filename>.cdx.json`; for `none`, omit all SBOM fields and files.
 
 `build-package-manifest` records package and configured SBOM hashes in `release-packages.v1.json`. `seal-artifacts` checks them while streaming into the sealed set. The caller signs `SHA256SUMS` with Cosign and attests with `actions/attest`.
+
+### Prepared and sealed directories
+
+`prepare --output-dir <prepared>` writes all four metadata files together. Without `--output-dir`, only `--dry-run` is valid; it validates the output in temporary storage and discards it. Add `--output-dir` to retain the preview.
+
+For a package stage, run `seal-artifacts --directory <packages> --prepared-dir <prepared> --output-dir <sealed> --version <version> --tag <tag> --commit <oid>`. Omit `--prepared-dir` only when `--directory` already contains every required file. The command never seals in place.
+
+Keep the input and destination directories separate, not nested or linked. Parent directories may exist; each output directory must be absent, even if it would otherwise be empty. A completed directory appears in a single move. If another producer wins, use a fresh destination.

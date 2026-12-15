@@ -30,21 +30,6 @@ internal static class StreamingFileHasher
                 $"Declared artifact '{sourcePath}' does not exist.");
         }
 
-        string? tempOutputPath = null;
-        if (destinationPath is not null)
-        {
-            if (File.Exists(destinationPath))
-            {
-                return OperationResult<(Sha256Digest, long)>.Fail(
-                    DiagnosticCodes.OutputExistsNoClobber,
-                    $"Refusing to clobber existing sealed output '{destinationPath}'.");
-            }
-
-            string outDir = Path.GetDirectoryName(destinationPath)!;
-            Directory.CreateDirectory(outDir);
-            tempOutputPath = Path.Combine(outDir, $".islamu-seal-{Guid.NewGuid():N}");
-        }
-
         byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkBytes);
         try
         {
@@ -56,8 +41,8 @@ internal static class StreamingFileHasher
                 ChunkBytes,
                 FileOptions.SequentialScan | FileOptions.Asynchronous);
 
-            await using FileStream? destination = tempOutputPath is not null
-                ? new FileStream(tempOutputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, ChunkBytes, useAsync: true)
+            await using FileStream? destination = destinationPath is not null
+                ? new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, ChunkBytes, useAsync: true)
                 : null;
 
             using IncrementalHash hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -69,12 +54,6 @@ internal static class StreamingFileHasher
                 totalBytes += read;
                 if (totalBytes > maximumBytes)
                 {
-                    if (destination is not null)
-                    {
-                        await destination.DisposeAsync();
-                        TryDeleteFile(tempOutputPath);
-                    }
-
                     return OperationResult<(Sha256Digest, long)>.Fail(
                         DiagnosticCodes.ArtifactSizeCeilingExceeded,
                         $"Artifact '{Path.GetFileName(sourcePath)}' exceeds tier ceiling of {maximumBytes} bytes.");
@@ -90,46 +69,20 @@ internal static class StreamingFileHasher
             if (destination is not null)
             {
                 await destination.FlushAsync(cancellationToken);
-                await destination.DisposeAsync();
-                File.Move(tempOutputPath!, destinationPath!, overwrite: false);
-                tempOutputPath = null;
             }
 
             Span<byte> hashBytes = stackalloc byte[SHA256.HashSizeInBytes];
             hasher.GetHashAndReset(hashBytes);
             return OperationResult<(Sha256Digest, long)>.Ok((Sha256Digest.FromHashBytes(hashBytes), totalBytes));
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            TryDeleteFile(tempOutputPath);
             return OperationResult<(Sha256Digest, long)>.Fail(
-                DiagnosticCodes.OutputExistsNoClobber,
-                $"I/O error while streaming '{Path.GetFileName(sourcePath)}': {ex.Message}");
+                "artifact_stream_failed", $"I/O error while streaming '{Path.GetFileName(sourcePath)}': {ex.Message}");
         }
         finally
         {
-            TryDeleteFile(tempOutputPath);
             ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
-
-    private static void TryDeleteFile(string? path)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            return;
-        }
-
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup of abandoned staging file.
         }
     }
 }

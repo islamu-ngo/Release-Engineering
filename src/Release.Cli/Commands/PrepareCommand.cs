@@ -9,6 +9,7 @@ using Release.Cli.Differs.Models;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
 using Release.Cli.Primitives;
+using Release.Cli.Sealing;
 using Release.Cli.Serialization;
 using Release.Cli.Trust;
 
@@ -33,7 +34,7 @@ internal sealed class PrepareCommand(
         Option<string?> releaseDirOption = new("--release-dir") { Description = "Author inputs (default eng/release/inputs/<version>)." };
         Option<string?> imageManifestOption = new("--image-manifest") { Description = "Optional path to release-images.v1.json." };
         Option<string?> packageManifestOption = new("--package-manifest") { Description = "Optional path to release-packages.v1.json." };
-        Option<string?> outputDirOption = new("--output-dir") { Description = "Directory for prepared release artifacts." };
+        Option<string?> outputDirOption = new("--output-dir") { Description = "Fresh directory for prepared metadata. Required unless --dry-run is set." };
         Option<bool> dryRunOption = new("--dry-run") { Description = "Write prepared artifacts only to --output-dir or an ephemeral temp directory." };
 
         Command command = new("prepare", "Validate inputs, diff contracts, synthesize cliff.toml, and render 3-persona release notes offline.")
@@ -186,9 +187,27 @@ internal sealed class PrepareCommand(
             }
 
             bool dryRun = parseResult.GetValue(dryRunOption);
-            string outputDir = ResolveOutputDirectory(parseResult.GetValue(outputDirOption), releaseDir, dryRun);
+            string? outputDir = parseResult.GetValue(outputDirOption);
+            bool previewOnly = dryRun && outputDir is null;
+            if (previewOnly)
+            {
+                outputDir = Path.Combine(Path.GetTempPath(), $"islamu-preview-{Guid.NewGuid():N}");
+            }
+
+            List<string> inputs = [releaseDir];
+            string?[] paths = [parseResult.GetValue(packageManifestOption), parseResult.GetValue(imageManifestOption)];
+            inputs.AddRange(paths.Where(path => !string.IsNullOrWhiteSpace(path))
+                .Select(path => Path.GetDirectoryName(Path.GetFullPath(path!))!));
+
+            var staged = StagedDirectory.TryCreate(outputDir ?? string.Empty, out var created, [.. inputs]);
+            using StagedDirectory? workspace = created;
+            if (workspace is null)
+            {
+                return _contextLoader.EmitFailure(staged);
+            }
+
             OperationResult writeResult = await WritePreparedArtifactsAsync(
-                outputDir,
+                workspace.Scratch,
                 contractDiff.Value,
                 releaseContext.Value!,
                 contextBytes,
@@ -200,7 +219,17 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(writeResult);
             }
 
-            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={releaseContext.Value!.BaselineStatus} dry_run={dryRun} {contractDiff.Value.DescribeRange()} output_dir={outputDir}");
+            if (!previewOnly)
+            {
+                OperationResult promoted = workspace.Promote(cancellationToken);
+                if (!promoted.IsSuccess)
+                {
+                    return _contextLoader.EmitFailure(promoted);
+                }
+            }
+
+            string destination = previewOnly ? "preview-only" : workspace.Destination;
+            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={releaseContext.Value!.BaselineStatus} dry_run={dryRun} {contractDiff.Value.DescribeRange()} output_dir={destination}");
             return ExitCodes.Success;
         });
 
@@ -258,11 +287,10 @@ internal sealed class PrepareCommand(
             ("release-rendering-context.v1.json", renderingContext),
             ("release-notes.md", Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
         ];
-        Directory.CreateDirectory(outputDir);
         foreach ((string name, byte[] content) in files)
         {
             OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                Path.Combine(outputDir, name), content, overwrite: true, cancellationToken);
+                Path.Combine(outputDir, name), content, overwrite: false, cancellationToken);
             if (!write.IsSuccess)
             {
                 return write;
@@ -270,17 +298,5 @@ internal sealed class PrepareCommand(
         }
 
         return OperationResult.Ok();
-    }
-
-    private static string ResolveOutputDirectory(string? explicitOutput, string releaseDir, bool dryRun)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitOutput))
-        {
-            return Path.GetFullPath(explicitOutput);
-        }
-
-        return dryRun
-            ? Path.Combine(Path.GetTempPath(), $"islamu-prepare-dryrun-{Guid.NewGuid():N}")
-            : releaseDir;
     }
 }

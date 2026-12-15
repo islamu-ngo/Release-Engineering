@@ -51,16 +51,18 @@ packages="$STAGE/release-packages.v1.json"
 images="$STAGE/release-images.v1.json"
 identity=(--version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT")
 release build-package-manifest --directory "$STAGE" "${identity[@]}" --output "$packages"
-prepare=(--version "$RELEASE_VERSION" --package-manifest "$packages" --output-dir "$STAGE")
+workspace=$(mktemp -d "$RUNNER_TEMP/release.XXXXXXXX")
+prepared="$workspace/prepared"
+sealed="$workspace/sealed"
+prepare=(--version "$RELEASE_VERSION" --package-manifest "$packages" --output-dir "$prepared")
 if [[ -n ${RELEASE_DIR:-} ]]; then prepare+=(--release-dir "$RELEASE_DIR"); fi
 if [[ -f $images ]]; then prepare+=(--image-manifest "$images"); fi
 if [[ ${DRY_RUN:-false} == true ]]; then prepare+=(--dry-run); fi
 # prepare runs the contract diff pipeline with the same resolved base and head as the notes.
 release prepare "${prepare[@]}"
 [[ $(git rev-parse HEAD) == "$RELEASE_COMMIT" ]] || fail 'Checkout changed during preparation.'
-sealed=$(mktemp -d "$RUNNER_TEMP/sealed.XXXXXXXX")
 identity+=(--tag "v$RELEASE_VERSION")
-release seal-artifacts --directory "$STAGE" "${identity[@]}" --output-dir "$sealed"
+release seal-artifacts --directory "$STAGE" --prepared-dir "$prepared" "${identity[@]}" --output-dir "$sealed"
 release verify-checksums --directory "$sealed" "${identity[@]}"
 manifests=("$sealed/release-packages.v1.json")
 if [[ -f $images ]]; then manifests+=("$sealed/release-images.v1.json"); fi

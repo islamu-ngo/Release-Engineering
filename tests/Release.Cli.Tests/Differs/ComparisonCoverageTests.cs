@@ -58,7 +58,7 @@ public sealed class ComparisonCoverageTests
         string range = origin == "initial-release" ? $"baseCommitOid: {baseline}" : "previousPublishedTag: v1.1.0";
         await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
             $"schemaVersion: 1\nversion: 1.1.1\nreleaseDate: 2026-12-15\n{range}\n");
-        string output = Path.Combine(repo, "prepared");
+        string output = Path.Combine(fixture.RootDirectory, "prepared");
         var result = await InvokeAsync(repo, ["prepare", "--release-dir", repo, "--version", "1.1.1", "--output-dir", output]);
         await Assert.That(result.Exit).IsEqualTo(0);
         using JsonDocument diff = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "contract-diff.v1.json")));

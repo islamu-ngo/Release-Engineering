@@ -115,7 +115,8 @@ public sealed class PublicProjectionTests
         string baseline = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
         await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", $"fix(cli): {Value("commit", "subject", "update guidance")}",
             "-m", "Change-Id: CHG-2026-0001\nCo-authored-by: Synthetic Contributor <private@example.invalid>");
-        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"), $"""
+        string input = Directory.CreateDirectory(Path.Combine(repo, "inputs")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(input, "release.yaml"), $"""
             schemaVersion: 1
             version: 0.1.0
             releaseDate: 2026-12-15
@@ -127,7 +128,7 @@ public sealed class PublicProjectionTests
                 detail: {Value("release", "detail", "Renew settings")}
                 reference: {Value("release", "reference", "installation")}
             """);
-        string changes = Directory.CreateDirectory(Path.Combine(repo, "changes")).FullName;
+        string changes = Directory.CreateDirectory(Path.Combine(input, "changes")).FullName;
         await File.WriteAllTextAsync(Path.Combine(changes, "CHG-2026-0001.yaml"), $"""
             schemaVersion: 1
             id: CHG-2026-0001
@@ -150,7 +151,7 @@ public sealed class PublicProjectionTests
         ToolchainStore store = new();
         CliApplication app = new(output, new ProcessRunner(), store, new ToolchainDownloader(store));
         int exit = await app.RunAsync(["--repo", repo, "prepare", "--version", "0.1.0",
-            "--release-dir", repo, "--output-dir", destination]);
+            "--release-dir", Path.Combine(repo, "inputs"), "--output-dir", destination]);
         return (exit, output.OutText, output.ErrorText);
     }
 }

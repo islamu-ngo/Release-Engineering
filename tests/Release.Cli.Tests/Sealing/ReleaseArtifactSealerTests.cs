@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
+using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Primitives;
 using Release.Cli.Sealing;
@@ -19,6 +20,131 @@ public sealed class ReleaseArtifactSealerTests
 {
     private const string SampleCommit = "9d1588801234567890abcdef1234567890abcdef";
     private const int LargeBinaryBytes = (17 * 1024 * 1024) + 123;
+
+    [Test]
+    public async Task Promotion_CompetingCompleteSetsHaveOneWinner()
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string target = Path.Combine(fixture.RootDirectory, "completed");
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource second = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> left = ProduceAsync("left", first);
+        Task<bool> right = ProduceAsync("right", second);
+        await Task.WhenAll(first.Task, second.Task).WaitAsync(TimeSpan.FromSeconds(10));
+        release.SetResult();
+        bool[] outcomes = await Task.WhenAll(left, right);
+        await Assert.That(outcomes.Count(success => success)).IsEqualTo(1);
+        string winner = outcomes[0] ? "left" : "right";
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "start"))).IsEqualTo(winner);
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "end"))).IsEqualTo(winner);
+        await Assert.That(Directory.GetDirectories(fixture.RootDirectory).Length).IsEqualTo(1);
+
+        async Task<bool> ProduceAsync(string origin, TaskCompletionSource ready)
+        {
+            var result = StagedDirectory.TryCreate(target, out var created);
+            using StagedDirectory workspace = created!;
+            await Assert.That(result.IsSuccess).IsTrue();
+            await File.WriteAllTextAsync(Path.Combine(workspace.Scratch, "start"), origin);
+            await File.WriteAllTextAsync(Path.Combine(workspace.Scratch, "end"), origin);
+            ready.SetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return workspace.Promote(CancellationToken.None).IsSuccess;
+        }
+    }
+
+    [Test]
+    public async Task Promotion_InterruptedLastWriteAndCancellationNeverRollBackTheWinner()
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string target = Path.Combine(fixture.RootDirectory, "completed");
+        using CancellationTokenSource cancellation = new();
+        var first = StagedDirectory.TryCreate(target, out var created);
+        using (StagedDirectory workspace = created!)
+        {
+            await Assert.That(first.IsSuccess).IsTrue();
+            await File.WriteAllTextAsync(Path.Combine(workspace.Scratch, "first"), "previous");
+            string last = Directory.CreateDirectory(Path.Combine(workspace.Scratch, "last")).FullName;
+            var failed = await PathSafety.WriteFileAtomicallyAsync(last, "last"u8.ToArray(), overwrite: false);
+            await Assert.That(failed.IsSuccess).IsFalse();
+            await cancellation.CancelAsync();
+            await Assert.That(() => workspace.Promote(cancellation.Token)).Throws<OperationCanceledException>();
+        }
+
+        await Assert.That(Directory.GetDirectories(fixture.RootDirectory).Length).IsEqualTo(0);
+        using CancellationTokenSource after = new();
+        var retry = StagedDirectory.TryCreate(target, out var next);
+        using (StagedDirectory workspace = next!)
+        {
+            await Assert.That(retry.IsSuccess).IsTrue();
+            await File.WriteAllTextAsync(Path.Combine(workspace.Scratch, "done"), "complete");
+            await Assert.That(workspace.Promote(after.Token).IsSuccess).IsTrue();
+            await after.CancelAsync();
+        }
+
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "done"))).IsEqualTo("complete");
+    }
+
+    [Test]
+    [Arguments("existing")]
+    [Arguments("nested")]
+    [Arguments("linked-parent")]
+    [Arguments("alias")]
+    public async Task Seal_RejectsUnsafeDestinationsWithoutChangingTheSource(string kind)
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string root = fixture.RootDirectory;
+        string source = await CreateMetadataAsync(root, "source");
+        string link = Path.Combine(root, "link");
+        Directory.CreateSymbolicLink(link, root);
+        string destination = kind switch
+        {
+            "existing" => Directory.CreateDirectory(Path.Combine(root, "existing")).FullName,
+            "nested" => Path.Combine(source, "out"),
+            "linked-parent" => Path.Combine(link, "out"),
+            _ => Path.Combine(source, "..", "source"),
+        };
+        var result = await MetadataSealer().SealAsync(source, SemVerVersion.Parse("0.1.0").Value,
+            new GitOid(SampleCommit), outputDirectory: destination);
+        await Assert.That(result.IsSuccess).IsFalse();
+        await Assert.That(Directory.GetFileSystemEntries(source).Length).IsEqualTo(4);
+        await Assert.That(File.Exists(Path.Combine(destination, "SHA256SUMS"))).IsFalse();
+        await Assert.That(Directory.Exists(Path.Combine(root, "out"))).IsFalse();
+    }
+
+    [Test]
+    public async Task Seal_FailedLastMemberLeavesNoDestinationAndCanRetry()
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string source = await CreateMetadataAsync(fixture.RootDirectory, "source");
+        string destination = Path.Combine(fixture.RootDirectory, "sealed");
+        string last = Path.Combine(source, "release-rendering-context.v1.json");
+        File.Delete(last);
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var failed = await MetadataSealer().SealAsync(source, version, new GitOid(SampleCommit), destination);
+        await Assert.That(failed.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactMissing);
+        await Assert.That(Directory.Exists(destination)).IsFalse();
+        await Assert.That(Directory.GetDirectories(fixture.RootDirectory).Length).IsEqualTo(1);
+        await File.WriteAllTextAsync(last, "source");
+        var retry = await MetadataSealer().SealAsync(source, version, new GitOid(SampleCommit), destination);
+        await Assert.That(retry.IsSuccess).IsTrue();
+        await Assert.That(Directory.GetFiles(destination).Length).IsEqualTo(6);
+        await Assert.That(Directory.GetFiles(source).Length).IsEqualTo(4);
+    }
+
+    private static ReleaseArtifactSealer MetadataSealer() => new(PolicyTestFixtures.CreateSampleReleaseConfig(
+        slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums"));
+
+    private static async Task<string> CreateMetadataAsync(string root, string name)
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+        foreach (string file in new[] { "contract-diff.v1.json", "release-context.v1.json", "release-notes.md", "release-rendering-context.v1.json" })
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, file), name);
+        }
+
+        return directory;
+    }
 
     [Test]
     public async Task SealAsync_WorstBreak2_StreamsLargeBinaryOver16MiBAndVerifiesRoundTripAsync()
