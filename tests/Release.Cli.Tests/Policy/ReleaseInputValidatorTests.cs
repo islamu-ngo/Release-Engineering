@@ -61,9 +61,24 @@ public sealed class ReleaseInputValidatorTests
 
         await Assert.That(summaryEmbargo.IsSuccess).IsFalse();
         await Assert.That(summaryEmbargo.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseEmbargoViolation);
+        await Assert.That(summaryEmbargo.Message!).DoesNotContain("EMBARGOED");
 
         await Assert.That(commitEmbargo.IsSuccess).IsFalse();
         await Assert.That(commitEmbargo.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseEmbargoViolation);
+        await Assert.That(commitEmbargo.Message!).DoesNotContain("DO-NOT-PUBLISH");
+    }
+
+    [Test]
+    public async Task Validate_RejectsPersonalAddressesInNestedGuidanceInsteadOfSilentlyStrippingThem()
+    {
+        ReleaseInputValidator validator = new(PolicyTestFixtures.CreateStandardPolicy());
+        ChangeFragment fragment = new(1, ChangeId.Parse("CHG-2026-0001").Value, "fix", "cli", "Changes",
+            "Update", "Summary", Backport: false, Impacts: [new("operator", "required", "Read", "sample@example.invalid")]);
+        var result = validator.Validate(
+            $"schemaVersion: 1\nversion: 0.1.0\nreleaseDate: 2026-12-15\nbaseCommitOid: {SampleBaseOid}\n",
+            maintainerSummary: "Public", fragments: [fragment]);
+        await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleasePiiEmailDetected);
+        await Assert.That(result.Message!).DoesNotContain("sample@example.invalid");
     }
 
     [Test]

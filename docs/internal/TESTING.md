@@ -43,6 +43,7 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
    - Missing lockfile entry for requested platform/architecture → **fails closed**.
 4. **Release Notes & Privacy (`Policy/`):**
+   - `PublicProjectionTests` checks both impact sources, headings, contributor prose and custom template output with the real renderer. A rejection must leave all four prior files byte-identical, create no new output directory and omit the rejected text from both output streams. Clean guidance appears once per entry.
    - Commit trailer or author metadata containing email addresses (`user@example.com`) → **stripped from rendered context**.
    - Commit or fragment containing embargoed markers (`EMBARGOED`, `DO-NOT-PUBLISH`) → **blocks release preparation**.
    - `git-cliff` config attempting shell command execution → **blocked via `--no-exec`**.

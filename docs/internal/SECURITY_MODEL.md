@@ -14,7 +14,7 @@ Because **`islamu-ngo/Release-Engineering`** is consumed by every ISLAMU reposit
 | **Filesystem / Staging Race (`TOCTOU`)** | Artifact modified between hashing and upload or sealing | Single-read streaming hash & stage pass in `ISLAMU.Release`, followed by post-upload round-trip SHA-256 verification before flipping `draft: false`. |
 | **Tag Tampering / Release Clobbering** | Lightweight tag spoofing, moved/re-pushed tag, or overwriting an already-published release | `preflight-tag` validates annotated tag object type, OpenSSH signature under `git`, exact tag-object SHA vs. `refs/tags/v*`, and fails closed if a non-draft release exists. |
 | **Untrusted External Binaries** | Upstream download mirror compromise or MITM during CLI execution | `toolchain.lock.json` enforces exact SHA-256 verification before executing `git-cliff`, `oasdiff`, `nfpm`, or `syft`; `git-cliff` runs offline with `--no-exec`. |
-| **PII & Embargo Leakage** | Contributor email addresses, private tokens, or embargoed CVE details leaking into public changelogs | Allowlisted JSON context projection strips emails; embargo keyword guard fails closed; Model 2 contributor credits use public GitHub handles only. |
+| **PII & Embargo Leakage** | Contributor addresses, private tokens or restricted prose entering public files | Reject unsafe authored guidance before evaluation. Check decoded JSON strings and final rendered Markdown before writing. Never echo the matching marker or renderer stderr. Exclude contributor trailers; optional public handle credits remain outside sealed evidence. |
 
 ---
 

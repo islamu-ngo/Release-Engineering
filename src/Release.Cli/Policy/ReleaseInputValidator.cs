@@ -111,7 +111,18 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
                 "Initial release (previousPublishedTag: null) requires baseCommitOid.");
         }
 
-        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, impacts.Value!);
+        ChangeImpactEntry[] publicImpacts = impacts.Value!
+            .Concat(fragments.SelectMany(fragment => fragment.Impacts))
+            .Select(impact => impact with
+            {
+                Category = impact.Category.Trim(),
+                Disposition = impact.Disposition.Trim(),
+                Detail = impact.Detail.Trim(),
+                Reference = impact.Reference.Trim(),
+            })
+            .Distinct()
+            .ToArray();
+        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, publicImpacts);
         if (!safetyCheck.IsSuccess)
         {
             return OperationResult<ReleaseManifestInput>.FailFrom(safetyCheck);
@@ -124,7 +135,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             previousTag.Value,
             baseCommit.Value,
             maintainerSummary.Trim(),
-            impacts.Value!,
+            publicImpacts,
             fragments));
     }
 
@@ -168,7 +179,8 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
         foreach (ChangeImpactEntry impact in impacts)
         {
-            OperationResult impactCheck = ScanPublicProse($"{impact.Detail} {impact.Reference}", $"impact '{impact.Category}'");
+            OperationResult impactCheck = ScanPublicProse(
+                $"{impact.Category}\n{impact.Disposition}\n{impact.Detail}\n{impact.Reference}", "impact guidance");
             if (!impactCheck.IsSuccess)
             {
                 return impactCheck;
@@ -177,7 +189,8 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
         foreach (ChangeFragment fragment in fragments)
         {
-            OperationResult fragCheck = ScanPublicProse($"{fragment.Title}\n{fragment.Summary}", $"fragment '{fragment.Id.Value}'");
+            OperationResult fragCheck = ScanPublicProse(
+                $"{fragment.Group}\n{fragment.Title}\n{fragment.Summary}", "change fragment");
             if (!fragCheck.IsSuccess)
             {
                 return fragCheck;
@@ -187,23 +200,8 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         return OperationResult.Ok();
     }
 
-    private OperationResult ScanPublicProse(string text, string surface)
-    {
-        OperationResult safety = ContentSafetyScanner.CheckContent(text, _policy.EmbargoKeywords, surface);
-        if (!safety.IsSuccess)
-        {
-            return safety;
-        }
-
-        if (ContentSafetyScanner.ContainsEmail(text))
-        {
-            return OperationResult.Fail(
-                DiagnosticCodes.ReleasePiiEmailDetected,
-                $"Email address detected in {surface}; personal email addresses are prohibited in public release artifacts.");
-        }
-
-        return OperationResult.Ok();
-    }
+    private OperationResult ScanPublicProse(string text, string surface) =>
+        ContentSafetyScanner.CheckPublicText(text, _policy.EmbargoKeywords, surface);
 
     private static OperationResult<SemVerVersion> ParseVersionField(StrictYamlMapping root)
     {

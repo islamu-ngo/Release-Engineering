@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Differs;
@@ -159,9 +160,11 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(renderingContext);
             }
 
+            byte[] contextBytes = SerializeDocument(renderingContext.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
             OperationResult<string> renderedNotes = await _cliffRenderer.RenderReleaseNotesAsync(
                 cliffToml.Value!,
-                renderingContext.Value!,
+                contextBytes,
+                embargoKeywords: policies.Value.Policy.EmbargoKeywords,
                 overrideLockPath: lockOverride.Value,
                 cancellationToken: cancellationToken);
             if (!renderedNotes.IsSuccess)
@@ -175,8 +178,9 @@ internal sealed class PrepareCommand(
                 outputDir,
                 contractDiff.Value,
                 releaseContext.Value!,
-                renderingContext.Value!,
+                contextBytes,
                 renderedNotes.Value!,
+                policies.Value.Policy.EmbargoKeywords,
                 cancellationToken);
             if (!writeResult.IsSuccess)
             {
@@ -210,29 +214,42 @@ internal sealed class PrepareCommand(
         return synthesizer.ValidateCustomConfig(content, customPath.Value!);
     }
 
+    private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, typeInfo).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
+
     private static async Task<OperationResult> WritePreparedArtifactsAsync(
         string outputDir,
         ContractDiffDocument contractDiff,
         ReleaseContextDocument releaseContext,
-        ReleaseRenderingContextEntry[] renderingContext,
+        byte[] renderingContext,
         string releaseNotesMarkdown,
+        IReadOnlyList<string> embargoKeywords,
         CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(outputDir);
-        UTF8Encoding utf8 = new(false);
+        byte[] diff = SerializeDocument(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument);
+        byte[] context = SerializeDocument(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
+        foreach (byte[] document in new[] { diff, context })
+        {
+            OperationResult safety = ContentSafetyScanner.CheckPublicJson(document, embargoKeywords);
+            if (!safety.IsSuccess)
+            {
+                return safety;
+            }
+        }
 
-        (string FileName, string Content)[] files =
+        // The renderer validated these exact context bytes and the resulting Markdown.
+        (string FileName, byte[] Content)[] files =
         [
-            ("contract-diff.v1.json", JsonSerializer.Serialize(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n"),
-            ("release-context.v1.json", JsonSerializer.Serialize(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n"),
-            ("release-rendering-context.v1.json", JsonSerializer.Serialize(renderingContext, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n"),
-            ("release-notes.md", releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n"),
+            ("contract-diff.v1.json", diff),
+            ("release-context.v1.json", context),
+            ("release-rendering-context.v1.json", renderingContext),
+            ("release-notes.md", Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
         ];
-
-        foreach ((string name, string content) in files)
+        Directory.CreateDirectory(outputDir);
+        foreach ((string name, byte[] content) in files)
         {
             OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                Path.Combine(outputDir, name), utf8.GetBytes(content), overwrite: true, cancellationToken);
+                Path.Combine(outputDir, name), content, overwrite: true, cancellationToken);
             if (!write.IsSuccess)
             {
                 return write;

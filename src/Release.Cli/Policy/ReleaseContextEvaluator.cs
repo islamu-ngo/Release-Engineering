@@ -111,8 +111,7 @@ internal sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Relea
 
     private OperationResult ValidateRequiredBreakingImpacts(ReleaseManifestInput manifest)
     {
-        HashSet<string> presentCategories = manifest.Impacts
-            .Concat(manifest.Fragments.SelectMany(f => f.Impacts))
+        HashSet<string> presentCategories = manifest.PublicImpacts
             .Select(i => i.Category)
             .ToHashSet(StringComparer.Ordinal);
 

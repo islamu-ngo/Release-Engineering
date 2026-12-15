@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Release.Cli.Abstractions;
 
@@ -20,15 +21,47 @@ internal static partial class ContentSafetyScanner
             return OperationResult.Ok();
         }
 
-        string? matched = embargoKeywords.FirstOrDefault(keyword =>
+        bool matched = embargoKeywords.Any(keyword =>
             !string.IsNullOrWhiteSpace(keyword)
             && content.Contains(keyword, StringComparison.OrdinalIgnoreCase));
 
-        return matched is not null
+        return matched
             ? OperationResult.Fail(
                 DiagnosticCodes.ReleaseEmbargoViolation,
-                $"Embargo marker '{matched}' detected in {surface}; release preparation blocked.")
+                $"Embargo marker detected in {surface}; release preparation blocked.")
             : OperationResult.Ok();
+    }
+
+    public static OperationResult CheckPublicText(string text, IReadOnlyList<string> embargoKeywords, string surface)
+    {
+        OperationResult safety = CheckContent(text, embargoKeywords, surface);
+        if (!safety.IsSuccess)
+        {
+            return safety;
+        }
+
+        return ContainsEmail(text)
+            ? OperationResult.Fail(DiagnosticCodes.ReleasePiiEmailDetected, $"Email address detected in {surface}.")
+            : OperationResult.Ok();
+    }
+
+    public static OperationResult CheckPublicJson(ReadOnlySpan<byte> json, IReadOnlyList<string> embargoKeywords)
+    {
+        // Inspect decoded values: the serializer may escape characters in a restricted string.
+        Utf8JsonReader reader = new(json);
+        while (reader.Read())
+        {
+            if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+            {
+                OperationResult check = CheckPublicText(reader.GetString()!, embargoKeywords, "public JSON");
+                if (!check.IsSuccess)
+                {
+                    return check;
+                }
+            }
+        }
+
+        return OperationResult.Ok();
     }
 
     private static OperationResult CheckSecrets(string content, string surface)
