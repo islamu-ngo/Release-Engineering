@@ -30,7 +30,7 @@ internal sealed class PrepareCommand(
     public Command Build()
     {
         Option<string> versionOption = new("--version") { Description = "Target SemVer version (X.Y.Z).", Required = true };
-        Option<string?> releaseDirOption = new("--release-dir") { Description = "Directory containing release.yaml and summary.md." };
+        Option<string?> releaseDirOption = new("--release-dir") { Description = "Author inputs (default eng/release/inputs/<version>)." };
         Option<string?> imageManifestOption = new("--image-manifest") { Description = "Optional path to release-images.v1.json." };
         Option<string?> packageManifestOption = new("--package-manifest") { Description = "Optional path to release-packages.v1.json." };
         Option<string?> outputDirOption = new("--output-dir") { Description = "Directory for prepared release artifacts." };
@@ -73,7 +73,13 @@ internal sealed class PrepareCommand(
                 return _contextLoader.EmitFailure(policies);
             }
 
-            string releaseDir = ResolveReleaseDirectory(ctx, parseResult.GetValue(releaseDirOption), versionResult.Value);
+            var input = ReleaseInputDirectory.Resolve(ctx, versionResult.Value, parseResult.GetValue(releaseDirOption));
+            if (!input.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(input);
+            }
+
+            string releaseDir = input.Value!.Selected;
             ReleaseInputValidator inputValidator = new(policies.Value.Policy);
             OperationResult<ReleaseManifestInput> manifestResult = inputValidator.LoadAndValidate(releaseDir);
             if (!manifestResult.IsSuccess)
@@ -102,6 +108,12 @@ internal sealed class PrepareCommand(
             if (!evaluatedCommits.IsSuccess)
             {
                 return _contextLoader.EmitFailure(evaluatedCommits);
+            }
+
+            OperationResult links = ReleaseInputValidator.ValidateLinks(manifest.Fragments, evaluatedCommits.Value!);
+            if (!links.IsSuccess)
+            {
+                return _contextLoader.EmitFailure(links);
             }
 
             OperationResult<ContractDiffDocument> contractDiff = await _diffPipeline.RunAsync(
@@ -258,11 +270,6 @@ internal sealed class PrepareCommand(
 
         return OperationResult.Ok();
     }
-
-    private static string ResolveReleaseDirectory(LoadedCommandContext ctx, string? explicitDir, SemVerVersion version) =>
-        string.IsNullOrWhiteSpace(explicitDir)
-            ? Path.Combine(ctx.RepositoryRoot, ctx.Config.Changelog.ArchiveRoot.Value, version.Value)
-            : Path.GetFullPath(explicitDir);
 
     private static string ResolveOutputDirectory(string? explicitOutput, string releaseDir, bool dryRun)
     {

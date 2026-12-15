@@ -24,15 +24,10 @@ internal sealed class PreflightCommitCommand(CommandContextLoader contextLoader,
                 result.AddError($"Unrecognized option '{value}'.");
             }
         });
-        Option<string?> targetOption = new("--target")
-        {
-            Description = "Optional target ref for context.",
-        };
 
         Command command = new("preflight-commit", "Validate a single commit message against release policy and scope registry.")
         {
             messageFileArg,
-            targetOption,
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>

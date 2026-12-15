@@ -26,9 +26,12 @@ internal sealed class GitCliffContextEnricher(ReleasePolicy policy)
                 continue;
             }
 
-            ChangeFragment? fragment = commit.ChangeId is { } id && fragmentsById.TryGetValue(id, out ChangeFragment? found)
-                ? found
-                : null;
+            ChangeFragment? fragment = null;
+            if (commit.ChangeId is { } id && !fragmentsById.TryGetValue(id, out fragment))
+            {
+                return OperationResult<ReleaseRenderingContextEntry[]>.Fail(
+                    "change_fragment_missing", $"No fragment for {id} in this release.");
+            }
 
             string safeMessage = ContentSafetyScanner.StripEmails(commit.Subject);
             string? safeBreaking = commit.BreakingDescription is not null

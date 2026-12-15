@@ -39,7 +39,7 @@ This loop **validates everything continuously** without publishing releases:
 
 1. **On your workstation (100% offline):**
    - Run `dotnet tool restore` once.
-   - Every `git commit` runs `.githooks/commit-msg` → `islamu-release preflight-commit`: enforces Conventional Commits, checks the repository's `scope-registry.yaml`, requires `!` + `BREAKING CHANGE:` on breaking commits, and validates optional high-impact `CHG-*.yaml` fragments. Non-breaking internal commits (`chore`, `test`, `ci`, `refactor`, etc.) are omitted automatically and require zero `Changelog: skip` trailers.
+   - With `.githooks/commit-msg` installed, `islamu-release preflight-commit` checks Conventional Commits, registered scopes, breaking signals and optional `Change-Id:` syntax. `prepare` checks the actual fragments against the selected commit range. Non-breaking internal commits (`chore`, `test`, `ci`, `refactor`, etc.) are omitted automatically and require no `Changelog: skip` trailer.
 2. **In GitHub Actions on PR / push to `main` or `develop`:**
    - **Normal product CI** builds and tests the repository as usual.
    - **Workflow security gate** calls `islamu-ngo/Release-Engineering/.github/workflows/_workflow-security.yml@<40-char-sha>` (runs `actionlint`, SHA-pinned `zizmor`, 40-char Action SHA-pin audit across both workflows and Composite Actions, and `@sha256:` Dockerfile base-image pin audit).
@@ -52,7 +52,7 @@ When you are ready to ship a release (`v0.1.0`, `v0.2.0-rc.1`, etc.):
 
 #### Step 1: Pre-Tag Intent & Offline Dry-Run (Local)
 
-- Commit the small human release intent under `docs/internal/releases/<version>/{release.yaml,summary.md}` on `main`/`develop`.
+- Commit `eng/release/inputs/<version>/{release.yaml,summary.md}` and any linked `changes/CHG-*.yaml` files. Keep these out of the verified archive.
 - Optionally preview everything offline before tagging:
   ```bash
   dotnet tool run islamu-release -- prepare --version "0.1.0" --dry-run

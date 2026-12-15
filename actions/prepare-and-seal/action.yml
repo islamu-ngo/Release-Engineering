@@ -11,7 +11,7 @@ inputs:
     description: Fresh staging directory containing archives and any release-images.v1.json.
     required: true
   release-dir:
-    description: Release metadata directory. Defaults to the configured archive root plus version.
+    description: Author inputs directory. Defaults to eng/release/inputs/<version>, separate from the signed archive.
     default: ''
   cli-mode:
     description: tool, source or standalone.

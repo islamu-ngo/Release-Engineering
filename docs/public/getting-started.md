@@ -131,7 +131,9 @@ jobs:
           token: ${{ github.token }}
 ```
 
-Commit `release.yaml` and `summary.md` under `eng/release/inputs/<version>/` before tagging. Pass this path as `release-dir` and keep the post-release archive separate. Transfer outputs between jobs using immutable artifact IDs with digest checking. Pass `fromJSON(needs.prepare-and-seal.outputs.subjects)` to the signing matrix and require the entire matrix before publishing. See [the action contracts](actions-and-workflows.md) for registry credentials and permissions.
+Commit `release.yaml` and `summary.md` under `eng/release/inputs/<version>/` before tagging. The Action and CLI use this directory by default. Keep the post-release archive separate. Transfer outputs between jobs using immutable artifact IDs with digest checking. Pass `fromJSON(needs.prepare-and-seal.outputs.subjects)` to the signing matrix and require the entire matrix before publishing. See [the action contracts](actions-and-workflows.md) for registry credentials and permissions.
+
+For a change needing additional guidance, run `islamu-release create-change --version 0.1.0 --type fix --scope cli --title "Settings revised" --summary "Read the migration guide"` with a registered scope. Commit the generated YAML under `eng/release/inputs/0.1.0/changes/` with the matching change and add the printed ID as a `Change-Id: CHG-YYYY-NNNN` trailer. Run `islamu-release prepare --version 0.1.0 --dry-run` to preview it.
 
 > **Why Composite Actions instead of one giant reusable workflow?** Because Composite Actions run inside your repository's own job, Sigstore Fulcio binds the OIDC signing certificate directly to `https://github.com/islamu-ngo/<YOUR-REPO>/.github/workflows/release.yml@refs/tags/v<version>` instead of a generic shared URL.
 

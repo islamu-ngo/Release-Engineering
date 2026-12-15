@@ -139,6 +139,39 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             fragments));
     }
 
+    public static OperationResult ValidateLinks(IReadOnlyList<ChangeFragment> fragments, IReadOnlyList<CommitEvaluation> commits)
+    {
+        Dictionary<ChangeId, ChangeFragment> available = fragments.ToDictionary(fragment => fragment.Id);
+        HashSet<ChangeId> linked = [];
+        foreach (CommitEvaluation commit in commits)
+        {
+            if (commit.ChangeId is not { } id)
+            {
+                continue;
+            }
+
+            if (!available.TryGetValue(id, out ChangeFragment? fragment))
+            {
+                return OperationResult.Fail("change_fragment_missing", $"No fragment for {id} in this release.");
+            }
+
+            if (!linked.Add(id))
+            {
+                return OperationResult.Fail("change_fragment_reused", $"Multiple commits reference {id}.");
+            }
+
+            if (commit.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped
+                || commit.Type != fragment.Type || commit.Scope != fragment.Scope)
+            {
+                return OperationResult.Fail("change_fragment_mismatch", $"Fragment {id} must match a visible commit type and scope.");
+            }
+        }
+
+        return linked.Count == available.Count
+            ? OperationResult.Ok()
+            : OperationResult.Fail("change_fragment_unlinked", "Each fragment must be referenced by one visible commit in the selected range.");
+    }
+
     private static OperationResult<IReadOnlyList<ChangeFragment>> LoadFragments(string changesDir)
     {
         if (!Directory.Exists(changesDir))
@@ -147,6 +180,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         }
 
         List<ChangeFragment> fragments = [];
+        Dictionary<ChangeId, string> sources = [];
         foreach (string file in Directory.GetFiles(changesDir, "CHG-*.yaml").OrderBy(f => f, StringComparer.Ordinal))
         {
             if (PathSafety.IsSymlinkOrReparsePoint(file))
@@ -160,7 +194,20 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
                 return OperationResult<IReadOnlyList<ChangeFragment>>.FailFrom(parsed);
             }
 
-            fragments.Add(parsed.Value!);
+            ChangeFragment fragment = parsed.Value!;
+            if (!sources.TryAdd(fragment.Id, file))
+            {
+                return OperationResult<IReadOnlyList<ChangeFragment>>.Fail("change_fragment_duplicate",
+                    $"Duplicate {fragment.Id} in {Path.GetFileName(sources[fragment.Id])} and {Path.GetFileName(file)}.");
+            }
+
+            fragments.Add(fragment);
+        }
+
+        if (sources.Any(pair => Path.GetFileNameWithoutExtension(pair.Value) != pair.Key.Value))
+        {
+            return OperationResult<IReadOnlyList<ChangeFragment>>.Fail(
+                DiagnosticCodes.ChangeIdInvalid, "Change fragment filename must match its declared ID.");
         }
 
         return OperationResult<IReadOnlyList<ChangeFragment>>.Ok(fragments);

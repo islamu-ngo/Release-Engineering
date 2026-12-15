@@ -1,0 +1,207 @@
+using Release.Cli.Commands;
+using Release.Cli.Tests.Infrastructure;
+using Release.Cli.Toolchain;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+
+namespace Release.Cli.Tests.Commands;
+
+public sealed class ReleaseAuthoringTests
+{
+    [Test]
+    public async Task CreateAndPrepare_UseOneVersionedTreeAndNeverReuseAnEarlierId()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string baseline = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        var first = await CreateAsync(repo, "0.1.0");
+        await Assert.That(first.Exit).IsEqualTo(0);
+        await Assert.That(first.Output).Contains("created_change: CHG-2026-0001");
+        string fragment = Path.Combine(repo, "eng/release/inputs/0.1.0/changes/CHG-2026-0001.yaml");
+        string content = await File.ReadAllTextAsync(fragment);
+        await File.WriteAllTextAsync(fragment, content.Replace("impacts: []", """
+            impacts:
+              - category: configuration
+                disposition: required
+                detail: Restart workers
+                reference: handbook
+            """, StringComparison.Ordinal));
+        await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", "fix(cli): refresh settings",
+            "-m", "Change-Id: CHG-2026-0001");
+        await WriteManifestAsync(repo, "0.1.0", baseline);
+        string output = Path.Combine(repo, "prepared");
+        var prepared = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--dry-run", "--output-dir", output]);
+        await Assert.That(prepared.Exit).IsEqualTo(0);
+        string notes = await File.ReadAllTextAsync(Path.Combine(output, "release-notes.md"));
+        foreach (string marker in new[] { "Settings revised", "Read the migration guide", "Restart workers" })
+        {
+            await Assert.That(notes.Split(marker).Length).IsEqualTo(2);
+        }
+
+        var second = await CreateAsync(repo, "0.2.0");
+        await Assert.That(second.Exit).IsEqualTo(0);
+        await Assert.That(second.Output).Contains("created_change: CHG-2026-0002");
+        await Assert.That(File.Exists(fragment)).IsTrue();
+        await Assert.That(Directory.Exists(Path.Combine(repo, "docs/internal/releases"))).IsFalse();
+    }
+
+    [Test]
+    public async Task ExplicitInputOverride_IsSharedAndCannotUseTheArchive()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string baseline = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        string[] create = ["create-change", "--version", "0.1.0", "--type", "fix", "--scope", "cli",
+            "--title", "Explicit guidance", "--summary", "Run upgrade", "--release-dir"];
+        string archive = Path.Combine(repo, "docs/internal/releases/0.1.0");
+        await Assert.That((await InvokeAsync(repo, [.. create, archive])).Exit).IsEqualTo(2);
+        await Assert.That(Directory.Exists(archive)).IsFalse();
+        string author = Path.Combine(repo, "custom-input");
+        var created = await InvokeAsync(repo, [.. create, author]);
+        await Assert.That(created.Exit).IsEqualTo(0);
+        await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", "fix(cli): settings", "-m", "Change-Id: CHG-2026-0001");
+        await File.WriteAllTextAsync(Path.Combine(author, "release.yaml"),
+            $"schemaVersion: 1\nversion: 0.1.0\nreleaseDate: 2026-12-15\nbaseCommitOid: {baseline}\n");
+        string output = Path.Combine(repo, "prepared");
+        var result = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--release-dir", author, "--output-dir", output]);
+        await Assert.That(result.Exit).IsEqualTo(0);
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "release-notes.md"))).Contains("Explicit guidance");
+    }
+
+    [Test]
+    [Arguments("missing", "change_fragment_missing")]
+    [Arguments("orphan", "change_fragment_unlinked")]
+    [Arguments("duplicate", "change_fragment_duplicate")]
+    [Arguments("reuse", "change_fragment_reused")]
+    public async Task Prepare_RejectsAmbiguousGuidanceBeforeWriting(string scenario, string diagnostic)
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string baseline = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        await WriteManifestAsync(repo, "0.1.0", baseline);
+        string input = Path.Combine(repo, "eng/release/inputs/0.1.0");
+        string changes = Directory.CreateDirectory(Path.Combine(input, "changes")).FullName;
+        const string fragment = """
+            schemaVersion: 1
+            id: CHG-2026-0001
+            type: fix
+            scope: cli
+            group: Bug Fixes
+            title: Settings
+            summary: Use new defaults
+            """;
+        if (scenario != "missing")
+        {
+            await File.WriteAllTextAsync(Path.Combine(changes, "CHG-2026-0001.yaml"), fragment);
+        }
+
+        if (scenario == "duplicate")
+        {
+            await File.WriteAllTextAsync(Path.Combine(changes, "CHG-2026-0002.yaml"), fragment);
+        }
+
+        if (scenario != "orphan")
+        {
+            await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", "fix(cli): first", "-m", "Change-Id: CHG-2026-0001");
+        }
+
+        if (scenario == "reuse")
+        {
+            await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", "fix(cli): second", "-m", "Change-Id: CHG-2026-0001");
+        }
+
+        string destination = Path.Combine(repo, "prepared");
+        var result = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--release-dir", input, "--output-dir", destination]);
+        await Assert.That(result.Error).Contains($"[{diagnostic}]");
+        await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(Path.Exists(destination)).IsFalse();
+    }
+
+    [Test]
+    public async Task ConcurrentVersionWriters_NeverPublishTheSameIdOrAnEmptyFragment()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        using Barrier barrier = new(participantCount: 2);
+        var clock = new AllocationClock(barrier);
+        var results = await Task.WhenAll(Task.Run(() => CreateAsync(repo, "0.1.0", clock)),
+            Task.Run(() => CreateAsync(repo, "0.2.0", clock)));
+        int successes = results.Count(result => result.Exit == 0);
+        await Assert.That(successes is 1 or 2).IsTrue();
+        foreach (var rejected in results.Where(result => result.Exit != 0))
+        {
+            await Assert.That(rejected.Error).Contains("[change_allocation_busy]");
+        }
+
+        string[] files = Directory.GetFiles(Path.Combine(repo, "eng/release/inputs"), "CHG-*.yaml", SearchOption.AllDirectories);
+        await Assert.That(files.Length).IsEqualTo(successes);
+        await Assert.That(files.Select(Path.GetFileName).Distinct(StringComparer.Ordinal).Count()).IsEqualTo(successes);
+        foreach (string file in files)
+        {
+            await Assert.That(await File.ReadAllTextAsync(file)).Contains($"id: {Path.GetFileNameWithoutExtension(file)}");
+        }
+    }
+
+    [Test]
+    public async Task ObsoleteTargetAndUnversionedCreation_AreUsageErrors()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string[] options = ["create-change", "--type", "fix", "--scope", "cli", "--title", "Fix", "--summary", "Notes"];
+        await Assert.That((await InvokeAsync(repo, options)).Exit).IsEqualTo(64);
+        await Assert.That((await InvokeAsync(repo, [.. options, "--version", "0.1.0", "--target", "HEAD"])).Exit).IsEqualTo(64);
+        await Assert.That((await InvokeAsync(repo, ["preflight-commit", "unused", "--target", "HEAD"])).Exit).IsEqualTo(64);
+    }
+
+    private static async Task<string> InitializeAsync(EphemeralSshTrustFixture fixture)
+    {
+        string source = await fixture.RunGitAsync(AppContext.BaseDirectory, "rev-parse", "--show-toplevel");
+        string repo = Directory.CreateDirectory(Path.Combine(fixture.RootDirectory, "repo")).FullName;
+        Directory.CreateDirectory(Path.Combine(repo, "eng/release/policy"));
+        foreach (string relative in new[] { "release.config.yaml", "toolchain.lock.json", "policy/release-policy.yaml", "policy/scope-registry.yaml" })
+        {
+            File.Copy(Path.Combine(source, "eng/release", relative), Path.Combine(repo, "eng/release", relative));
+        }
+
+        await fixture.RunGitAsync(repo, "init", "--quiet");
+        await fixture.RunGitAsync(repo, "config", "user.name", "Sample");
+        await fixture.RunGitAsync(repo, "config", "user.email", "sample@example.invalid");
+        await fixture.RunGitAsync(repo, "config", "commit.gpgSign", "false");
+        await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", "chore(build): baseline");
+        return repo;
+    }
+
+    private static Task WriteManifestAsync(string repo, string version, string baseline)
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(repo, "eng/release/inputs", version)).FullName;
+        return File.WriteAllTextAsync(Path.Combine(directory, "release.yaml"),
+            $"schemaVersion: 1\nversion: {version}\nreleaseDate: 2026-12-15\nbaseCommitOid: {baseline}\n");
+    }
+
+    private static Task<(int Exit, string Output, string Error)> CreateAsync(string repo, string version, TimeProvider? clock = null) =>
+        InvokeAsync(repo, ["create-change", "--version", version, "--type", "fix", "--scope", "cli",
+            "--title", "Settings revised", "--summary", "Read the migration guide"], clock);
+
+    private static async Task<(int Exit, string Output, string Error)> InvokeAsync(string repo, string[] arguments, TimeProvider? clock = null)
+    {
+        using BufferedCommandOutput output = new();
+        ToolchainStore store = new();
+        CliApplication app = new(output, new ProcessRunner(), store, new ToolchainDownloader(store), clock ?? new AllocationClock());
+        int exit = await app.RunAsync(["--repo", repo, .. arguments]);
+        return (exit, output.OutText, output.ErrorText);
+    }
+
+    private sealed class AllocationClock(Barrier? barrier = null) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (barrier?.SignalAndWait(TimeSpan.FromSeconds(10)) == false)
+            {
+                throw new TimeoutException("Both writers must reach allocation.");
+            }
+
+            return new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
+        }
+    }
+}

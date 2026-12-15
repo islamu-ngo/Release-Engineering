@@ -65,7 +65,7 @@ public sealed partial class CliEndToEndTests
         string repoRoot = Path.Combine(steward.RootDirectory, "repo");
         Directory.CreateDirectory(repoRoot);
 
-        await InitializeSyntheticRepoAsync(steward, repoRoot);
+        await InitializeSyntheticRepoAsync(steward, repoRoot, createFragment: true);
 
         string baseCommit = await steward.RunGitAsync(repoRoot, "rev-parse", "HEAD~1");
         string headCommit = await steward.RunGitAsync(repoRoot, "rev-parse", "HEAD");
@@ -75,11 +75,6 @@ public sealed partial class CliEndToEndTests
         await File.WriteAllTextAsync(msgFile, "feat(cli): add deterministic release sealing\n");
         await AssertCommandOkAsync(["--repo", repoRoot, "preflight-commit", msgFile], "preflight_commit_ok");
         await AssertCommandOkAsync(["--repo", repoRoot, "preflight-range", "--target", baseCommit, "--head", headCommit], "preflight_range_ok");
-
-        // 2. create-change
-        await AssertCommandOkAsync(
-            ["--repo", repoRoot, "create-change", "--type", "feat", "--scope", "cli", "--title", "Initial CLI", "--summary", "Ship initial CLI."],
-            "created_change: CHG-");
 
         // 3. verify-tools offline
         await AssertCommandOkAsync(["--repo", repoRoot, "verify-tools", "--tools", "git-cliff,oasdiff"], "verified_tool: git-cliff");
@@ -105,7 +100,7 @@ public sealed partial class CliEndToEndTests
             "package_manifest_ok: packages=1");
 
         // 7. prepare --dry-run into stageDir
-        string releaseMetaDir = Path.Combine(steward.RootDirectory, "release-meta");
+        string releaseMetaDir = Path.Combine(repoRoot, "eng/release/inputs/0.1.0");
         Directory.CreateDirectory(releaseMetaDir);
         await File.WriteAllTextAsync(
             Path.Combine(releaseMetaDir, "release.yaml"),
@@ -116,12 +111,14 @@ public sealed partial class CliEndToEndTests
             [
                 "--repo", repoRoot, "prepare",
                 "--version", "0.1.0",
-                "--release-dir", releaseMetaDir,
                 "--package-manifest", pkgManifestOut,
                 "--output-dir", stageDir,
                 "--dry-run",
             ],
             "prepare_ok: version=0.1.0 baseline=initial-release dry_run=True");
+        string preparedNotes = await File.ReadAllTextAsync(Path.Combine(stageDir, "release-notes.md"));
+        await Assert.That(preparedNotes).Contains("Initial CLI");
+        await Assert.That(preparedNotes).Contains("Ship initial CLI.");
 
         // 8. seal-artifacts -> separate archive directory
         string sealedDir = Path.Combine(repoRoot, "docs", "internal", "releases", "0.1.0");
@@ -154,7 +151,7 @@ public sealed partial class CliEndToEndTests
         await AssertCommandOkAsync(["--repo", repoRoot, "sync-public-changelog", "--check"], "sync_public_changelog_ok: releases=1");
     }
 
-    private static async Task InitializeSyntheticRepoAsync(EphemeralSshTrustFixture steward, string repoRoot)
+    private static async Task InitializeSyntheticRepoAsync(EphemeralSshTrustFixture steward, string repoRoot, bool createFragment = false)
     {
         await steward.RunGitAsync(repoRoot, "init", "-q");
         await steward.RunGitAsync(repoRoot, "config", "user.name", "ISLAMU Steward");
@@ -247,7 +244,20 @@ public sealed partial class CliEndToEndTests
 
         await File.WriteAllTextAsync(Path.Combine(repoRoot, "README.md"), "# Sample E2E\n");
         await steward.RunGitAsync(repoRoot, "add", "README.md");
-        await steward.RunGitAsync(repoRoot, "commit", "-S", "-q", "-m", "feat(cli): add offline release verification");
+        string message = "feat(cli): add offline release verification";
+        if (createFragment)
+        {
+            await AssertCommandOkAsync(
+                ["--repo", repoRoot, "create-change", "--version", "0.1.0", "--type", "feat", "--scope", "cli",
+                    "--title", "Initial CLI", "--summary", "Ship initial CLI."],
+                "created_change: CHG-");
+            string directory = Path.Combine(repoRoot, "eng/release/inputs/0.1.0/changes");
+            string fragment = Directory.GetFiles(directory, "CHG-*.yaml").Single();
+            await steward.RunGitAsync(repoRoot, "add", fragment);
+            message += $"\n\nChange-Id: {Path.GetFileNameWithoutExtension(fragment)}";
+        }
+
+        await steward.RunGitAsync(repoRoot, "commit", "-S", "-q", "-m", message);
         await steward.RunGitAsync(repoRoot, "tag", "-s", "v0.1.0", "-m", "Release v0.1.0");
     }
 

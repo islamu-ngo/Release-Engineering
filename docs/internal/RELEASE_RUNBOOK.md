@@ -17,6 +17,8 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 ## 2. Pre-Tag Verification
 
+After provisioning, preview `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --dry-run`. Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
+
 Complete every item in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md), then confirm the target commit on `main`:
 
 ```bash
