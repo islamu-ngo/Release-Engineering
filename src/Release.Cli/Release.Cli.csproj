@@ -38,6 +38,9 @@
     <InternalsVisibleTo Include="Release.Cli.Tests" />
     <ProjectReference Include="../Release.Core/Release.Core.csproj" />
     <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Core.Models" />
+    <Using Include="Release.Core.Rules" />
+    <Using Include="Release.Core.Collections" />
   </ItemGroup>
 
   <ItemGroup>

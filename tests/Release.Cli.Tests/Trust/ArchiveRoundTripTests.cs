@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;

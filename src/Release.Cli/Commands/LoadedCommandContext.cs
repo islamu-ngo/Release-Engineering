@@ -1,4 +1,3 @@
-using Release.Cli.Configuration.Models;
 
 namespace Release.Cli.Commands;
 

@@ -124,7 +124,7 @@ public sealed class GitCliffRendererTests
             ReleaseLine: "0.1.x",
             Channel: "stable",
             ReleaseDate: "2026-12-14",
-            BaselineStatus: "initial-release",
+            BaselineStatus: BaselineStatus.InitialRelease,
             PreviousPublishedTag: null,
             BaseCommitOid: SampleOid,
             HasBreakingChanges: false,
@@ -193,7 +193,7 @@ public sealed class GitCliffRendererTests
             ReleaseLine: "0.1.x",
             Channel: "stable",
             ReleaseDate: "2026-12-14",
-            BaselineStatus: "initial-release",
+            BaselineStatus: BaselineStatus.InitialRelease,
             PreviousPublishedTag: null,
             BaseCommitOid: SampleOid,
             HasBreakingChanges: false,
@@ -283,7 +283,7 @@ public sealed class GitCliffRendererTests
             ReleaseLine: "1.2.x",
             Channel: "stable",
             ReleaseDate: "2026-12-14",
-            BaselineStatus: "tag-anchored",
+            BaselineStatus: BaselineStatus.TagAnchored,
             PreviousPublishedTag: "v1.1.0",
             BaseCommitOid: SampleOid,
             HasBreakingChanges: false,
@@ -314,8 +314,8 @@ public sealed class GitCliffRendererTests
             SampleOid,
             [new("configuration", "compared", 1), new("openapi", "compared", 1), new("json-schemas", "compared", 2)],
             [
-                ContractDiffWireFormat.CreateEntry(ContractDiffFamily.OpenApi, ContractDiffSeverity.Info, "endpoint-added", "GET /v1/tickets", "Added read-only ticket endpoint"),
-                ContractDiffWireFormat.CreateEntry(ContractDiffFamily.Configuration, ContractDiffSeverity.Info, "key-added", "TICKET_VERIFY_MODE", "Added optional verification mode key"),
+                ContractDiffEntry.Create(ContractDiffFamily.OpenApi, ContractDiffSeverity.Info, "endpoint-added", "GET /v1/tickets", "Added read-only ticket endpoint"),
+                ContractDiffEntry.Create(ContractDiffFamily.Configuration, ContractDiffSeverity.Info, "key-added", "TICKET_VERIFY_MODE", "Added optional verification mode key"),
             ]);
 
         RenderingImageEntry[] images =
@@ -365,7 +365,7 @@ public sealed class GitCliffRendererTests
             ReleaseLine: "0.1.x",
             Channel: "stable",
             ReleaseDate: "2026-12-14",
-            BaselineStatus: "initial-release",
+            BaselineStatus: BaselineStatus.InitialRelease,
             PreviousPublishedTag: null,
             BaseCommitOid: SampleOid,
             HasBreakingChanges: false,

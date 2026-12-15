@@ -1,6 +1,5 @@
 using Release.Application.Inputs;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
@@ -31,8 +30,8 @@ public sealed class ConfigurationContractDifferTests
             new ContractDifferConfig("configuration", [new SafeRelativePath(".env.example")])));
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Target == "LEGACY_FLAG" && e.Severity == "breaking")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Target == "OTEL_ENDPOINT" && e.Severity == "info")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Target == "PORT" && e.Severity == "warning")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Target == "LEGACY_FLAG" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Target == "OTEL_ENDPOINT" && e.Severity == ContractDiffSeverity.Info)).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Target == "PORT" && e.Severity == ContractDiffSeverity.Warning)).IsTrue();
     }
 }

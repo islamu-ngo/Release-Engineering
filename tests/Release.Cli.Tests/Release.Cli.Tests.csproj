@@ -18,6 +18,9 @@
     <ProjectReference Include="..\..\src\Release.Cli\Release.Cli.csproj" />
     <ProjectReference Include="..\..\src\Release.Core\Release.Core.csproj" />
     <Using Include="Release.Core.Diagnostics" />
+    <Using Include="Release.Core.Models" />
+    <Using Include="Release.Core.Rules" />
+    <Using Include="Release.Core.Collections" />
     <ProjectReference Include="..\..\eng\automation\Release.Build\Release.Build.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\TestChild\TestChild.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

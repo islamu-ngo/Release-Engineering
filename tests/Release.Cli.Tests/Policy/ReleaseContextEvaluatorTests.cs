@@ -1,5 +1,4 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
 using Release.Core.Values;
@@ -13,6 +12,15 @@ namespace Release.Cli.Tests.Policy;
 public sealed class ReleaseContextEvaluatorTests
 {
     [Test]
+    public async Task Decisions_RetainTypedSeverityAndBaselineUntilSerialization()
+    {
+        await Assert.That(typeof(ContractDiffEntry).GetProperty(nameof(ContractDiffEntry.Severity))!.PropertyType)
+            .IsEqualTo(typeof(ContractDiffSeverity));
+        await Assert.That(typeof(ReleaseContextDocument).GetProperty(nameof(ReleaseContextDocument.BaselineStatus))!.PropertyType)
+            .IsEqualTo(typeof(BaselineStatus));
+    }
+
+    [Test]
     public async Task Evaluate_OnlyNarrowingRequiresBreakingGuidanceWithoutBreakingCommits()
     {
         var evaluator = new ReleaseContextEvaluator(
@@ -21,8 +29,8 @@ public sealed class ReleaseContextEvaluatorTests
         var manifest = new ReleaseManifestInput(1, SemVerVersion.Parse("1.1.1").Value, new DateOnly(2026, 12, 15),
             PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value, BaseCommitOid: new GitOid(SampleOid),
             MaintainerSummary: "Settings", PublicImpacts: [], Fragments: []);
-        var widening = new ContractDiffEntry("json-schemas", "info", "schema-enum-widened", "mode", "All strings accepted");
-        var narrowing = new ContractDiffEntry("json-schemas", "breaking", "schema-enum-narrowed", "mode", "Production only");
+        var widening = new ContractDiffEntry(ContractDiffFamily.JsonSchemas, ContractDiffSeverity.Info, "schema-enum-widened", "mode", "All strings accepted");
+        var narrowing = new ContractDiffEntry(ContractDiffFamily.JsonSchemas, ContractDiffSeverity.Breaking, "schema-enum-narrowed", "mode", "Production only");
         await Assert.That(evaluator.Evaluate(manifest, [], [widening]).IsSuccess).IsTrue();
         await Assert.That(evaluator.Evaluate(manifest, [], [narrowing]).DiagnosticCode).IsEqualTo("release_semver_bump_mismatch");
         var major = manifest with { Version = SemVerVersion.Parse("2.0.0").Value };
@@ -86,7 +94,7 @@ public sealed class ReleaseContextEvaluatorTests
         OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(manifest, commits, []);
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.BaselineStatus).IsEqualTo("initial-release");
+        await Assert.That(result.Value!.BaselineStatus).IsEqualTo(BaselineStatus.InitialRelease);
         await Assert.That(result.Value.PublicCommitCount).IsEqualTo(1);
     }
 

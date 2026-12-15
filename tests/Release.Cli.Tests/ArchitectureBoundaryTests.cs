@@ -29,7 +29,7 @@ public sealed class ArchitectureBoundaryTests
         var inspection = AssemblyIlInspector.Inspect(typeof(IArchitectureFixture).Assembly.Location);
         var references = inspection.TypeReferences.Where(entry => entry.SourceFullTypeName == typeof(IArchitectureFixture).FullName)
             .Select(entry => $"{entry.SourceMethodName}:{entry.TargetTypeFullName}").ToArray();
-        await Assert.That(references).Contains("ForbiddenSignature:Release.Cli.Configuration.Models.ContractDifferConfig");
+        await Assert.That(references).Contains("ForbiddenSignature:Release.Cli.Commands.CliApplication");
         await Assert.That(references).Contains("PermittedSignature:System.String");
     }
 
@@ -107,11 +107,10 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task Inspector_MapsMethodlessEnumToItsSource()
     {
-        var inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
-        var declarations = inspection.SourceFileToTopLevelTypes
+        var declarations = Distribution.Value.SelectMany(assembly => assembly.SourceFileToTopLevelTypes)
             .Where(item => Path.GetFileName(item.Key) == "ContractDiffSeverity.cs")
             .SelectMany(item => item.Value);
-        await Assert.That(declarations).Contains("Release.Cli.Abstractions.ContractDiffSeverity");
+        await Assert.That(declarations).Contains("Release.Core.Models.ContractDiffSeverity");
     }
 
     [Test]

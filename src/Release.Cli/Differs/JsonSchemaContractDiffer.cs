@@ -40,7 +40,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
 
         foreach (string removed in baseSet.Where(p => !headSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.JsonSchemas,
                 ContractDiffSeverity.Breaking,
                 "schema-removed",
@@ -64,7 +64,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
                 return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(validation);
             }
 
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.JsonSchemas,
                 ContractDiffSeverity.Info,
                 "schema-added",
@@ -237,7 +237,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
 
         foreach (string newlyRequired in headReq.Where(r => !baseReq.Contains(r)).OrderBy(r => r, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.JsonSchemas,
                 ContractDiffSeverity.Breaking,
                 "schema-required-added",
@@ -280,7 +280,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
         }
 
         void Add(ContractDiffSeverity severity, string kind, string summary) =>
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.JsonSchemas, severity, kind, $"{schemaPath}#{pointer}", summary, path: schemaPath));
     }
 
@@ -296,7 +296,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
 
         foreach (string removed in baseProps.Keys.Where(k => !headProps.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.JsonSchemas,
                 ContractDiffSeverity.Breaking,
                 "schema-property-removed",
@@ -307,7 +307,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
 
         foreach (string added in headProps.Keys.Where(k => !baseProps.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.JsonSchemas,
                 ContractDiffSeverity.Info,
                 "schema-property-added",

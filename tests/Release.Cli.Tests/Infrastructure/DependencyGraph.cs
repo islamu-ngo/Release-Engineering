@@ -118,6 +118,9 @@ internal static class DependencyGraph
     internal static void RequireClassified(string declaration)
     {
         if (declaration.StartsWith("Release.Core.Values.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Core.Models.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Core.Collections.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Core.Rules.", StringComparison.Ordinal)
             || declaration.StartsWith("Release.Core.Diagnostics.", StringComparison.Ordinal)
             || declaration == "Release.Cli.Program" || declaration.StartsWith("Release.Application.Inputs.", StringComparison.Ordinal)
             || declaration.StartsWith("Release.Application.Ports.", StringComparison.Ordinal))

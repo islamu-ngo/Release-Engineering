@@ -1,9 +1,9 @@
-using Release.Cli.Configuration.Models;
+using Release.Cli.Commands;
 
 namespace Release.Cli.Tests.Infrastructure;
 
 internal interface IArchitectureFixture
 {
-    ContractDifferConfig ForbiddenSignature();
+    CliApplication ForbiddenSignature();
     string PermittedSignature();
 }

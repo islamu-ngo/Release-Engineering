@@ -22,20 +22,4 @@ internal static class ContractDiffWireFormat
             _ => throw new ArgumentOutOfRangeException(nameof(severity), severity, "Unsupported contract diff severity."),
         };
 
-    public static ContractDiffEntry CreateEntry(
-        ContractDiffFamily family,
-        ContractDiffSeverity severity,
-        string kind,
-        string target,
-        string summary,
-        string? ruleId = null,
-        string? path = null) =>
-        new(
-            ToWireValue(family),
-            ToWireValue(severity),
-            kind,
-            target,
-            summary,
-            ruleId,
-            path);
 }

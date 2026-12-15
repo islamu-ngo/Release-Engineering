@@ -1,6 +1,5 @@
 using Release.Application.Inputs;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
@@ -37,7 +36,7 @@ public sealed class EfMigrationContractDifferTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Count).IsEqualTo(2);
-        await Assert.That(result.Value.Any(e => e.Kind == "migration-removed" && e.Severity == "breaking" && e.Target == "20260102000000_OldTable")).IsTrue();
-        await Assert.That(result.Value.Any(e => e.Kind == "migration-added" && e.Severity == "info" && e.Target == "20260201000000_NewAudit")).IsTrue();
+        await Assert.That(result.Value.Any(e => e.Kind == "migration-removed" && e.Severity == ContractDiffSeverity.Breaking && e.Target == "20260102000000_OldTable")).IsTrue();
+        await Assert.That(result.Value.Any(e => e.Kind == "migration-added" && e.Severity == ContractDiffSeverity.Info && e.Target == "20260201000000_NewAudit")).IsTrue();
     }
 }

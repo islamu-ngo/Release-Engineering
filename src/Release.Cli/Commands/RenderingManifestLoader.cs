@@ -1,5 +1,4 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Policy.Models;
 using Release.Core.Values;
 using Release.Cli.Sealing;

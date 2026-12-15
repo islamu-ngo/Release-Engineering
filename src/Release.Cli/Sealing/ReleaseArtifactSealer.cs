@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
@@ -14,10 +13,10 @@ internal sealed class ReleaseArtifactSealer(
     long maximumMetadataFileBytes = 16L * 1024 * 1024,
     long maximumBinaryFileBytes = 1024L * 1024 * 1024)
 {
-    public const string ArtifactManifestFileName = "release-artifact-manifest.v1.json";
-    public const string Sha256SumsFileName = "SHA256SUMS";
-    public const string ImageManifestFileName = "release-images.v1.json";
-    public const string PackageManifestFileName = "release-packages.v1.json";
+    public const string ArtifactManifestFileName = ArtifactInventory.ArtifactManifestFileName;
+    public const string Sha256SumsFileName = ArtifactInventory.Sha256SumsFileName;
+    public const string ImageManifestFileName = ArtifactInventory.ImageManifestFileName;
+    public const string PackageManifestFileName = ArtifactInventory.PackageManifestFileName;
 
     // Ordinary Git storage constrains new releases, not verification of existing archives.
     private const long MaximumArchiveMemberBytes = 100L * 1024 * 1024;
@@ -342,9 +341,10 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         declared.Add(PackageManifestFileName, new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
-        foreach (DeclaredArtifactDescriptor claim in validated.Value!.Claims)
+        foreach (ArtifactFile claim in validated.Value!.Claims)
         {
-            declared.Add(claim.FileName, claim);
+            declared.Add(claim.FileName, new DeclaredArtifactDescriptor(claim.FileName,
+                claim.IsSbom ? ArtifactTier.Metadata : ArtifactTier.Binary, claim.Digest, claim.SizeBytes));
         }
 
         return OperationResult.Ok();

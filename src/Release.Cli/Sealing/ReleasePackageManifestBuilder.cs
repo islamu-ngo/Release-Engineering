@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
@@ -70,7 +69,7 @@ internal sealed class ReleasePackageManifestBuilder(
             SchemaVersion: 1,
             Version: version.Value,
             CommitOid: commitOid.Value,
-            Packages: inventory.Value!.Packages));
+            Packages: entries));
     }
 
     public OperationResult<ArtifactInventory> ParseAndValidateSchema(
@@ -108,8 +107,16 @@ internal sealed class ReleasePackageManifestBuilder(
         return ValidateInventory(document.Packages);
     }
 
-    private OperationResult<ArtifactInventory> ValidateInventory(IReadOnlyList<ReleasePackageEntry> entries) =>
-        ArtifactInventory.Create(_deliverables, entries, maximumPackageBytes: _maximumPackageBytes, maximumSbomBytes: _maximumSbomBytes);
+    private OperationResult<ArtifactInventory> ValidateInventory(IReadOnlyList<ReleasePackageEntry> entries)
+    {
+        if (entries.Any(entry => entry is null))
+        {
+            return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid, "Null package entry.");
+        }
+
+        return ArtifactInventory.Create(_deliverables, entries.Select(entry => entry.ToClaim()).ToArray(),
+            maximumPackageBytes: _maximumPackageBytes, maximumSbomBytes: _maximumSbomBytes);
+    }
 
     private async Task<OperationResult<ReleasePackageEntry>> BuildSinglePackageEntryAsync(
         string fullStaging,

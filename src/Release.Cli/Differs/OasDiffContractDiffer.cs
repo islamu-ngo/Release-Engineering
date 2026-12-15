@@ -97,7 +97,7 @@ internal sealed class OasDiffContractDiffer(
         if (!baseExists.Value)
         {
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([
-                ContractDiffWireFormat.CreateEntry(
+                ContractDiffEntry.Create(
                     ContractDiffFamily.OpenApi,
                     ContractDiffSeverity.Info,
                     "spec-added",
@@ -110,7 +110,7 @@ internal sealed class OasDiffContractDiffer(
         if (!headExists.Value)
         {
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([
-                ContractDiffWireFormat.CreateEntry(
+                ContractDiffEntry.Create(
                     ContractDiffFamily.OpenApi,
                     ContractDiffSeverity.Breaking,
                     "spec-removed",
@@ -222,7 +222,7 @@ internal sealed class OasDiffContractDiffer(
         {
             ContractDiffSeverity severity = MapLevel(item.Level);
             string target = BuildTargetLabel(item, specPath);
-            mapped.Add(ContractDiffWireFormat.CreateEntry(
+            mapped.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.OpenApi,
                 severity,
                 item.Section ?? "openapi",

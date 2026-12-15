@@ -94,7 +94,7 @@ internal sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObje
 
         foreach (string removed in baseSet.Where(p => !headSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.Migrations,
                 ContractDiffSeverity.Breaking,
                 "migration-removed",
@@ -105,7 +105,7 @@ internal sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObje
 
         foreach (string added in headSet.Where(p => !baseSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.Migrations,
                 ContractDiffSeverity.Info,
                 "migration-added",
@@ -131,7 +131,7 @@ internal sealed partial class EfMigrationContractDiffer(IGitObjectReader gitObje
 
             if (!string.Equals(baseText.Value, headText.Value, StringComparison.Ordinal))
             {
-                findings.Add(ContractDiffWireFormat.CreateEntry(
+                findings.Add(ContractDiffEntry.Create(
                     ContractDiffFamily.Migrations,
                     ContractDiffSeverity.Warning,
                     "migration-modified",

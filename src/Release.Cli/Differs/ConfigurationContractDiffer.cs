@@ -136,7 +136,7 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
     {
         foreach (string removed in baseKeys.Keys.Where(k => !headKeys.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.Configuration,
                 ContractDiffSeverity.Breaking,
                 "config-key-removed",
@@ -147,7 +147,7 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
 
         foreach (string added in headKeys.Keys.Where(k => !baseKeys.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.Configuration,
                 ContractDiffSeverity.Info,
                 "config-key-added",
@@ -160,7 +160,7 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
             .Where(k => headKeys.TryGetValue(k, out string? headVal) && !string.Equals(baseKeys[k], headVal, StringComparison.Ordinal))
             .OrderBy(k => k, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.Configuration,
                 ContractDiffSeverity.Warning,
                 "config-default-changed",

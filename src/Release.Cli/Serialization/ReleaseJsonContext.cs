@@ -8,6 +8,7 @@ using Release.Cli.Trust.Models;
 namespace Release.Cli.Serialization;
 
 [JsonSourceGenerationOptions(
+    Converters = [typeof(ContractFamilyConverter), typeof(ContractSeverityConverter), typeof(BaselineConverter)],
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

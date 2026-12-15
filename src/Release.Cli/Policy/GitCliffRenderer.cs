@@ -37,7 +37,7 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
             string outputPath = Path.Combine(tempDir, "release-notes.md");
 
             await File.WriteAllTextAsync(configPath, synthesizedCliffToml, new UTF8Encoding(false), cancellationToken);
-            OperationResult projection = ContentSafetyScanner.CheckPublicJson(contextBytes, embargoKeywords);
+            OperationResult projection = Release.Cli.Serialization.PublicJsonSafety.CheckPublicJson(contextBytes, embargoKeywords);
             if (!projection.IsSuccess)
             {
                 return OperationResult.FailFrom<string>(projection);

@@ -1,6 +1,5 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;

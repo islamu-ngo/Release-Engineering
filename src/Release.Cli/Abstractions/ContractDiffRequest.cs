@@ -1,4 +1,3 @@
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 
 namespace Release.Application.Inputs;

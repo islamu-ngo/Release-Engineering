@@ -1,5 +1,4 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
 using Release.Cli.Differs.Models;
 using Release.Core.Values;
@@ -69,7 +68,7 @@ public sealed class ContractDiffPipelineTests
         await Assert.That(result.Value.BaselineStatus).IsEqualTo("explicit-oids");
         await Assert.That(result.Value.Coverage.Single(row => row.Family == "migrations").TargetCount).IsEqualTo(2);
         await Assert.That(result.Value.Changes.Count).IsEqualTo(3);
-        await Assert.That(result.Value.Changes[0].Severity).IsEqualTo("breaking");
+        await Assert.That(result.Value.Changes[0].Severity).IsEqualTo(ContractDiffSeverity.Breaking);
         await Assert.That(result.Value.Changes[0].Target).IsEqualTo("OLD_KEY");
     }
 }

@@ -1,6 +1,5 @@
 using Release.Application.Inputs;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
@@ -83,11 +82,11 @@ public sealed class OasDiffContractDifferTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e =>
-            string.Equals(e.Severity, "breaking", StringComparison.Ordinal)
+            e.Severity == ContractDiffSeverity.Breaking
             && string.Equals(e.Target, "GET /v1/items", StringComparison.Ordinal)
             && string.Equals(e.RuleId, "response-success-status-removed", StringComparison.Ordinal))).IsTrue();
         await Assert.That(result.Value!.Any(e =>
-            string.Equals(e.Severity, "info", StringComparison.Ordinal)
+            e.Severity == ContractDiffSeverity.Info
             && string.Equals(e.RuleId, "new-optional-request-parameter", StringComparison.Ordinal))).IsTrue();
     }
 

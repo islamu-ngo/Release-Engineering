@@ -229,7 +229,7 @@ internal sealed class PrepareCommand(
             }
 
             string destination = previewOnly ? "preview-only" : workspace.Destination;
-            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={releaseContext.Value!.BaselineStatus} dry_run={dryRun} {contractDiff.Value.DescribeRange()} output_dir={destination}");
+            _output.WriteLine($"prepare_ok: version={versionResult.Value.Value} baseline={BaselineStatusFormat.ToWireValue(releaseContext.Value!.BaselineStatus)} dry_run={dryRun} {contractDiff.Value.DescribeRange()} output_dir={destination}");
             return ExitCodes.Success;
         });
 
@@ -282,7 +282,7 @@ internal sealed class PrepareCommand(
         byte[] context = SerializeDocument(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
         foreach (byte[] document in new[] { diff, context })
         {
-            OperationResult safety = ContentSafetyScanner.CheckPublicJson(document, embargoKeywords);
+            OperationResult safety = Release.Cli.Serialization.PublicJsonSafety.CheckPublicJson(document, embargoKeywords);
             if (!safety.IsSuccess)
             {
                 return safety;

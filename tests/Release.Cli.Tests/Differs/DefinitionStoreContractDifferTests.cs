@@ -1,6 +1,5 @@
 using Release.Application.Inputs;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
@@ -34,8 +33,8 @@ public sealed class DefinitionStoreContractDifferTests
             new ContractDifferConfig("definition-store", [], Root: new SafeRelativePath("store"))));
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "store-entry-removed" && e.Severity == "breaking" && e.Target == "sample-app/v1")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "store-entry-added" && e.Severity == "info" && e.Target == "sample-app/v2")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "store-curation-changed" && e.Severity == "warning")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "store-entry-removed" && e.Severity == ContractDiffSeverity.Breaking && e.Target == "sample-app/v1")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "store-entry-added" && e.Severity == ContractDiffSeverity.Info && e.Target == "sample-app/v2")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "store-curation-changed" && e.Severity == ContractDiffSeverity.Warning)).IsTrue();
     }
 }

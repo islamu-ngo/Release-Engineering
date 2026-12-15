@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
@@ -77,7 +76,7 @@ public sealed class ReleasePackageManifestBuilderTests
             await Assert.That(imported.IsSuccess).IsTrue();
             var actual = await builder.BuildAsync(stage.FullName, SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
             await Assert.That(actual.IsSuccess).IsTrue();
-            await Assert.That(actual.Value!.Packages.Single()).IsEqualTo(imported.Value!.Packages.Single());
+            await Assert.That(actual.Value!.Packages.Single().ToClaim()).IsEqualTo(imported.Value!.Packages.Single());
             await Assert.That(actual.Value.Packages.Single().Sha256).IsEqualTo(Digest);
         }
         finally

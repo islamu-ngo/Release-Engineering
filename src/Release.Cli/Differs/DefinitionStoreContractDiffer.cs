@@ -65,7 +65,7 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
 
         foreach (string removed in baseEntries.Where(e => !headEntries.Contains(e)).OrderBy(e => e, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.DefinitionStore,
                 ContractDiffSeverity.Breaking,
                 "store-entry-removed",
@@ -76,7 +76,7 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
 
         foreach (string added in headEntries.Where(e => !baseEntries.Contains(e)).OrderBy(e => e, StringComparer.Ordinal))
         {
-            findings.Add(ContractDiffWireFormat.CreateEntry(
+            findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.DefinitionStore,
                 ContractDiffSeverity.Info,
                 "store-entry-added",
@@ -124,7 +124,7 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
 
             if (!string.Equals(baseText.Value, headText.Value, StringComparison.Ordinal))
             {
-                findings.Add(ContractDiffWireFormat.CreateEntry(
+                findings.Add(ContractDiffEntry.Create(
                     ContractDiffFamily.DefinitionStore,
                     ContractDiffSeverity.Warning,
                     "store-curation-changed",

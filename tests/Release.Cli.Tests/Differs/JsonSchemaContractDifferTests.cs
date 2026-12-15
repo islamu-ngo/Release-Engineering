@@ -1,6 +1,5 @@
 using Release.Application.Inputs;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
 using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
@@ -32,7 +31,7 @@ public sealed class JsonSchemaContractDifferTests
     {
         var result = await CompareAsync(before, after);
         await Assert.That(result.IsSuccess).IsTrue();
-        string actual = string.Join(',', result.Value!.Select(entry => $"{entry.Severity}:{entry.Kind}"));
+        string actual = string.Join(',', result.Value!.Select(entry => $"{ContractDiffWireFormat.ToWireValue(entry.Severity)}:{entry.Kind}"));
         await Assert.That(actual).IsEqualTo(expected).Because($"input witness: {witness}");
     }
 
@@ -100,9 +99,9 @@ public sealed class JsonSchemaContractDifferTests
             new ContractDifferConfig("json-schemas", [], Root: new SafeRelativePath("schemas"))));
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "schema-required-added" && e.Severity == "breaking")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "schema-property-removed" && e.Severity == "breaking")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "schema-enum-removed" && e.Severity == "breaking")).IsTrue();
-        await Assert.That(result.Value!.Any(e => e.Kind == "schema-property-added" && e.Severity == "info")).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "schema-required-added" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "schema-property-removed" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "schema-enum-removed" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();
+        await Assert.That(result.Value!.Any(e => e.Kind == "schema-property-added" && e.Severity == ContractDiffSeverity.Info)).IsTrue();
     }
 }

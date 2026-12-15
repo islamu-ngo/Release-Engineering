@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Release.Cli.Abstractions;
-using Release.Cli.Configuration.Models;
 using Release.Core.Values;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;

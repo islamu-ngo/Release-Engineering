@@ -68,6 +68,8 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
 3. **Acyclic Layer Direction:** Lower layers never reference higher layers (`Abstractions` / `Primitives` / `Yaml` -> `Configuration` / `Toolchain` -> `Policy` / `Differs` / `Sealing` / `Trust` -> `Commands`).
 4. **Strict One-Top-Level-Type-Per-File Layout:** Each authored source file in a shipping assembly declares one top-level type. `Release.Core` has no project dependencies. `OperationResult` controls success and failure creation; `FailureKind` becomes a numeric exit only at CLI presentation. `ReleaseIdentity` requires exact version/tag identity, not merely equal precedence.
 
+`Release.Core.Models` keeps comparison family, severity and release baseline typed through evaluation. Enum conversion belongs to the source-generated JSON boundary, not the decision rules. `ArtifactInventory` accepts neutral package claims and returns validated files without importing a serialization or filesystem type. The renderer and sealer consume that same decision.
+
 ### Core Modules (`src/Release.Cli/`)
 
 1. **`Abstractions/`, `Primitives/`, `Yaml/`, `Serialization/`**:
