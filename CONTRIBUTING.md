@@ -181,11 +181,13 @@ All commits and PR titles must follow **Conventional Commits**:
 type(scope): description
 ```
 
-**Types:** `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`, `deps`
+**Types:** `feat`, `fix`, `perf`, `revert`, `docs` (visible) and `test`, `refactor`, `style`, `build`, `ci`, `chore` (internal). Use `build(dependencies)` for dependency updates.
 
 **Approved Scopes:**
-- *Public platform scopes:* `cli`, `actions`, `workflows`, `manifests`, `differs`, `packaging`, `signing`, `trust`, `config`, `toolchain`
-- *Engineering scopes:* `ci`, `dependencies`, `architecture`, `documentation`, `release`, `testing`, `build`, `security`
+- *Public platform scopes:* `cli`, `differs`, `manifests`, `trust`, `actions`, `workflows`, `security`
+- *Engineering scopes:* `ci`, `dependencies`, `architecture`, `documentation`, `release`, `testing`, `build`
+
+Nonbreaking internal types and engineering scopes are omitted automatically. Breaking commits require both `!` and a nonempty `BREAKING CHANGE:` footer and are never skipped. For an explicit omission use both `Changelog: skip` and `Changelog-Reason: <reason>`. A visible commit may link one versioned fragment with `Change-Id: CHG-YYYY-NNNN`.
 
 **Examples:**
 - `feat(cli): add release-packages.v1.json manifest sealer`

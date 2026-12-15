@@ -245,7 +245,9 @@ embargoKeywords:
   - CONFIDENTIAL-ADVISORY
 ```
 
-- `releaseVisibleTypes` and `internalTypes` must be disjoint.
+- `releaseVisibleTypes` and `internalTypes` must be disjoint. Type and scope identifiers match `[a-z][a-z0-9-]*` in both configuration and commit headers. A custom type such as `ship-v2` in a public scope renders under `Changes`, not `Breaking Changes`.
+- Nonbreaking internal types and engineering scopes are omitted automatically. With `bang: true`, both the `!` and a nonempty breaking footer are mandatory for a breaking change. Breaking changes cannot be skipped.
+- Skip keys and values start with an ASCII letter and contain only ASCII letters, digits or hyphens. Configure distinct skip and reason keys, neither named `Change-Id`. The reason itself is nonempty prose.
 - `requiredBreakingImpacts` matches release and fragment categories after trimming surrounding whitespace on both sides. Matching remains case-sensitive.
 - Any commit carrying `Changelog: skip` must also provide a non-empty `Changelog-Reason:` trailer.
 - `preflight-commit`, `preflight-range`, and `prepare` reject commit messages containing configured embargo markers or detected secrets. They also reject email addresses in release-visible prose. Internal commits and `Co-authored-by:` lines are not published. Optional public handle credits stay separate from the sealed notes.

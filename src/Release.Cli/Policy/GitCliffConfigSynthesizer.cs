@@ -101,7 +101,7 @@ internal sealed partial class GitCliffConfigSynthesizer(ReleasePolicy policy, Sc
         foreach (string type in _policy.ReleaseVisibleTypes)
         {
             string escapedType = EscapeTomlRegex(type);
-            string groupName = MapGroupTitle(type);
+            string groupName = CommitVocabulary.PublicGroup(type);
             sb.Append($"  {{ message = \"^{escapedType}\\\\(({publicScopes})\\\\)!?:\", group = \"{groupName}\" }},\n");
         }
 
@@ -113,17 +113,6 @@ internal sealed partial class GitCliffConfigSynthesizer(ReleasePolicy policy, Sc
 
     private static string EscapeTomlRegex(string value) =>
         Regex.Escape(value).Replace("\\", "\\\\", StringComparison.Ordinal);
-
-    private static string MapGroupTitle(string type) =>
-        type switch
-        {
-            "feat" => "Features",
-            "fix" => "Bug Fixes",
-            "perf" => "Performance",
-            "revert" => "Reverts",
-            "docs" => "Documentation",
-            _ => "Changes",
-        };
 
     [GeneratedRegex(@"\b(?:replace_command|command)\s*=", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, RegexTimeoutMs)]
     private static partial Regex UnsafeCommandPreprocessorRegex();

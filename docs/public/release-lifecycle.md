@@ -39,7 +39,7 @@ This loop **validates everything continuously** without publishing releases:
 
 1. **On your workstation (100% offline):**
    - Run `dotnet tool restore` once.
-   - With `.githooks/commit-msg` installed, `islamu-release preflight-commit` checks Conventional Commits, registered scopes, breaking signals and optional `Change-Id:` syntax. `prepare` checks the actual fragments against the selected commit range. Non-breaking internal commits (`chore`, `test`, `ci`, `refactor`, etc.) are omitted automatically and require no `Changelog: skip` trailer.
+   - With `.githooks/commit-msg` installed, `islamu-release preflight-commit` checks Conventional Commits, registered scopes, breaking signals and at most one optional `Change-Id:`. `prepare` checks the actual fragments against the selected commit range. Nonbreaking internal types and engineering scopes are omitted automatically. An explicit skip requires a reason. The self-release policy requires both `!` and a nonempty `BREAKING CHANGE:` footer for breaking changes, which remain visible regardless of scope.
 2. **In GitHub Actions on PR / push to `main` or `develop`:**
    - **Normal product CI** builds and tests the repository as usual.
    - **Workflow security gate** calls `islamu-ngo/Release-Engineering/.github/workflows/_workflow-security.yml@<40-char-sha>` (runs `actionlint`, SHA-pinned `zizmor`, 40-char Action SHA-pin audit across both workflows and Composite Actions, and `@sha256:` Dockerfile base-image pin audit).

@@ -18,6 +18,44 @@ public sealed class GitCliffRendererTests
     private const string SampleOid = "9d1588801234567890abcdef1234567890abcdef";
 
     [Test]
+    public async Task Render_CustomVisibleTypeAndSkipReason_UsesPolicyWithoutInventingBreakingChanges()
+    {
+        ReleasePolicy policy = PolicyTestFixtures.CreateStandardPolicy() with
+        {
+            ReleaseVisibleTypes = ["ship-v2"],
+            InternalTypes = ["build-v2"],
+            SkipTrailer = "Notes",
+            SkipValue = "omit",
+            SkipReasonTrailer = "Notes-Reason",
+        };
+        ScopeRegistry scopes = new(1, ["api-v2"], ["eng-v2"]);
+        CommitPolicyEvaluator evaluator = new(policy, scopes);
+        var visible = evaluator.EvaluateMessage("ship-v2(api-v2): ship sample", new GitOid(SampleOid));
+        var skipped = evaluator.EvaluateMessage("ship-v2(api-v2): private maintenance\n\nNotes: omit\nNotes-Reason: internal");
+        var internalChange = evaluator.EvaluateMessage("ship-v2(eng-v2): engineering only");
+        await Assert.That(visible.IsSuccess).IsTrue();
+        await Assert.That(skipped.IsSuccess).IsTrue();
+        await Assert.That(internalChange.IsSuccess).IsTrue();
+        CommitEvaluation[] commits = [visible.Value!, skipped.Value!, internalChange.Value!];
+        ReleaseManifestInput manifest = new(1, SemVerVersion.Parse("0.1.0").Value, new DateOnly(2026, 12, 15),
+            PreviousPublishedTag: null, BaseCommitOid: new GitOid(SampleOid), MaintainerSummary: "Release", PublicImpacts: [], Fragments: []);
+        ReleaseContextEvaluator context = new(PolicyTestFixtures.CreateSampleReleaseConfig(
+            "islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy);
+        var projection = new GitCliffContextEnricher(policy).BuildRenderingContext(
+            context.Evaluate(manifest, commits, []).Value!, manifest, commits, contractDiff: null, images: [], packages: []);
+        var config = new GitCliffConfigSynthesizer(policy, scopes).SynthesizeDefaultConfig();
+        var notes = await new GitCliffRenderer(new ToolchainStore(), new ProcessRunner()).RenderReleaseNotesAsync(
+            config.Value!, JsonSerializer.SerializeToUtf8Bytes(projection.Value!, ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
+            embargoKeywords: policy.EmbargoKeywords);
+        await Assert.That(notes.IsSuccess).IsTrue();
+        await Assert.That(notes.Value!).Contains("### Changes");
+        await Assert.That(notes.Value!).Contains("ship sample");
+        await Assert.That(notes.Value!).DoesNotContain("private maintenance");
+        await Assert.That(notes.Value!).DoesNotContain("engineering only");
+        await Assert.That(notes.Value!).DoesNotContain("Breaking Changes");
+    }
+
+    [Test]
     public async Task SynthesizeDefaultConfig_WhenGivenTwoNonOverlappingScopeRegistries_GeneratesIsolatedParsersAsync()
     {
         ReleasePolicy policy = PolicyTestFixtures.CreateStandardPolicy();

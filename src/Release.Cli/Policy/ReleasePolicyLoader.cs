@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Policy.Models;
@@ -6,9 +5,8 @@ using Release.Cli.Yaml;
 
 namespace Release.Cli.Policy;
 
-internal sealed partial class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
+internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
 {
-    private const int RegexTimeoutMs = 100;
     private const int DefaultMaxCommitBytes = 8192;
 
     private static readonly IReadOnlyList<string> DefaultEmbargoKeywords =
@@ -99,6 +97,15 @@ internal sealed partial class ReleasePolicyLoader(long maximumPolicyBytes = 512 
         if (!typeCheck.IsSuccess)
         {
             return OperationResult<ReleasePolicy>.FailFrom(typeCheck);
+        }
+
+        string[] trailers = [skipTrailer.Value!, skipReasonTrailer.Value!, "Change-Id"];
+        if (trailers.Any(name => !CommitVocabulary.TrailerPattern().IsMatch(name))
+            || trailers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != trailers.Length
+            || !CommitVocabulary.TrailerPattern().IsMatch(skipValue.Value!))
+        {
+            return OperationResult<ReleasePolicy>.Fail(
+                DiagnosticCodes.PolicyInvalid, "Use distinct trailer keys and a nonempty skip token made of letters, digits or hyphens.");
         }
 
         int effectiveMaxBytes = maxBytes.Value ?? DefaultMaxCommitBytes;
@@ -230,7 +237,7 @@ internal sealed partial class ReleasePolicyLoader(long maximumPolicyBytes = 512 
         HashSet<string> firstSet = new(StringComparer.Ordinal);
         foreach (string item in first)
         {
-            if (!IdentifierRegex().IsMatch(item))
+            if (!CommitVocabulary.IdentifierPattern().IsMatch(item))
             {
                 return OperationResult.Fail(DiagnosticCodes.PolicyInvalid, $"Invalid {label} '{item}'.");
             }
@@ -244,7 +251,7 @@ internal sealed partial class ReleasePolicyLoader(long maximumPolicyBytes = 512 
         HashSet<string> secondSet = new(StringComparer.Ordinal);
         foreach (string item in second)
         {
-            if (!IdentifierRegex().IsMatch(item))
+            if (!CommitVocabulary.IdentifierPattern().IsMatch(item))
             {
                 return OperationResult.Fail(DiagnosticCodes.PolicyInvalid, $"Invalid {label} '{item}'.");
             }
@@ -266,6 +273,4 @@ internal sealed partial class ReleasePolicyLoader(long maximumPolicyBytes = 512 
     private static OperationResult? FirstFailed(params OperationResult[] results) =>
         results.FirstOrDefault(r => !r.IsSuccess);
 
-    [GeneratedRegex(@"\A[a-z][a-z0-9-]*\z", RegexOptions.CultureInvariant, RegexTimeoutMs)]
-    private static partial Regex IdentifierRegex();
 }

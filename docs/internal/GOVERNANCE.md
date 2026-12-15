@@ -40,8 +40,9 @@ All commits and PR titles follow Conventional Commits (`type(scope): subject`), 
 - **Internal types (`internalTypes`):** `test`, `refactor`, `style`, `build`, `ci`, `chore`
 - **Public platform scopes (`publicScopes`):** `cli`, `differs`, `manifests`, `trust`, `actions`, `workflows`, `security`
 - **Engineering scopes (`engineeringScopes`):** `ci`, `dependencies`, `architecture`, `documentation`, `release`, `testing`, `build`
-- **Breaking signals:** `!` in the header or a `BREAKING CHANGE:` footer.
-- **Changelog omission:** Explicit `Changelog: skip` trailer paired with a non-empty `Changelog-Reason:` trailer.
+- **Breaking signals:** Our `bang: true` policy requires both `!` in the header and a nonempty `BREAKING CHANGE:` footer. Breaking commits remain visible, including internal types and engineering scopes.
+- **Changelog omission:** Nonbreaking internal types and engineering scopes are omitted automatically. Explicit `Changelog: skip` requires a nonempty `Changelog-Reason:` trailer. Never skip a breaking change.
+- **Vocabulary:** Type and scope names start with a lowercase ASCII letter and contain lowercase ASCII letters, digits or hyphens. `CommitVocabulary` supplies both the header grammar and the group used by policy and git-cliff. Custom visible types default to `Changes`.
 
 ---
 

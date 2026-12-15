@@ -6,10 +6,8 @@ using Release.Cli.Primitives;
 
 namespace Release.Cli.Policy;
 
-internal sealed partial class CommitPolicyEvaluator
+internal sealed class CommitPolicyEvaluator
 {
-    private const int RegexTimeoutMs = 100;
-
     private readonly ReleasePolicy _policy;
     private readonly HashSet<string> _releaseVisibleTypes;
     private readonly HashSet<string> _internalTypes;
@@ -62,7 +60,7 @@ internal sealed partial class CommitPolicyEvaluator
                 oid, "merge", "git", header, false, null, null, false, null, null, CommitVisibility.MergeSkipped));
         }
 
-        Match headerMatch = ConventionalHeaderRegex().Match(header);
+        Match headerMatch = CommitVocabulary.HeaderPattern().Match(header);
         if (!headerMatch.Success)
         {
             return OperationResult<CommitEvaluation>.Fail(
@@ -185,6 +183,12 @@ internal sealed partial class CommitPolicyEvaluator
 
             if (!isMerge && line.StartsWith("Change-Id:", StringComparison.Ordinal))
             {
+                if (changeId.HasValue)
+                {
+                    return OperationResult<ParsedCommitTrailers>.Fail(
+                        DiagnosticCodes.ChangeIdInvalid, "Only one Change-Id trailer is allowed per commit.");
+                }
+
                 string rawId = line["Change-Id:".Length..].Trim();
                 OperationResult<ChangeId> parsedId = ChangeId.Parse(rawId);
                 if (!parsedId.IsSuccess)
@@ -272,15 +276,7 @@ internal sealed partial class CommitPolicyEvaluator
             return "Breaking Changes";
         }
 
-        return type switch
-        {
-            "feat" => "Features",
-            "fix" => "Bug Fixes",
-            "perf" => "Performance",
-            "revert" => "Reverts",
-            "docs" => "Documentation",
-            _ => "Breaking Changes",
-        };
+        return CommitVocabulary.PublicGroup(type);
     }
 
     private static string NormalizeCommitText(string raw)
@@ -290,6 +286,4 @@ internal sealed partial class CommitPolicyEvaluator
         return string.Join('\n', nonComments).Trim();
     }
 
-    [GeneratedRegex(@"\A(?<type>[a-z]+)\((?<scope>[a-z0-9-]+)\)(?<bang>!)?:\s(?<subject>[^\r\n]+)\z", RegexOptions.CultureInvariant, RegexTimeoutMs)]
-    private static partial Regex ConventionalHeaderRegex();
 }

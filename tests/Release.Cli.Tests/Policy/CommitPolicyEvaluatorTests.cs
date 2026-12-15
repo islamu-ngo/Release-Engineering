@@ -11,6 +11,53 @@ namespace Release.Cli.Tests.Policy;
 public sealed class CommitPolicyEvaluatorTests
 {
     [Test]
+    [Arguments("ship-v2(api-v2): update", "Public", "Changes")]
+    [Arguments("feature2(api-v2): update", "Public", "Changes")]
+    [Arguments("ship-v2(eng-v2): update", "Omitted", null)]
+    [Arguments("ship-v2(api-v2): update\n\nNotes: omit\nNotes-Reason: infrastructure", "Omitted", null)]
+    [Arguments("build-v2(eng-v2)!: remove\n\nBREAKING CHANGE: remove", "Breaking", "Breaking Changes")]
+    public async Task ConfiguredVocabulary_UsesTheSameGrammarForHeadersAndRouting(
+        string message, string visibility, string? group)
+    {
+        ReleasePolicyLoader loader = new();
+        var policy = loader.ParsePolicy("""
+            schemaVersion: 1
+            releaseVisibleTypes:
+              - ship-v2
+              - feature2
+            internalTypes:
+              - build-v2
+            requiredBreakingSignals:
+              bang: true
+              footer: "BREAKING CHANGE"
+            skipTrailer: Notes
+            skipValue: omit
+            skipReasonTrailer: Notes-Reason
+            """);
+        var registry = loader.ParseScopeRegistry("""
+            schemaVersion: 1
+            publicScopes:
+              - api-v2
+            engineeringScopes:
+              - eng-v2
+            """);
+        await Assert.That(policy.IsSuccess).IsTrue();
+        await Assert.That(registry.IsSuccess).IsTrue();
+        var result = new CommitPolicyEvaluator(policy.Value!, registry.Value!).EvaluateMessage(message);
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value!.Visibility.ToString()).IsEqualTo(visibility);
+        await Assert.That(result.Value.Group).IsEqualTo(group);
+    }
+
+    [Test]
+    public async Task MultipleChangeIds_CannotSilentlyReplaceTheFirst()
+    {
+        CommitPolicyEvaluator evaluator = new(PolicyTestFixtures.CreateStandardPolicy(), new ScopeRegistry(1, ["cli"], []));
+        var result = evaluator.EvaluateMessage("fix(cli): settings\n\nChange-Id: CHG-2026-0001\nChange-Id: CHG-2026-0002");
+        await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChangeIdInvalid);
+    }
+
+    [Test]
     [Arguments("Changelog: skip", "commit_skip_reason_missing")]
     [Arguments("Changelog: skip\nChangelog: include", "commit_skip_reason_missing")]
     [Arguments("Changelog: skip\nChangelog-Reason:  ", "commit_skip_reason_missing")]

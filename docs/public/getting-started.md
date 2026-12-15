@@ -78,8 +78,8 @@ This validates every local commit message offline against your repository's `sco
 Create four small files under `eng/release/`:
 
 1. **`eng/release/release.config.yaml`** — declares your repo's OpenSSH namespace, artifact catalog (containers, binary packages, or NuGet packages), enabled contract differs, and changelog target path.
-2. **`eng/release/policy/release-policy.yaml`** — defines SemVer bump rules, pre-release policies, and optional high-impact fragment (`CHG-*.yaml`) triggers.
-3. **`eng/release/policy/scope-registry.yaml`** — defines approved `publicScopes` (shown in User/Operator notes) and `engineeringScopes` (routed to Developer notes).
+2. **`eng/release/policy/release-policy.yaml`** — defines commit types, breaking signals, omission trailers and embargo markers.
+3. **`eng/release/policy/scope-registry.yaml`** — defines approved `publicScopes` and `engineeringScopes`. Nonbreaking internal types or engineering scopes are omitted automatically, not routed to another section. Breaking changes are always visible.
 4. **`eng/release/trust/allowed-signers`** + **`eng/release/trust/rotation-history.md`** — enrolls your maintainer public SSH key(s) scoped strictly to `git` and your repo's unique hierarchical namespace `islamu.<repo>.release-checksums`.
 
 Example `eng/release/trust/allowed-signers`:
