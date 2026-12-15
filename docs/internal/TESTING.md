@@ -16,6 +16,8 @@ Testing in **`islamu-ngo/Release-Engineering`** prioritizes **adversarial invari
 
 ## 2. Three-Ring Verification Model
 
+For `prepare`, exercise the signed-tag fixture with both a root restriction and a newly constrained, already-required property. A fix-only commit must not bypass either the major bump or the migration guidance check. Exercise both explicit manifest flags with empty, blank and missing paths: each must fail before output. Omitted flags remain valid.
+
 Tests are grouped by their execution needs under `tests/Release.Cli.Tests`: `Unit` exercises deterministic rules, `Contracts` checks external shapes and bytes, `Integration` uses local tools or Git, `EndToEnd` exercises command binding and `Architecture` checks compiled and CI boundaries. Shared fixtures live under `Fixtures`; reviewed snapshots remain beside their tests. Registry and rehearsal driver tests remain under `Commands` until those drivers migrate.
 
 Build `eng/automation/Release.Build/Release.Build.csproj` in Release. On Linux x64, run `dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- runtime-closure`. It checks cold and warm isolated package caches for each RID against `eng/release/standalone-dependencies.json`, including resolved IDs, versions, NuGet content hashes and raw package SHA-512 digests. The SDK supplies the native app host; downloaded packs are checked separately. Do not regenerate expectations as part of the gate.

@@ -6,6 +6,12 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
 
     private static async Task<OperationResult<CapturedMetadata>> LoadManifestAsync(string path, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return OperationResult.Fail<CapturedMetadata>(
+                "manifest_unreadable", "Provide a nonempty manifest path or omit the option.", FailureKind.NotConfigured);
+        }
+
         string fullPath = Path.GetFullPath(path);
         var result = await CapturedMetadata.ReadAsync(
             fullPath, Path.GetDirectoryName(fullPath) ?? fullPath, MaximumManifestBytes, cancellationToken);
@@ -17,7 +23,7 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
     public async Task<OperationResult<IReadOnlyList<PublicationImage>>> LoadImagesAsync(
         string? path, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (path is null)
         {
             return OperationResult.Ok<IReadOnlyList<PublicationImage>>([]);
         }
@@ -39,7 +45,7 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
     public async Task<OperationResult<IReadOnlyList<PublicationPackage>>> LoadPackagesAsync(
         string? path, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (path is null)
         {
             return OperationResult.Ok<IReadOnlyList<PublicationPackage>>([]);
         }

@@ -260,6 +260,8 @@ embargoKeywords:
 
 `json-schemas` checks a limited **input** contract, not general JSON Schema equivalence. Supported constraints are `type`, scalar `enum`, `required` and nested `properties`. `number` includes integers. Adding an enum to an unrestricted string narrows acceptance, removing it widens acceptance, and an empty enum accepts nothing. Equivalent escaped strings compare by value. Numeric enum values must be exactly representable as .NET decimals. Removed properties are breaking for generated clients even when a validator would accept extra fields. Boolean schemas, references, compositions, complex enum members and unsupported constraints fail comparison rather than silently reporting compatibility.
 
+When an object schema does not declare a property, its value is unrestricted, even if `required` already names it. Adding `properties.mode.enum: ["prod"]` therefore rejects a previously valid `{"mode":"dev"}` and is breaking. Adding `properties.mode: {}` alone does not narrow accepted input.
+
 In `contract-diff.v1.json` and the rendering context's `extra.contractDiff`, `baselineStatus` is `explicit-oids` for direct comparison, `tag-anchored` for a resolved previous release tag, or `initial-release`. `baseCommitOid` is absent only for a direct `diff-contracts --initial-release` without a base. `headCommitOid` is always present.
 
 `coverage` replaces `enabledDiffers`. Each row reports `family`, `state` and `targetCount`. A disabled family is `disabled:0`. An enabled family without a permitted baseline is `no-baseline:0`. A successful comparison reports `compared` and the number of distinct targets across the two commits. For example, `configuration=compared:1` with no configuration findings means the selected file had no reported changes.
@@ -320,7 +322,7 @@ The extension must match `format`. A case-sensitive `filePattern` (`*` or `?`) n
 
 ### Prepared and sealed directories
 
-Explicit image and package manifests must be readable UTF-8 files of at most 16 MiB each. Unreadable inputs, unavailable programs and failed tool transfers return exit `1`; invalid content or a digest mismatch returns `2`. `ensure-tools` allows three minutes per download, including the response body. An interrupted download does not install a tool.
+Explicit image and package manifests must be readable UTF-8 files of at most 16 MiB each. Omit `--image-manifest` or `--package-manifest` when unused. An empty or whitespace-only path is an unreadable selection (`manifest_unreadable`), not an omission. Unreadable inputs, unavailable programs and failed tool transfers return exit `1`; invalid content or a digest mismatch returns `2`. `ensure-tools` allows three minutes per download, including the response body. An interrupted download does not install a tool.
 
 `prepare --output-dir <prepared>` writes all four metadata files together. Without `--output-dir`, only `--dry-run` is valid; it validates the output in temporary storage and discards it. Add `--output-dir` to retain the preview.
 

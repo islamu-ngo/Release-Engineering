@@ -4,6 +4,7 @@ namespace Release.Application.Strategies;
 
 public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) : IContractDiffer
 {
+    private static readonly JsonElement UnrestrictedProperty = JsonElement.Parse("{}");
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
     public string Kind => "json-schemas";
@@ -220,9 +221,16 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
         JsonElement headNode,
         List<ContractDiffEntry> findings)
     {
-        CompareRequiredArrays(schemaPath, pointer, baseNode, headNode, findings);
-        CompareInputs(schemaPath, pointer, new SchemaInputDomain(baseNode), new SchemaInputDomain(headNode), findings);
-        CompareProperties(schemaPath, pointer, baseNode, headNode, findings);
+        SchemaInputDomain before = new(baseNode);
+        SchemaInputDomain after = new(headNode);
+        CompareInputs(schemaPath, pointer, before, after, findings);
+        bool compareObjectInputs = before.AcceptsObjects && after.AcceptsObjects;
+        if (compareObjectInputs)
+        {
+            CompareRequiredArrays(schemaPath, pointer, baseNode, headNode, findings);
+        }
+
+        CompareProperties(schemaPath, pointer, baseNode, headNode, findings, compareObjectInputs);
     }
 
     private static void CompareRequiredArrays(
@@ -289,7 +297,8 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
         string pointer,
         JsonElement baseNode,
         JsonElement headNode,
-        List<ContractDiffEntry> findings)
+        List<ContractDiffEntry> findings,
+        bool compareObjectInputs)
     {
         Dictionary<string, JsonElement> baseProps = ExtractObjectProperties(baseNode, "properties");
         Dictionary<string, JsonElement> headProps = ExtractObjectProperties(headNode, "properties");
@@ -316,9 +325,16 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
                 path: schemaPath));
         }
 
-        foreach (string shared in baseProps.Keys.Where(headProps.ContainsKey).OrderBy(k => k, StringComparer.Ordinal))
+        if (!compareObjectInputs)
         {
-            CompareSchemaObject(schemaPath, $"{pointer}.{shared}", baseProps[shared], headProps[shared], findings);
+            return;
+        }
+
+        // Without a declaration, even a required property previously accepted any value.
+        foreach (string name in headProps.Keys.Order(StringComparer.Ordinal))
+        {
+            JsonElement previous = baseProps.GetValueOrDefault(name, UnrestrictedProperty);
+            CompareSchemaObject(schemaPath, $"{pointer}.{name}", previous, headProps[name], findings);
         }
     }
 

@@ -25,6 +25,9 @@ public sealed class JsonSchemaContractDifferTests
     [Arguments("""{"enum":[]}""", """{"enum":["prod"]}""", "info:schema-enum-added", "prod")]
     [Arguments("{}", """{"enum":[]}""", "breaking:schema-enum-narrowed", "null")]
     [Arguments("""{"enum":["prod"]}""", """{"enum":["prod"],"type":"string"}""", "", "prod")]
+    [Arguments("""{"required":["mode"]}""", """{"required":["mode"],"properties":{"mode":{}}}""", "info:schema-property-added", """{"mode":"dev"}""")]
+    [Arguments("{}", """{"properties":{"mode":{"type":"string"}}}""", "info:schema-property-added,breaking:schema-type-narrowed", """{"mode":42}""")]
+    [Arguments("""{"type":"string"}""", """{"type":"string","properties":{"mode":{"type":"string"}}}""", "info:schema-property-added", "dev")]
     public async Task Diff_ReportsOnlyTheExpectedAcceptanceChange(string before, string after, string expected, string witness)
     {
         var result = await CompareAsync(before, after);

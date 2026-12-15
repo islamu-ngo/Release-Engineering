@@ -10,10 +10,14 @@ namespace Release.Cli.Tests.EndToEnd;
 public sealed partial class CliEndToEndTests
 {
     [Test]
-    [Arguments("template", "cliff_config_unreadable")]
-    [Arguments("package", "manifest_unreadable")]
-    [Arguments("image", "manifest_unreadable")]
-    public async Task Prepare_UnavailableExplicitInputsDoNotFallBack(string source, string diagnostic)
+    [Arguments("template", null, "cliff_config_unreadable")]
+    [Arguments("package", null, "manifest_unreadable")]
+    [Arguments("image", null, "manifest_unreadable")]
+    [Arguments("package", "", "manifest_unreadable")]
+    [Arguments("image", "", "manifest_unreadable")]
+    [Arguments("package", "  ", "manifest_unreadable")]
+    [Arguments("image", "  ", "manifest_unreadable")]
+    public async Task Prepare_UnavailableExplicitInputsDoNotFallBack(string source, string? pathOverride, string diagnostic)
     {
         using var steward = await EphemeralSshTrustFixture.CreateAsync();
         string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
@@ -31,7 +35,7 @@ public sealed partial class CliEndToEndTests
         }
         else
         {
-            args.AddRange([$"--{source}-manifest", Path.Combine(repo, "missing.json")]);
+            args.AddRange([$"--{source}-manifest", pathOverride ?? Path.Combine(repo, "missing.json")]);
         }
 
         using BufferedCommandOutput console = new();
@@ -65,10 +69,13 @@ public sealed partial class CliEndToEndTests
     }
 
     [Test]
-    [Arguments("1.1.1", false, "release_semver_bump_mismatch")]
-    [Arguments("2.0.0", false, "release_required_impact_missing")]
-    [Arguments("2.0.0", true, null)]
-    public async Task Prepare_NarrowingAloneRequiresMajorAndGuidance(string version, bool guidance, string? error)
+    [Arguments("1.1.1", false, "release_semver_bump_mismatch", false)]
+    [Arguments("2.0.0", false, "release_required_impact_missing", false)]
+    [Arguments("2.0.0", true, null, false)]
+    [Arguments("1.1.1", false, "release_semver_bump_mismatch", true)]
+    [Arguments("2.0.0", false, "release_required_impact_missing", true)]
+    [Arguments("2.0.0", true, null, true)]
+    public async Task Prepare_NarrowingAloneRequiresMajorAndGuidance(string version, bool guidance, string? error, bool requiredProperty)
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
         string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
@@ -80,12 +87,16 @@ public sealed partial class CliEndToEndTests
         await File.AppendAllTextAsync(Path.Combine(repo, "eng/release/policy/release-policy.yaml"),
             "\nrequiredBreakingImpacts:\n  - migration\n");
         string schema = Path.Combine(repo, "input.json");
-        await File.WriteAllTextAsync(schema, """{"type":"string"}""");
+        await File.WriteAllTextAsync(schema, requiredProperty
+            ? """{"type":"object","required":["mode"]}"""
+            : """{"type":"string"}""");
         await steward.RunGitAsync(repo, "add", ".");
         await steward.RunGitAsync(repo, "commit", "-S", "-m", "chore(build): record baseline");
         await steward.RunGitAsync(repo, "tag", "-s", "v1.1.0", "-m", "Baseline");
         string baseline = await steward.RunGitAsync(repo, "rev-parse", "HEAD");
-        await File.WriteAllTextAsync(schema, """{"type":"string","enum":["prod"]}""");
+        await File.WriteAllTextAsync(schema, requiredProperty
+            ? """{"type":"object","required":["mode"],"properties":{"mode":{"enum":["prod"]}}}"""
+            : """{"type":"string","enum":["prod"]}""");
         await steward.RunGitAsync(repo, "commit", "-S", "-am", "fix(cli): use production mode");
         string head = await steward.RunGitAsync(repo, "rev-parse", "HEAD");
         string impacts = guidance
@@ -111,9 +122,18 @@ public sealed partial class CliEndToEndTests
         using JsonDocument context = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "release-context.v1.json")));
         await Assert.That(diff.RootElement.GetProperty("baseCommitOid").GetString()).IsEqualTo(baseline);
         await Assert.That(diff.RootElement.GetProperty("headCommitOid").GetString()).IsEqualTo(head);
-        var change = diff.RootElement.GetProperty("changes").EnumerateArray().Single();
+        var changes = diff.RootElement.GetProperty("changes").EnumerateArray().ToArray();
+        await Assert.That(changes.Length).IsEqualTo(requiredProperty ? 2 : 1);
+        var change = changes[0];
         await Assert.That(change.GetProperty("severity").GetString()).IsEqualTo("breaking");
         await Assert.That(change.GetProperty("kind").GetString()).IsEqualTo("schema-enum-narrowed");
+        await Assert.That(change.GetProperty("target").GetString()).IsEqualTo(requiredProperty ? "input.json#$.mode" : "input.json#$");
+        if (requiredProperty)
+        {
+            await Assert.That(changes[1].GetProperty("kind").GetString()).IsEqualTo("schema-property-added");
+            await Assert.That(changes[1].GetProperty("severity").GetString()).IsEqualTo("info");
+        }
+
         await Assert.That(context.RootElement.GetProperty("hasBreakingChanges").GetBoolean()).IsTrue();
         await Assert.That(context.RootElement.GetProperty("breakingCommitCount").GetInt32()).IsEqualTo(0);
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "release-notes.md"))).Contains("Switch to prod");

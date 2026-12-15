@@ -12,6 +12,9 @@ internal sealed class SchemaInputDomain
 
     public IEnumerable<string>? Values => _values?.Keys;
 
+    // Supported enums contain only scalar values, so no enum can admit an object.
+    public bool AcceptsObjects => _values is null && _types.Contains("object");
+
     public SchemaInputDomain(JsonElement schema)
     {
         _types = ReadTypes(schema);
