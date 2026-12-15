@@ -40,6 +40,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\**" />
+    <EmbeddedResource Include="..\..\eng\release\toolchain.lock.json"
+                      Link="Resources\toolchain.lock.json"
+                      LogicalName="Release.Cli.Resources.toolchain.lock.json" />
   </ItemGroup>
 
   <ItemGroup>
