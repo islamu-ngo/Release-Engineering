@@ -1,0 +1,57 @@
+name: Prepare and seal release
+description: Generate configured packages, SBOMs and offline release notes, then seal a flat staging directory.
+inputs:
+  version:
+    description: Verified SemVer without v.
+    required: true
+  commit:
+    description: Verified target commit.
+    required: true
+  directory:
+    description: Fresh staging directory containing archives and any release-images.v1.json.
+    required: true
+  release-dir:
+    description: Release metadata directory. Defaults to the configured archive root plus version.
+    default: ''
+  cli-mode:
+    description: tool, source or standalone.
+    default: tool
+  cli-path:
+    description: Local executable for standalone mode.
+    default: ''
+  cli-sha256:
+    description: Trusted standalone executable digest.
+    default: ''
+  nfpm-config:
+    description: Optional nFPM config; requires nfpm-formats.
+    default: ''
+  nfpm-formats:
+    description: Comma-separated packagers (deb,rpm,apk,archlinux).
+    default: ''
+  sbom-files:
+    description: One staged filename per line to scan with Syft. Include newly generated Linux packages.
+    default: ''
+outputs:
+  directory:
+    description: Verified sealed directory in runner temporary storage.
+    value: ${{ steps.seal.outputs.directory }}
+  subjects:
+    description: JSON matrix of files, SBOM-backed package filenames and immutable image references.
+    value: ${{ steps.seal.outputs.subjects }}
+runs:
+  using: composite
+  steps:
+    - id: seal
+      shell: bash
+      env:
+        CLI_MODE: ${{ inputs.cli-mode }}
+        CLI_PATH: ${{ inputs.cli-path }}
+        CLI_SHA256: ${{ inputs.cli-sha256 }}
+        STAGE: ${{ inputs.directory }}
+        RELEASE_DIR: ${{ inputs.release-dir }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        RELEASE_COMMIT: ${{ inputs.commit }}
+        NFPM_CONFIG: ${{ inputs.nfpm-config }}
+        NFPM_FORMATS: ${{ inputs.nfpm-formats }}
+        SBOM_FILES: ${{ inputs.sbom-files }}
+      run: bash "$GITHUB_ACTION_PATH/prepare.sh"

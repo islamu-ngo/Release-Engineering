@@ -1,0 +1,50 @@
+name: Preflight release tag
+description: Verify the caller's signed tag, remote object and unpublished release state.
+inputs:
+  token:
+    description: GitHub token with contents read.
+    required: true
+  cli-mode:
+    description: tool, source or standalone.
+    default: tool
+  cli-path:
+    description: Local executable for standalone mode.
+    default: ''
+  cli-sha256:
+    description: Trusted standalone executable digest.
+    default: ''
+  registry:
+    description: Optional secondary registry host.
+    default: ''
+  registry-user:
+    description: Optional secondary registry account.
+    default: ''
+outputs:
+  version:
+    description: SemVer without the tag prefix.
+    value: ${{ steps.verify.outputs.version }}
+  prerelease:
+    description: Whether the tag contains a prerelease suffix.
+    value: ${{ steps.verify.outputs.prerelease }}
+  tag-object:
+    description: Annotated tag object ID.
+    value: ${{ steps.verify.outputs.tag-object }}
+  commit:
+    description: Peeled release commit.
+    value: ${{ steps.verify.outputs.commit }}
+  mirror:
+    description: Whether secondary registry settings are present.
+    value: ${{ steps.verify.outputs.mirror }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CLI_MODE: ${{ inputs.cli-mode }}
+        CLI_PATH: ${{ inputs.cli-path }}
+        CLI_SHA256: ${{ inputs.cli-sha256 }}
+        REGISTRY: ${{ inputs.registry }}
+        REGISTRY_USER: ${{ inputs.registry-user }}
+      run: bash "$GITHUB_ACTION_PATH/preflight.sh"
