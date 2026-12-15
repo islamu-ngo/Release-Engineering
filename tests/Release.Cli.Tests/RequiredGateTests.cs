@@ -21,6 +21,22 @@ public sealed class RequiredGateTests
         "dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check";
 
     [Test]
+    public async Task WorkflowSecurity_RequiresStrictOfflineCollectionWithoutCredentials()
+    {
+        var caller = ReadWorkflow("workflow-security.yml")["jobs"]["security"];
+        await Assert.That(caller["uses"].ToString()).IsEqualTo("$/.github/workflows/_workflow-security.yml");
+        var job = (YamlMappingNode)ReadWorkflow("_workflow-security.yml")["jobs"]["audit"];
+        await Assert.That(IsRequired(job)).IsTrue();
+        var steps = (YamlSequenceNode)job["steps"];
+        var audit = FindStep(steps, "Audit caller workflows and composite actions offline");
+        await Assert.That(IsRequired(audit)).IsTrue();
+        await Assert.That(audit["env"]["ZIZMOR_OFFLINE"].ToString()).IsEqualTo("true");
+        await Assert.That(audit["with"]["online-audits"].ToString()).IsEqualTo("false");
+        await Assert.That(audit["with"]["strict-collection"].ToString()).IsEqualTo("true");
+        await Assert.That(audit["with"]["token"].ToString()).IsEqualTo("offline");
+    }
+
+    [Test]
     [Arguments("prepare-and-seal", "registry-candidate")]
     [Arguments("registry-ready", "registry-ready")]
     [Arguments("verify-acceptance", "registry-confirm")]

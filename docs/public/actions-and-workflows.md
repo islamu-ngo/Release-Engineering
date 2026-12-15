@@ -111,7 +111,7 @@ Inputs: `image-suffix` (default: repository name), `context` (`.`) and `dockerfi
 No inputs or secrets. Grant `contents: read`. The [self-caller](../../.github/workflows/workflow-security.yml) runs on PRs and pushes to `main` and on manual dispatch. The gate checks out the validators at the defining workflow's exact SHA separately from the caller. Same-repository `$/` references require GitHub.com; consumer calls still use full commit SHAs.
 
 - Runs **`actionlint`** for static workflow syntax, expression typing, and shellcheck analysis.
-- Runs **`zizmor`** for GitHub Actions security auditing (script injection, overly broad token permissions, unpinned actions, cache poisoning).
+- Runs **`zizmor`** with strict offline collection and online audits disabled. The wrapper receives a non-credential placeholder rather than a GitHub access token. The scan covers script injection, overly broad permissions, unpinned actions and cache poisoning.
 - Enforces full 40-character commit SHA pinning across all `uses:` references.
 - Enforces `@sha256:` digest pinning across Dockerfiles.
 
