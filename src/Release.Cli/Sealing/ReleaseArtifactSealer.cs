@@ -3,7 +3,7 @@ using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
 
@@ -38,7 +38,7 @@ internal sealed class ReleaseArtifactSealer(
         string? prepared = preparedDirectory is null ? null : Path.GetFullPath(preparedDirectory);
         if (prepared is not null && PathSafety.Overlap(fullStaging, prepared))
         {
-            return OperationResult<SealedReleaseOutcome>.Fail(DiagnosticCodes.ConfigPathInvalid,
+            return OperationResult.Fail<SealedReleaseOutcome>(DiagnosticCodes.ConfigPathInvalid,
                 "Prepared metadata and package directories must be disjoint.");
         }
 
@@ -47,14 +47,14 @@ internal sealed class ReleaseArtifactSealer(
         {
             if (!Directory.Exists(source))
             {
-                return OperationResult<SealedReleaseOutcome>.Fail(DiagnosticCodes.ArtifactMissing,
-                    $"Input directory '{source}' does not exist.", ExitCodeCategory.NotConfigured);
+                return OperationResult.Fail<SealedReleaseOutcome>(DiagnosticCodes.ArtifactMissing,
+                    $"Input directory '{source}' does not exist.", FailureKind.NotConfigured);
             }
 
             OperationResult clean = EnsureCleanFlatDirectory(source);
             if (!clean.IsSuccess)
             {
-                return OperationResult<SealedReleaseOutcome>.FailFrom(clean);
+                return OperationResult.FailFrom<SealedReleaseOutcome>(clean);
             }
         }
 
@@ -62,7 +62,7 @@ internal sealed class ReleaseArtifactSealer(
         using StagedDirectory? workspace = created;
         if (workspace is null)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(staged);
+            return OperationResult.FailFrom<SealedReleaseOutcome>(staged);
         }
 
         string fullOutput = workspace.Scratch;
@@ -71,7 +71,7 @@ internal sealed class ReleaseArtifactSealer(
             await BuildDeclaredInventoryAsync(fullStaging, version, commitOid, cancellationToken);
         if (!declaredResult.IsSuccess)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(declaredResult);
+            return OperationResult.FailFrom<SealedReleaseOutcome>(declaredResult);
         }
 
         Dictionary<string, DeclaredArtifactDescriptor> declared = declaredResult.Value!;
@@ -81,7 +81,7 @@ internal sealed class ReleaseArtifactSealer(
             OperationResult preparedCheck = VerifyExactStagingInventory(prepared, metadata);
             if (!preparedCheck.IsSuccess)
             {
-                return OperationResult<SealedReleaseOutcome>.FailFrom(preparedCheck);
+                return OperationResult.FailFrom<SealedReleaseOutcome>(preparedCheck);
             }
         }
 
@@ -89,7 +89,7 @@ internal sealed class ReleaseArtifactSealer(
             prepared is null ? declared.Keys : declared.Keys.Except(metadata, StringComparer.Ordinal));
         if (!extraFileCheck.IsSuccess)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(extraFileCheck);
+            return OperationResult.FailFrom<SealedReleaseOutcome>(extraFileCheck);
         }
 
         List<SealedArtifactEntry> sealedEntries = [];
@@ -103,7 +103,7 @@ internal sealed class ReleaseArtifactSealer(
 
             if (!sealedFile.IsSuccess)
             {
-                return OperationResult<SealedReleaseOutcome>.FailFrom(sealedFile);
+                return OperationResult.FailFrom<SealedReleaseOutcome>(sealedFile);
             }
 
             sealedEntries.Add(sealedFile.Value!);
@@ -125,7 +125,7 @@ internal sealed class ReleaseArtifactSealer(
         byte[] sha256SumsBytes = Encoding.UTF8.GetBytes(sha256Sums);
         if (manifestBytes.Length > MaximumArchiveMemberBytes || sha256SumsBytes.Length > MaximumArchiveMemberBytes)
         {
-            return OperationResult<SealedReleaseOutcome>.Fail(
+            return OperationResult.Fail<SealedReleaseOutcome>(
                 DiagnosticCodes.ArtifactSizeCeilingExceeded,
                 $"Generated manifest or checksums exceed the Git archive limit of {MaximumArchiveMemberBytes} bytes.");
         }
@@ -135,7 +135,7 @@ internal sealed class ReleaseArtifactSealer(
             manifestPath, manifestBytes, overwrite: false, cancellationToken);
         if (!writeManifest.IsSuccess)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(writeManifest);
+            return OperationResult.FailFrom<SealedReleaseOutcome>(writeManifest);
         }
 
         string sha256SumsPath = Path.Combine(fullOutput, Sha256SumsFileName);
@@ -143,16 +143,16 @@ internal sealed class ReleaseArtifactSealer(
             sha256SumsPath, sha256SumsBytes, overwrite: false, cancellationToken);
         if (!writeSums.IsSuccess)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(writeSums);
+            return OperationResult.FailFrom<SealedReleaseOutcome>(writeSums);
         }
 
         OperationResult promoted = workspace.Promote(cancellationToken);
         if (!promoted.IsSuccess)
         {
-            return OperationResult<SealedReleaseOutcome>.FailFrom(promoted);
+            return OperationResult.FailFrom<SealedReleaseOutcome>(promoted);
         }
 
-        return OperationResult<SealedReleaseOutcome>.Ok(new SealedReleaseOutcome(
+        return OperationResult.Ok<SealedReleaseOutcome>(new SealedReleaseOutcome(
             manifest,
             sha256Sums,
             Path.Combine(workspace.Destination, ArtifactManifestFileName),
@@ -168,23 +168,23 @@ internal sealed class ReleaseArtifactSealer(
         string fullDir = Path.GetFullPath(sealedDirectory);
         if (!Directory.Exists(fullDir))
         {
-            return OperationResult<VerifiedBundle>.Fail(
+            return OperationResult.Fail<VerifiedBundle>(
                 DiagnosticCodes.ArtifactMissing,
                 $"Sealed directory '{fullDir}' does not exist.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         OperationResult dirCheck = EnsureCleanFlatDirectory(fullDir);
         if (!dirCheck.IsSuccess)
         {
-            return OperationResult<VerifiedBundle>.FailFrom(dirCheck);
+            return OperationResult.FailFrom<VerifiedBundle>(dirCheck);
         }
 
         string manifestPath = Path.Combine(fullDir, ArtifactManifestFileName);
         string sumsPath = Path.Combine(fullDir, Sha256SumsFileName);
         if (!File.Exists(manifestPath) || !File.Exists(sumsPath))
         {
-            return OperationResult<VerifiedBundle>.Fail(
+            return OperationResult.Fail<VerifiedBundle>(
                 DiagnosticCodes.ArtifactMissing,
                 $"Sealed directory '{fullDir}' is missing '{ArtifactManifestFileName}' or '{Sha256SumsFileName}'.");
         }
@@ -193,17 +193,17 @@ internal sealed class ReleaseArtifactSealer(
         OperationResult<CapturedMetadata> sumsText = await CapturedMetadata.ReadAsync(sumsPath, fullDir, _maximumMetadataFileBytes, cancellationToken);
         if (!manifestText.IsSuccess)
         {
-            return OperationResult<VerifiedBundle>.FailFrom(manifestText);
+            return OperationResult.FailFrom<VerifiedBundle>(manifestText);
         }
 
         if (!sumsText.IsSuccess)
         {
-            return OperationResult<VerifiedBundle>.FailFrom(sumsText);
+            return OperationResult.FailFrom<VerifiedBundle>(sumsText);
         }
 
         if (sumsText.Value!.Text.Contains('\r', StringComparison.Ordinal))
         {
-            return OperationResult<VerifiedBundle>.Fail(
+            return OperationResult.Fail<VerifiedBundle>(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 "SHA256SUMS must use canonical LF line endings.");
         }
@@ -215,7 +215,7 @@ internal sealed class ReleaseArtifactSealer(
         }
         catch (JsonException ex)
         {
-            return OperationResult<VerifiedBundle>.Fail(
+            return OperationResult.Fail<VerifiedBundle>(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 $"Invalid {ArtifactManifestFileName}: {ex.Message}");
         }
@@ -228,7 +228,7 @@ internal sealed class ReleaseArtifactSealer(
             || !GitOid.Parse(manifest.CommitOid).IsSuccess
             || (expectedCommitOid is { } expected && manifest.CommitOid != expected.Value))
         {
-            return OperationResult<VerifiedBundle>.Fail(
+            return OperationResult.Fail<VerifiedBundle>(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 "Sealed release-artifact-manifest.v1.json identity does not match expected repository/version/tag/commit.");
         }
@@ -236,7 +236,7 @@ internal sealed class ReleaseArtifactSealer(
         OperationResult<Dictionary<string, Sha256Digest>> parsedSums = ParseSha256Sums(sumsText.Value.Text);
         if (!parsedSums.IsSuccess)
         {
-            return OperationResult<VerifiedBundle>.FailFrom(parsedSums);
+            return OperationResult.FailFrom<VerifiedBundle>(parsedSums);
         }
 
         OperationResult verifyAll = await VerifyManifestAndSumsEntriesAsync(
@@ -244,12 +244,12 @@ internal sealed class ReleaseArtifactSealer(
         if (verifyAll.IsSuccess && !string.Equals(
             sumsText.Value.Text, BuildCanonicalSha256Sums(manifest.Artifacts, manifestText.Value.Digest), StringComparison.Ordinal))
         {
-            return OperationResult<VerifiedBundle>.Fail(DiagnosticCodes.ArtifactDigestMismatch, "Noncanonical SHA256SUMS.");
+            return OperationResult.Fail<VerifiedBundle>(DiagnosticCodes.ArtifactDigestMismatch, "Noncanonical SHA256SUMS.");
         }
 
         return verifyAll.IsSuccess
-            ? OperationResult<VerifiedBundle>.Ok(new VerifiedBundle(manifest, sumsText.Value))
-            : OperationResult<VerifiedBundle>.FailFrom(verifyAll);
+            ? OperationResult.Ok<VerifiedBundle>(new VerifiedBundle(manifest, sumsText.Value))
+            : OperationResult.FailFrom<VerifiedBundle>(verifyAll);
     }
 
     private async Task<OperationResult<Dictionary<string, DeclaredArtifactDescriptor>>> BuildDeclaredInventoryAsync(
@@ -267,16 +267,16 @@ internal sealed class ReleaseArtifactSealer(
         OperationResult imageCheck = await ValidateOptionalImageManifestAsync(fullStaging, version, commitOid, declared, cancellationToken);
         if (!imageCheck.IsSuccess)
         {
-            return OperationResult<Dictionary<string, DeclaredArtifactDescriptor>>.FailFrom(imageCheck);
+            return OperationResult.FailFrom<Dictionary<string, DeclaredArtifactDescriptor>>(imageCheck);
         }
 
         OperationResult pkgCheck = await ValidateOptionalPackageManifestAsync(fullStaging, version, commitOid, declared, cancellationToken);
         if (!pkgCheck.IsSuccess)
         {
-            return OperationResult<Dictionary<string, DeclaredArtifactDescriptor>>.FailFrom(pkgCheck);
+            return OperationResult.FailFrom<Dictionary<string, DeclaredArtifactDescriptor>>(pkgCheck);
         }
 
-        return OperationResult<Dictionary<string, DeclaredArtifactDescriptor>>.Ok(declared);
+        return OperationResult.Ok<Dictionary<string, DeclaredArtifactDescriptor>>(declared);
     }
 
     private async Task<OperationResult> ValidateOptionalImageManifestAsync(
@@ -298,14 +298,14 @@ internal sealed class ReleaseArtifactSealer(
         var json = await CapturedMetadata.ReadAsync(imageManifestPath, fullStaging, _maximumMetadataFileBytes, cancellationToken);
         if (!json.IsSuccess)
         {
-            return json.ToNonGeneric();
+            return json;
         }
 
         ReleaseImageManifestValidator validator = new(_releaseConfig.Deliverables);
         OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json.Value!.Text, version, commitOid);
         if (!validated.IsSuccess)
         {
-            return validated.ToNonGeneric();
+            return validated;
         }
 
         declared.Add(ImageManifestFileName, new DeclaredArtifactDescriptor(ImageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
@@ -331,14 +331,14 @@ internal sealed class ReleaseArtifactSealer(
         var json = await CapturedMetadata.ReadAsync(pkgManifestPath, fullStaging, _maximumMetadataFileBytes, cancellationToken);
         if (!json.IsSuccess)
         {
-            return json.ToNonGeneric();
+            return json;
         }
 
         ReleasePackageManifestBuilder builder = new(_releaseConfig.Deliverables, _maximumBinaryFileBytes, _maximumMetadataFileBytes);
         OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!.Text, version, commitOid);
         if (!validated.IsSuccess)
         {
-            return validated.ToNonGeneric();
+            return validated;
         }
 
         declared.Add(PackageManifestFileName, new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
@@ -359,7 +359,7 @@ internal sealed class ReleaseArtifactSealer(
         OperationResult<SafeRelativePath> safeName = SafeRelativePath.Parse(descriptor.FileName);
         if (!safeName.IsSuccess)
         {
-            return OperationResult<SealedArtifactEntry>.FailFrom(safeName);
+            return OperationResult.FailFrom<SealedArtifactEntry>(safeName);
         }
 
         string sourcePath = Path.Combine(fullStaging, descriptor.FileName);
@@ -368,16 +368,16 @@ internal sealed class ReleaseArtifactSealer(
         {
             if (capture.SizeBytes > MaximumArchiveMemberBytes)
             {
-                return OperationResult<SealedArtifactEntry>.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                return OperationResult.Fail<SealedArtifactEntry>(DiagnosticCodes.ArtifactSizeCeilingExceeded,
                     $"Metadata '{descriptor.FileName}' exceeds archive limit.");
             }
 
             var written = await PathSafety.WriteFileAtomicallyAsync(
                 destPath, Encoding.UTF8.GetBytes(capture.Text), overwrite: false, cancellationToken);
             return written.IsSuccess
-                ? OperationResult<SealedArtifactEntry>.Ok(new SealedArtifactEntry(
+                ? OperationResult.Ok<SealedArtifactEntry>(new SealedArtifactEntry(
                     descriptor.FileName, "metadata", capture.Digest.Value, capture.SizeBytes))
-                : OperationResult<SealedArtifactEntry>.FailFrom(written);
+                : OperationResult.FailFrom<SealedArtifactEntry>(written);
         }
 
         long tierLimit = descriptor.Tier == ArtifactTier.Binary ? _maximumBinaryFileBytes : _maximumMetadataFileBytes;
@@ -391,25 +391,25 @@ internal sealed class ReleaseArtifactSealer(
 
         if (!streamed.IsSuccess)
         {
-            return OperationResult<SealedArtifactEntry>.FailFrom(streamed);
+            return OperationResult.FailFrom<SealedArtifactEntry>(streamed);
         }
 
         if (descriptor.ExpectedDigest is { } expectedDigest && !streamed.Value.Digest.FixedTimeEquals(expectedDigest))
         {
-            return OperationResult<SealedArtifactEntry>.Fail(
+            return OperationResult.Fail<SealedArtifactEntry>(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 $"Artifact '{descriptor.FileName}' digest mismatch during single-read sealing: expected '{expectedDigest.Value}', got '{streamed.Value.Digest.Value}'.");
         }
 
         if (descriptor.ExpectedSizeBytes is { } expectedSize && streamed.Value.SizeBytes != expectedSize)
         {
-            return OperationResult<SealedArtifactEntry>.Fail(
+            return OperationResult.Fail<SealedArtifactEntry>(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 $"Artifact '{descriptor.FileName}' byte length mismatch: expected {expectedSize}, got {streamed.Value.SizeBytes}.");
         }
 
         string tierWire = descriptor.Tier == ArtifactTier.Binary ? "binary" : "metadata";
-        return OperationResult<SealedArtifactEntry>.Ok(new SealedArtifactEntry(
+        return OperationResult.Ok<SealedArtifactEntry>(new SealedArtifactEntry(
             descriptor.FileName,
             tierWire,
             streamed.Value.Digest.Value,
@@ -484,7 +484,7 @@ internal sealed class ReleaseArtifactSealer(
                 Path.Combine(fullDir, entry.FileName), fullDir, null, ceiling, cancellationToken);
             if (!actual.IsSuccess)
             {
-                return actual.ToNonGeneric();
+                return actual;
             }
 
             OperationResult<Sha256Digest> manifestEntryDigest = Sha256Digest.Parse(entry.Sha256);
@@ -525,7 +525,7 @@ internal sealed class ReleaseArtifactSealer(
             OperationResult<SafeRelativePath> safe = SafeRelativePath.Parse(name);
             if (!safe.IsSuccess)
             {
-                return safe.ToNonGeneric();
+                return safe;
             }
 
             if (PathSafety.IsSymlinkOrReparsePoint(entry))
@@ -579,7 +579,7 @@ internal sealed class ReleaseArtifactSealer(
             int sepIndex = line.IndexOf("  ", StringComparison.Ordinal);
             if (sepIndex != 64 || line.Length <= 66)
             {
-                return OperationResult<Dictionary<string, Sha256Digest>>.Fail(
+                return OperationResult.Fail<Dictionary<string, Sha256Digest>>(
                     DiagnosticCodes.ArtifactDigestMismatch,
                     $"Malformed SHA256SUMS line: '{line}'.");
             }
@@ -589,20 +589,20 @@ internal sealed class ReleaseArtifactSealer(
             OperationResult<SafeRelativePath> safeName = SafeRelativePath.Parse(fileName);
             if (!digest.IsSuccess || !safeName.IsSuccess || fileName.Contains('/', StringComparison.Ordinal))
             {
-                return OperationResult<Dictionary<string, Sha256Digest>>.Fail(
+                return OperationResult.Fail<Dictionary<string, Sha256Digest>>(
                     DiagnosticCodes.ArtifactDigestMismatch,
                     $"Invalid SHA256SUMS digest or filename on line: '{line}'.");
             }
 
             if (!map.TryAdd(fileName, digest.Value))
             {
-                return OperationResult<Dictionary<string, Sha256Digest>>.Fail(
+                return OperationResult.Fail<Dictionary<string, Sha256Digest>>(
                     DiagnosticCodes.ArtifactDigestMismatch,
                     $"Duplicate SHA256SUMS entry for '{fileName}'.");
             }
         }
 
-        return OperationResult<Dictionary<string, Sha256Digest>>.Ok(map);
+        return OperationResult.Ok<Dictionary<string, Sha256Digest>>(map);
     }
 
 }

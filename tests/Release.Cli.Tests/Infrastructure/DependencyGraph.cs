@@ -16,11 +16,17 @@ internal static class DependencyGraph
 
     private static readonly Subject[] Subjects =
     [
-        new("src/Release.Cli/Release.Cli.csproj", "host", [], []),
+        new("src/Release.Core/Release.Core.csproj", "core", [], []),
+        new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core"], []),
         new("eng/automation/Release.Build/Release.Build.csproj", "build", [], []),
         new("tests/TestChild/TestChild.csproj", "peer", [], []),
-        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli"], ["Release.Build", "TestChild"]),
+        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core"], ["Release.Build", "TestChild"]),
     ];
+
+    internal static IReadOnlyList<AssemblyInspectionResult> InspectDistribution() =>
+        Subjects.Where(subject => subject.Shipped)
+            .Select(subject => AssemblyIlInspector.Inspect(Path.Combine(AppContext.BaseDirectory, subject.Name + ".dll")))
+            .ToArray();
 
     public static async Task VerifyAsync()
     {
@@ -111,7 +117,9 @@ internal static class DependencyGraph
 
     internal static void RequireClassified(string declaration)
     {
-        if (declaration == "Release.Cli.Program" || declaration.StartsWith("Release.Application.Inputs.", StringComparison.Ordinal)
+        if (declaration.StartsWith("Release.Core.Values.", StringComparison.Ordinal)
+            || declaration.StartsWith("Release.Core.Diagnostics.", StringComparison.Ordinal)
+            || declaration == "Release.Cli.Program" || declaration.StartsWith("Release.Application.Inputs.", StringComparison.Ordinal)
             || declaration.StartsWith("Release.Application.Ports.", StringComparison.Ordinal))
         {
             return;
@@ -120,7 +128,7 @@ internal static class DependencyGraph
         string[] parts = declaration.Split('.');
         if (parts.Length < 4 || parts[0] != "Release" || parts[1] != "Cli"
             || parts[2] is not ("Abstractions" or "Commands" or "Configuration" or "Differs" or "Infrastructure"
-                or "Policy" or "Primitives" or "Sealing" or "Serialization" or "Toolchain" or "Trust" or "Yaml"))
+                or "Policy" or "Presentation" or "Sealing" or "Serialization" or "Toolchain" or "Trust" or "Yaml"))
         {
             throw new InvalidDataException($"Unclassified declaration: {declaration}");
         }

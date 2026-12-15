@@ -8,7 +8,7 @@ using Release.Cli.Differs;
 using Release.Cli.Differs.Models;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Serialization;
 using Release.Cli.Trust;
@@ -258,9 +258,9 @@ internal sealed class PrepareCommand(
         if (!template.IsSuccess)
         {
             return template.DiagnosticCode == DiagnosticCodes.ArtifactMissing
-                ? OperationResult<string>.Fail("cliff_config_unreadable",
-                    "Cannot read the configured git-cliff template.", ExitCodeCategory.NotConfigured)
-                : OperationResult<string>.FailFrom(template);
+                ? OperationResult.Fail<string>("cliff_config_unreadable",
+                    "Cannot read the configured git-cliff template.", FailureKind.NotConfigured)
+                : OperationResult.FailFrom<string>(template);
         }
 
         return synthesizer.ValidateCustomConfig(template.Value!.Text, customPath.Value!);

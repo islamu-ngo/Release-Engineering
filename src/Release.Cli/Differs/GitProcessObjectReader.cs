@@ -1,5 +1,5 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Differs;
 
@@ -13,7 +13,7 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
             "git", ["-C", repositoryRoot, "cat-file", "-t", commitOid.Value], Timeout: TimeSpan.FromSeconds(15)), cancellationToken);
         if (!result.IsSuccess)
         {
-            return result.ToNonGeneric();
+            return result;
         }
 
         return result.Value!.ExitCode == 0 && result.Value.StandardOut.Trim() == "commit"
@@ -36,17 +36,17 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
 
         if (!result.IsSuccess)
         {
-            return OperationResult<string>.FailFrom(result);
+            return OperationResult.FailFrom<string>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.ContractDiffFailed,
                 $"Failed reading Git blob '{commitOid.ShortValue}:{path.Value}': {result.Value.StandardError.Trim()}");
         }
 
-        return OperationResult<string>.Ok(result.Value.StandardOut);
+        return OperationResult.Ok<string>(result.Value.StandardOut);
     }
 
     public async Task<OperationResult<IReadOnlyList<SafeRelativePath>>> ListTreeFilesAsync(
@@ -68,12 +68,12 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
 
         if (!result.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<SafeRelativePath>>.FailFrom(result);
+            return OperationResult.FailFrom<IReadOnlyList<SafeRelativePath>>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult<IReadOnlyList<SafeRelativePath>>.Fail(
+            return OperationResult.Fail<IReadOnlyList<SafeRelativePath>>(
                 DiagnosticCodes.ContractDiffFailed,
                 $"Failed listing Git tree at '{commitOid.ShortValue}': {result.Value.StandardError.Trim()}");
         }
@@ -85,13 +85,13 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
             OperationResult<SafeRelativePath> parsed = SafeRelativePath.Parse(rawLine);
             if (!parsed.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<SafeRelativePath>>.FailFrom(parsed);
+                return OperationResult.FailFrom<IReadOnlyList<SafeRelativePath>>(parsed);
             }
 
             files.Add(parsed.Value);
         }
 
-        return OperationResult<IReadOnlyList<SafeRelativePath>>.Ok(
+        return OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(
             files.OrderBy(p => p.Value, StringComparer.Ordinal).ToList());
     }
 
@@ -110,21 +110,21 @@ internal sealed class GitProcessObjectReader(IProcessRunner processRunner) : IGi
 
         if (!result.IsSuccess)
         {
-            return OperationResult<bool>.FailFrom(result);
+            return OperationResult.FailFrom<bool>(result);
         }
 
         ProcessExecutionResult listing = result.Value!;
         if (listing.ExitCode == 0 && listing.StandardOut.Length == 0)
         {
-            return OperationResult<bool>.Ok(false);
+            return OperationResult.Ok<bool>(false);
         }
 
         if (listing.ExitCode != 0 || !listing.StandardOut.StartsWith("100", StringComparison.Ordinal)
             || !listing.StandardOut.EndsWith($"\t{path.Value}\0", StringComparison.Ordinal))
         {
-            return OperationResult<bool>.Fail(DiagnosticCodes.ContractDiffFailed, $"Expected a regular file at {commitOid.ShortValue}:{path.Value}.");
+            return OperationResult.Fail<bool>(DiagnosticCodes.ContractDiffFailed, $"Expected a regular file at {commitOid.ShortValue}:{path.Value}.");
         }
 
-        return OperationResult<bool>.Ok(true);
+        return OperationResult.Ok<bool>(true);
     }
 }

@@ -1,6 +1,6 @@
 using System.Text;
-using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Cli.Commands;
+using Release.Core.Values;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -9,6 +9,49 @@ namespace Release.Cli.Tests.Primitives;
 
 public sealed class PrimitivesTests
 {
+    [Test]
+    public async Task Identity_RejectsDefaultsAndBuildMetadataMismatch()
+    {
+        var version = SemVerVersion.Parse("1.2.3+one").Value;
+        var other = SemVerVersion.Parse("1.2.3+two").Value;
+        var commit = GitOid.Parse("9d1588801234567890abcdef1234567890abcdef").Value;
+        await Assert.That(ReleaseIdentity.Create(default, default, commit).IsSuccess).IsFalse();
+        await Assert.That(ReleaseIdentity.Create(version, version, default).IsSuccess).IsFalse();
+        await Assert.That(ReleaseIdentity.Create(version, other, commit).IsSuccess).IsFalse();
+        await Assert.That(ReleaseIdentity.Create(version, version, commit).IsSuccess).IsTrue();
+    }
+
+    [Test]
+    public async Task Presentation_MapsFailureKindsToLiteralProcessExits()
+    {
+        await Assert.That(ExitCodes.FromResult(OperationResult.Ok<string?>(null))).IsEqualTo(0);
+        await Assert.That(ExitCodes.FromResult(OperationResult.Fail("absent", "Unavailable", FailureKind.NotConfigured))).IsEqualTo(1);
+        await Assert.That(ExitCodes.FromResult(OperationResult.Fail("invalid", "Rejected"))).IsEqualTo(2);
+        await Assert.That(ExitCodes.FromResult(OperationResult.Fail("syntax", "Usage", FailureKind.Usage))).IsEqualTo(64);
+    }
+
+    [Test]
+    public async Task Results_DoNotAllowForgedSuccessOrPropagationOfSuccessAsFailure()
+    {
+        await Assert.That(typeof(OperationResult).GetConstructors()).IsEmpty();
+        await Assert.That(typeof(OperationResult<string>).GetConstructors()).IsEmpty();
+        await Assert.That(() => OperationResult.FailFrom<int>(OperationResult.Ok())).Throws<InvalidOperationException>();
+        await Assert.That(() => OperationResult.FailFrom<int>(OperationResult.Ok<string?>(null))).Throws<InvalidOperationException>();
+        await Assert.That(OperationResult.Ok<string?>(null).IsSuccess).IsTrue();
+    }
+
+    [Test]
+    public async Task Version_PrecedenceIsIndependentOfBuildIdentityAndNumericWidth()
+    {
+        var first = SemVerVersion.Parse("1.2.3+build1").Value;
+        var second = SemVerVersion.Parse("1.2.3+build2").Value;
+        await Assert.That(first.CompareTo(second)).IsEqualTo(0);
+        await Assert.That(first == second).IsFalse();
+        var numeric = SemVerVersion.Parse("1.2.3-18446744073709551616").Value;
+        var larger = SemVerVersion.Parse("1.2.3-100000000000000000000").Value;
+        await Assert.That(numeric < larger).IsTrue();
+    }
+
     [Test]
     public async Task SemVerVersion_WhenValidTagAndOrdering_ParsesAndComparesCorrectlyAsync()
     {
@@ -44,7 +87,7 @@ public sealed class PrimitivesTests
         OperationResult<SemVerVersion> result = SemVerVersion.ParseTag(rawTag);
 
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
     }
 
     [Test]
@@ -109,7 +152,7 @@ public sealed class PrimitivesTests
         }
         else
         {
-            await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+            await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         }
     }
 

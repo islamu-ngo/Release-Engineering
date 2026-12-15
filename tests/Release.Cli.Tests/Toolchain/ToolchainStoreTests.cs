@@ -3,7 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Serialization;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
@@ -35,7 +35,7 @@ public sealed class ToolchainStoreTests
             var result = await downloader.EnsureToolAsync("demo-tool", cache, "linux-x64", path, watchdog.Token);
             await Assert.That(body.ReadStarted).IsTrue();
             await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
-            await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.NotConfigured);
+            await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.NotConfigured);
             await Assert.That(Directory.GetFileSystemEntries(cache).Length).IsEqualTo(0);
         }
         finally
@@ -61,7 +61,7 @@ public sealed class ToolchainStoreTests
             ToolchainDownloader downloader = new(new ToolchainStore(), handler);
             var result = await downloader.EnsureToolAsync("demo-tool", cache, "linux-x64", path);
             await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
-            await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+            await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
             await Assert.That(Directory.GetFileSystemEntries(cache).Length).IsEqualTo(0);
         }
         finally
@@ -154,7 +154,7 @@ public sealed class ToolchainStoreTests
             OperationResult<ToolchainBinaryInfo> result = store.VerifyTool("demo-tool", cacheDir, "linux-x64", lockPath);
 
             await Assert.That(result.IsSuccess).IsFalse();
-            await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+            await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
             await Assert.That(result.DiagnosticCode).IsEqualTo("toolchain_sha256_mismatch");
         }
         finally
@@ -178,11 +178,11 @@ public sealed class ToolchainStoreTests
             OperationResult<ToolchainBinaryInfo> missingPlat = store.VerifyTool("demo-tool", cacheDir, "freebsd-x64", lockPath);
 
             await Assert.That(missingBin.IsSuccess).IsFalse();
-            await Assert.That(missingBin.ExitCode).IsEqualTo((int)ExitCodeCategory.NotConfigured);
+            await Assert.That(missingBin.Failure.Kind).IsEqualTo(FailureKind.NotConfigured);
             await Assert.That(missingBin.DiagnosticCode).IsEqualTo("toolchain_binary_missing");
 
             await Assert.That(missingPlat.IsSuccess).IsFalse();
-            await Assert.That(missingPlat.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+            await Assert.That(missingPlat.Failure.Kind).IsEqualTo(FailureKind.Rejected);
             await Assert.That(missingPlat.DiagnosticCode).IsEqualTo("toolchain_platform_unsupported");
         }
         finally

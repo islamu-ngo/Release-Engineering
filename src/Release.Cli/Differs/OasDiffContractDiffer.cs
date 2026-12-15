@@ -4,7 +4,7 @@ using Release.Application.Inputs;
 using Release.Application.Ports;
 using Release.Cli.Abstractions;
 using Release.Cli.Differs.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Serialization;
 
 namespace Release.Cli.Differs;
@@ -28,12 +28,12 @@ internal sealed class OasDiffContractDiffer(
     {
         if (request.DifferConfig.Paths.Count == 0)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         if (request.BaseCommitOid is null)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         OperationResult<ToolchainBinaryInfo> binary = _toolchainStore.VerifyTool(
@@ -44,7 +44,7 @@ internal sealed class OasDiffContractDiffer(
 
         if (!binary.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(binary);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(binary);
         }
 
         List<ContractDiffEntry> allFindings = [];
@@ -66,7 +66,7 @@ internal sealed class OasDiffContractDiffer(
             allFindings.AddRange(specFindings.Value!);
         }
 
-        return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok(allFindings);
+        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(allFindings);
     }
 
     private async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffSingleSpecAsync(
@@ -81,22 +81,22 @@ internal sealed class OasDiffContractDiffer(
         OperationResult<bool> headExists = await _gitObjectReader.FileExistsAtCommitAsync(repositoryRoot, headOid, specPath, cancellationToken);
         if (!baseExists.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(baseExists);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseExists);
         }
 
         if (!headExists.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(headExists);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headExists);
         }
 
         if (!baseExists.Value && !headExists.Value)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         if (!baseExists.Value)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([
                 ContractDiffWireFormat.CreateEntry(
                     ContractDiffFamily.OpenApi,
                     ContractDiffSeverity.Info,
@@ -109,7 +109,7 @@ internal sealed class OasDiffContractDiffer(
 
         if (!headExists.Value)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([
                 ContractDiffWireFormat.CreateEntry(
                     ContractDiffFamily.OpenApi,
                     ContractDiffSeverity.Breaking,
@@ -124,12 +124,12 @@ internal sealed class OasDiffContractDiffer(
         OperationResult<string> headContent = await _gitObjectReader.ReadBlobTextAsync(repositoryRoot, headOid, specPath, cancellationToken);
         if (!baseContent.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(baseContent);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseContent);
         }
 
         if (!headContent.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(headContent);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headContent);
         }
 
         return await ExecuteOasDiffAsync(oasdiffExecutable, specPath, baseContent.Value!, headContent.Value!, cancellationToken);
@@ -165,20 +165,20 @@ internal sealed class OasDiffContractDiffer(
 
             if (!execResult.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(execResult);
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(execResult);
             }
 
             ProcessExecutionResult process = execResult.Value!;
             if (process.ExitCode == ExitCodeSpecParseFailure)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.Fail(
+                return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
                     DiagnosticCodes.OasDiffSpecParseFailed,
                     $"oasdiff failed to parse OpenAPI specification '{specPath.Value}' (exit 102): {process.StandardError.Trim()}");
             }
 
             if (process.ExitCode != 0)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.Fail(
+                return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
                     DiagnosticCodes.OasDiffExecutionFailed,
                     $"oasdiff exited with code {process.ExitCode} for '{specPath.Value}': {process.StandardError.Trim()}");
             }
@@ -197,7 +197,7 @@ internal sealed class OasDiffContractDiffer(
     {
         if (string.IsNullOrWhiteSpace(stdout))
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         OasDiffChangelogItem[]? items;
@@ -207,14 +207,14 @@ internal sealed class OasDiffContractDiffer(
         }
         catch (JsonException ex)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Fail(
+            return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
                 DiagnosticCodes.OasDiffExecutionFailed,
                 $"oasdiff emitted invalid JSON for '{specPath.Value}': {ex.Message}");
         }
 
         if (items is null || items.Length == 0)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         List<ContractDiffEntry> mapped = new(items.Length);
@@ -232,7 +232,7 @@ internal sealed class OasDiffContractDiffer(
                 path: specPath.Value));
         }
 
-        return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok(mapped);
+        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(mapped);
     }
 
     private static ContractDiffSeverity MapLevel(int level) =>

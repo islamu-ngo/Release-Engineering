@@ -1,6 +1,6 @@
-namespace Release.Cli.Primitives;
+namespace Release.Core.Values;
 
-internal static class ArtifactName
+public static class ArtifactName
 {
     private static readonly HashSet<string> DeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {

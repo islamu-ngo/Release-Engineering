@@ -1,5 +1,5 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
@@ -26,7 +26,7 @@ public sealed class SshBlobSignatureVerifierTests
         SshBlobSignatureVerifier verifier = new(new UnavailableVerifier());
         var result = await verifier.VerifyAsync(capture.Value!, signature, signers, scope);
         await Assert.That(result.DiagnosticCode).IsEqualTo("process_start_failed");
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.NotConfigured);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.NotConfigured);
     }
 
     private sealed class UnavailableVerifier : IProcessRunner

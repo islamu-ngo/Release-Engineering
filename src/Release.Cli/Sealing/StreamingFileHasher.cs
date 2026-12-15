@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Security.Cryptography;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Sealing;
 
@@ -20,12 +20,12 @@ internal static class StreamingFileHasher
         OperationResult symlinkCheck = PathSafety.EnsureNoSymlinkOrReparsePointInChain(sourcePath, sourceRoot);
         if (!symlinkCheck.IsSuccess)
         {
-            return OperationResult<(Sha256Digest, long)>.Fail(DiagnosticCodes.ArtifactSymlinkRejected, symlinkCheck.Message!);
+            return OperationResult.Fail<(Sha256Digest, long)>(DiagnosticCodes.ArtifactSymlinkRejected, symlinkCheck.Message!);
         }
 
         if (!File.Exists(sourcePath))
         {
-            return OperationResult<(Sha256Digest, long)>.Fail(
+            return OperationResult.Fail<(Sha256Digest, long)>(
                 DiagnosticCodes.ArtifactMissing,
                 $"Declared artifact '{sourcePath}' does not exist.");
         }
@@ -54,7 +54,7 @@ internal static class StreamingFileHasher
                 totalBytes += read;
                 if (totalBytes > maximumBytes)
                 {
-                    return OperationResult<(Sha256Digest, long)>.Fail(
+                    return OperationResult.Fail<(Sha256Digest, long)>(
                         DiagnosticCodes.ArtifactSizeCeilingExceeded,
                         $"Artifact '{Path.GetFileName(sourcePath)}' exceeds tier ceiling of {maximumBytes} bytes.");
                 }
@@ -73,11 +73,11 @@ internal static class StreamingFileHasher
 
             Span<byte> hashBytes = stackalloc byte[SHA256.HashSizeInBytes];
             hasher.GetHashAndReset(hashBytes);
-            return OperationResult<(Sha256Digest, long)>.Ok((Sha256Digest.FromHashBytes(hashBytes), totalBytes));
+            return OperationResult.Ok<(Sha256Digest, long)>((Sha256Digest.FromHashBytes(hashBytes), totalBytes));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult<(Sha256Digest, long)>.Fail(
+            return OperationResult.Fail<(Sha256Digest, long)>(
                 "artifact_stream_failed", $"I/O error while streaming '{Path.GetFileName(sourcePath)}': {ex.Message}");
         }
         finally

@@ -1,5 +1,5 @@
 using Release.Cli.Configuration.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Application.Inputs;
 

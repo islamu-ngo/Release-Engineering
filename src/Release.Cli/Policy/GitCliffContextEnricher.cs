@@ -1,6 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Policy;
 
@@ -29,7 +29,7 @@ internal sealed class GitCliffContextEnricher(ReleasePolicy policy)
             ChangeFragment? fragment = null;
             if (commit.ChangeId is { } id && !fragmentsById.TryGetValue(id, out fragment))
             {
-                return OperationResult<ReleaseRenderingContextEntry[]>.Fail(
+                return OperationResult.Fail<ReleaseRenderingContextEntry[]>(
                     "change_fragment_missing", $"No fragment for {id} in this release.");
             }
 
@@ -75,7 +75,7 @@ internal sealed class GitCliffContextEnricher(ReleasePolicy policy)
             releaseContext.RepositoryDisplayName, _policy.EmbargoKeywords, "repository heading");
         if (!heading.IsSuccess)
         {
-            return OperationResult<ReleaseRenderingContextEntry[]>.FailFrom(heading);
+            return OperationResult.FailFrom<ReleaseRenderingContextEntry[]>(heading);
         }
 
         string previousDisplay = releaseContext.PreviousPublishedTag ?? "initial release";
@@ -104,6 +104,6 @@ internal sealed class GitCliffContextEnricher(ReleasePolicy policy)
             RenderingReleaseRemote.Empty,
             RenderingReleaseRemote.Empty,
             RenderingReleaseRemote.Empty);
-        return OperationResult<ReleaseRenderingContextEntry[]>.Ok([entry]);
+        return OperationResult.Ok<ReleaseRenderingContextEntry[]>([entry]);
     }
 }

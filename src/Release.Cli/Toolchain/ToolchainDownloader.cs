@@ -3,7 +3,7 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Toolchain;
@@ -43,10 +43,10 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
         OperationResult<ResolvedToolLockEntry> lockEntryResult = _store.ResolveLockEntry(toolName, platform, overrideLockPath);
         if (!lockEntryResult.IsSuccess)
         {
-            return OperationResult<ToolchainBinaryInfo>.Fail(
+            return OperationResult.Fail<ToolchainBinaryInfo>(
                 lockEntryResult.DiagnosticCode!,
                 lockEntryResult.Message!,
-                (ExitCodeCategory)lockEntryResult.ExitCode);
+                lockEntryResult.Failure.Kind);
         }
 
         ResolvedToolLockEntry entry = lockEntryResult.Value!;
@@ -62,25 +62,25 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
             OperationResult downloadResult = await DownloadAndVerifyArchiveAsync(entry, archivePath, cancellationToken);
             if (!downloadResult.IsSuccess)
             {
-                return OperationResult<ToolchainBinaryInfo>.FailFrom(downloadResult);
+                return OperationResult.FailFrom<ToolchainBinaryInfo>(downloadResult);
             }
 
             string extractedExePath = Path.Combine(stagingDir, entry.ExecutableName);
             OperationResult extractResult = await ExtractExecutableSafelyAsync(entry, archivePath, extractedExePath, cancellationToken);
             if (!extractResult.IsSuccess)
             {
-                return OperationResult<ToolchainBinaryInfo>.Fail(extractResult.DiagnosticCode!, extractResult.Message!);
+                return OperationResult.Fail<ToolchainBinaryInfo>(extractResult.DiagnosticCode!, extractResult.Message!);
             }
 
             OperationResult<Sha256Digest> exeHash = ToolchainStore.ComputeFileSha256(extractedExePath);
             if (!exeHash.IsSuccess)
             {
-                return OperationResult<ToolchainBinaryInfo>.Fail(exeHash.DiagnosticCode!, exeHash.Message!);
+                return OperationResult.Fail<ToolchainBinaryInfo>(exeHash.DiagnosticCode!, exeHash.Message!);
             }
 
             if (!exeHash.Value.FixedTimeEquals(entry.ExecutableSha256))
             {
-                return OperationResult<ToolchainBinaryInfo>.Fail(
+                return OperationResult.Fail<ToolchainBinaryInfo>(
                     "toolchain_sha256_mismatch",
                     $"Extracted executable '{entry.ExecutableName}' SHA-256 mismatch: expected '{entry.ExecutableSha256.Value}', got '{exeHash.Value.Value}'.");
             }
@@ -121,13 +121,13 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
         {
             return OperationResult.Fail("toolchain_download_timed_out",
-                $"Download of '{entry.ToolName}' exceeded {_downloadTimeout}.", ExitCodeCategory.NotConfigured);
+                $"Download of '{entry.ToolName}' exceeded {_downloadTimeout}.", FailureKind.NotConfigured);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return OperationResult.Fail("toolchain_download_failed",
-                $"Unable to transfer the archive for '{entry.ToolName}'.", ExitCodeCategory.NotConfigured);
+                $"Unable to transfer the archive for '{entry.ToolName}'.", FailureKind.NotConfigured);
         }
     }
 
@@ -161,7 +161,7 @@ internal sealed class ToolchainDownloader : IToolchainDownloader
             return OperationResult.Fail(
                 "toolchain_download_failed",
                 $"Failed downloading '{entry.ToolName}': HTTP {(int)response.StatusCode}.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         byte[] buffer = ArrayPool<byte>.Shared.Rent(StreamBufferBytes);

@@ -1,5 +1,5 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Tests.Infrastructure;
 
@@ -24,8 +24,8 @@ internal sealed class InMemoryGitObjectReader : IGitObjectReader
         CancellationToken cancellationToken = default)
     {
         return _blobs.TryGetValue((commitOid.Value, path.Value), out string? content)
-            ? Task.FromResult(OperationResult<string>.Ok(content))
-            : Task.FromResult(OperationResult<string>.Fail(DiagnosticCodes.ContractDiffFailed, $"Blob not found: {path.Value}"));
+            ? Task.FromResult(OperationResult.Ok<string>(content))
+            : Task.FromResult(OperationResult.Fail<string>(DiagnosticCodes.ContractDiffFailed, $"Blob not found: {path.Value}"));
     }
 
     public Task<OperationResult<IReadOnlyList<SafeRelativePath>>> ListTreeFilesAsync(
@@ -48,7 +48,7 @@ internal sealed class InMemoryGitObjectReader : IGitObjectReader
             .Select(p => new SafeRelativePath(p))
             .ToList();
 
-        return Task.FromResult(OperationResult<IReadOnlyList<SafeRelativePath>>.Ok(matches));
+        return Task.FromResult(OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(matches));
     }
 
     public Task<OperationResult<bool>> FileExistsAtCommitAsync(
@@ -56,5 +56,5 @@ internal sealed class InMemoryGitObjectReader : IGitObjectReader
         GitOid commitOid,
         SafeRelativePath path,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult<bool>.Ok(_blobs.ContainsKey((commitOid.Value, path.Value))));
+        Task.FromResult(OperationResult.Ok<bool>(_blobs.ContainsKey((commitOid.Value, path.Value))));
 }

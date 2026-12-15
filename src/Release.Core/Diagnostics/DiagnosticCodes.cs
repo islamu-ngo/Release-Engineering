@@ -1,6 +1,6 @@
-namespace Release.Cli.Abstractions;
+namespace Release.Core.Diagnostics;
 
-internal static class DiagnosticCodes
+public static class DiagnosticCodes
 {
     public const string ConfigEmpty = "config_empty";
     public const string ConfigNotFound = "config_not_found";

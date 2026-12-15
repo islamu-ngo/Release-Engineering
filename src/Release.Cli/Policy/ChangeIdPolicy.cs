@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using Release.Cli.Abstractions;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Yaml;
 
 namespace Release.Cli.Policy;
@@ -38,7 +38,7 @@ internal static class ChangeIdPolicy
             OperationResult<ChangeId> parsed = ChangeId.Parse(candidate);
             if (!parsed.IsSuccess)
             {
-                return OperationResult<ChangeId>.FailFrom(parsed);
+                return OperationResult.FailFrom<ChangeId>(parsed);
             }
 
             ReadOnlySpan<char> sequence = candidate.AsSpan(candidate.LastIndexOf('-') + 1);
@@ -54,20 +54,20 @@ internal static class ChangeIdPolicy
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(yamlContent, sourceName);
         if (!parsed.IsSuccess)
         {
-            return OperationResult<ChangeFragment>.FailFrom(parsed);
+            return OperationResult.FailFrom<ChangeFragment>(parsed);
         }
 
         StrictYamlMapping root = parsed.Value!;
         OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(root, "fragment", FragmentKeys);
         if (!keyCheck.IsSuccess)
         {
-            return OperationResult<ChangeFragment>.FailFrom(keyCheck);
+            return OperationResult.FailFrom<ChangeFragment>(keyCheck);
         }
 
         OperationResult<int> schema = StrictYamlParser.GetRequiredInt(root, "schemaVersion", "fragment");
         if (!schema.IsSuccess || schema.Value != 1)
         {
-            return OperationResult<ChangeFragment>.Fail(DiagnosticCodes.ConfigSchemaUnsupported, $"Fragment '{sourceName}' requires schemaVersion 1.");
+            return OperationResult.Fail<ChangeFragment>(DiagnosticCodes.ConfigSchemaUnsupported, $"Fragment '{sourceName}' requires schemaVersion 1.");
         }
 
         OperationResult<string> rawId = StrictYamlParser.GetRequiredString(root, "id", "fragment");
@@ -78,35 +78,35 @@ internal static class ChangeIdPolicy
         OperationResult<string> summary = StrictYamlParser.GetRequiredString(root, "summary", "fragment");
         OperationResult<bool?> backport = StrictYamlParser.GetOptionalBool(root, "backport", "fragment");
 
-        OperationResult? failure = new[]
+        OperationResult? failure = new OperationResult[]
         {
-            rawId.ToNonGeneric(),
-            type.ToNonGeneric(),
-            scope.ToNonGeneric(),
-            group.ToNonGeneric(),
-            title.ToNonGeneric(),
-            summary.ToNonGeneric(),
-            backport.ToNonGeneric(),
+            rawId,
+            type,
+            scope,
+            group,
+            title,
+            summary,
+            backport,
         }.FirstOrDefault(r => !r.IsSuccess);
 
         if (failure is not null)
         {
-            return OperationResult<ChangeFragment>.FailFrom(failure);
+            return OperationResult.FailFrom<ChangeFragment>(failure);
         }
 
         OperationResult<ChangeId> changeId = ChangeId.Parse(rawId.Value);
         if (!changeId.IsSuccess)
         {
-            return OperationResult<ChangeFragment>.FailFrom(changeId);
+            return OperationResult.FailFrom<ChangeFragment>(changeId);
         }
 
         OperationResult<IReadOnlyList<ChangeImpactEntry>> impacts = ParseImpacts(root, changeId.Value.Value);
         if (!impacts.IsSuccess)
         {
-            return OperationResult<ChangeFragment>.FailFrom(impacts);
+            return OperationResult.FailFrom<ChangeFragment>(impacts);
         }
 
-        return OperationResult<ChangeFragment>.Ok(new ChangeFragment(
+        return OperationResult.Ok<ChangeFragment>(new ChangeFragment(
             schema.Value,
             changeId.Value,
             type.Value!,
@@ -137,12 +137,12 @@ internal static class ChangeIdPolicy
     {
         if (!mapping.Entries.TryGetValue("impacts", out IStrictYamlNode? node) || node is StrictYamlScalar { IsNullLiteral: true })
         {
-            return OperationResult<IReadOnlyList<ChangeImpactEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ChangeImpactEntry>>([]);
         }
 
         if (node is not StrictYamlSequence sequence)
         {
-            return OperationResult<IReadOnlyList<ChangeImpactEntry>>.Fail(DiagnosticCodes.ConfigInvalidType, "impacts must be a YAML sequence.");
+            return OperationResult.Fail<IReadOnlyList<ChangeImpactEntry>>(DiagnosticCodes.ConfigInvalidType, "impacts must be a YAML sequence.");
         }
 
         List<ChangeImpactEntry> entries = new(sequence.Items.Count);
@@ -150,13 +150,13 @@ internal static class ChangeIdPolicy
         {
             if (item is not StrictYamlMapping impactMap)
             {
-                return OperationResult<IReadOnlyList<ChangeImpactEntry>>.Fail(DiagnosticCodes.ConfigInvalidType, "Each impact entry must be a mapping.");
+                return OperationResult.Fail<IReadOnlyList<ChangeImpactEntry>>(DiagnosticCodes.ConfigInvalidType, "Each impact entry must be a mapping.");
             }
 
             OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(impactMap, "impacts[]", ImpactKeys);
             if (!keyCheck.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ChangeImpactEntry>>.FailFrom(keyCheck);
+                return OperationResult.FailFrom<IReadOnlyList<ChangeImpactEntry>>(keyCheck);
             }
 
             OperationResult<string> category = StrictYamlParser.GetRequiredString(impactMap, "category", "impacts[]");
@@ -166,15 +166,15 @@ internal static class ChangeIdPolicy
 
             OperationResult? fail = new[]
             {
-                category.ToNonGeneric(),
-                disposition.ToNonGeneric(),
-                detail.ToNonGeneric(),
-                reference.ToNonGeneric(),
+                category,
+                disposition,
+                detail,
+                reference,
             }.FirstOrDefault(r => !r.IsSuccess);
 
             if (fail is not null)
             {
-                return OperationResult<IReadOnlyList<ChangeImpactEntry>>.FailFrom(fail);
+                return OperationResult.FailFrom<IReadOnlyList<ChangeImpactEntry>>(fail);
             }
 
             entries.Add(new ChangeImpactEntry(
@@ -185,7 +185,7 @@ internal static class ChangeIdPolicy
                 defaultChangeId));
         }
 
-        return OperationResult<IReadOnlyList<ChangeImpactEntry>>.Ok(entries);
+        return OperationResult.Ok<IReadOnlyList<ChangeImpactEntry>>(entries);
     }
 
     private static string EscapeYamlScalar(string value)

@@ -1,7 +1,7 @@
 using System.Text;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Sealing;
 
@@ -30,7 +30,7 @@ internal sealed class CapturedMetadata
             OperationResult safe = PathSafety.EnsureNoSymlinkOrReparsePointInChain(path, root);
             if (!safe.IsSuccess)
             {
-                return OperationResult<CapturedMetadata>.Fail(DiagnosticCodes.ArtifactSymlinkRejected, safe.Message!);
+                return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactSymlinkRejected, safe.Message!);
             }
 
             await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -38,7 +38,7 @@ internal sealed class CapturedMetadata
             long length = stream.Length;
             if (length > maximumBytes || length > Array.MaxLength)
             {
-                return OperationResult<CapturedMetadata>.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactSizeCeilingExceeded,
                     $"Metadata '{Path.GetFileName(path)}' exceeds the {maximumBytes} byte ceiling.");
             }
 
@@ -46,20 +46,20 @@ internal sealed class CapturedMetadata
             await stream.ReadExactlyAsync(bytes, cancellationToken);
             if (await stream.ReadAsync(new byte[1], cancellationToken) != 0)
             {
-                return OperationResult<CapturedMetadata>.Fail(DiagnosticCodes.ArtifactDigestMismatch,
+                return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactDigestMismatch,
                     $"Metadata '{Path.GetFileName(path)}' grew during capture.");
             }
 
-            return OperationResult<CapturedMetadata>.Ok(new CapturedMetadata(path, bytes));
+            return OperationResult.Ok<CapturedMetadata>(new CapturedMetadata(path, bytes));
         }
         catch (DecoderFallbackException)
         {
-            return OperationResult<CapturedMetadata>.Fail(DiagnosticCodes.ArtifactDigestMismatch,
+            return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactDigestMismatch,
                 $"Metadata '{Path.GetFileName(path)}' is not valid UTF-8.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult<CapturedMetadata>.Fail(DiagnosticCodes.ArtifactMissing,
+            return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactMissing,
                 $"Cannot capture metadata '{Path.GetFileName(path)}': {ex.Message}");
         }
     }

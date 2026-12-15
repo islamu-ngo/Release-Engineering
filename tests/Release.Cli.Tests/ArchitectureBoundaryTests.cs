@@ -33,12 +33,14 @@ public sealed class ArchitectureBoundaryTests
         await Assert.That(references).Contains("PermittedSignature:System.String");
     }
 
+    private static readonly Lazy<IReadOnlyList<AssemblyInspectionResult>> Distribution = new(DependencyGraph.InspectDistribution);
+
     private static readonly string[] CoreNamespaces =
     [
         "Release.Application",
         "Release.Cli.Infrastructure",
         "Release.Cli.Abstractions",
-        "Release.Cli.Primitives",
+        "Release.Core",
         "Release.Cli.Serialization",
         "Release.Cli.Yaml",
         "Release.Cli.Configuration",
@@ -72,17 +74,7 @@ public sealed class ArchitectureBoundaryTests
                 "Release.Cli.Trust",
                 "Release.Cli.Commands",
             ],
-            ["Release.Cli.Primitives"] =
-            [
-                "Release.Cli.Yaml",
-                "Release.Cli.Configuration",
-                "Release.Cli.Toolchain",
-                "Release.Cli.Policy",
-                "Release.Cli.Differs",
-                "Release.Cli.Sealing",
-                "Release.Cli.Trust",
-                "Release.Cli.Commands",
-            ],
+            ["Release.Core"] = ["Release.Cli", "Release.Application", "Release.Infrastructure"],
             ["Release.Cli.Yaml"] =
             [
                 "Release.Cli.Configuration",
@@ -138,10 +130,9 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CoreNamespaces_WhenInspectingCompiledIl_NeverReferenceCliOrConsoleOrExitAsync()
     {
-        AssemblyInspectionResult inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
         List<string> violations = [];
 
-        foreach (IlReference entry in inspection.TypeReferences)
+        foreach (IlReference entry in Distribution.Value.SelectMany(assembly => assembly.TypeReferences))
         {
             if (!IsCoreNamespace(entry.SourceNamespace))
             {
@@ -168,10 +159,9 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CoreNamespaces_WhenInspectingLayerDependencies_EnforceAcyclicLayerDirectionAsync()
     {
-        AssemblyInspectionResult inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
         List<string> violations = [];
 
-        foreach (IlReference entry in inspection.TypeReferences)
+        foreach (IlReference entry in Distribution.Value.SelectMany(assembly => assembly.TypeReferences))
         {
             foreach (KeyValuePair<string, string[]> rule in ForbiddenLayerDependencies)
             {
@@ -196,10 +186,9 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CompiledAssembly_WhenInspectingHttpClientUsage_RestrictsToToolchainDownloaderAsync()
     {
-        AssemblyInspectionResult inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
         List<string> violations = [];
 
-        foreach (IlReference entry in inspection.TypeReferences)
+        foreach (IlReference entry in Distribution.Value.SelectMany(assembly => assembly.TypeReferences))
         {
             if (!string.Equals(entry.TargetTypeFullName, "System.Net.Http.HttpClient", StringComparison.Ordinal))
             {
@@ -218,11 +207,12 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CompiledAssembly_WhenInspectingEmbeddedPdb_EnforcesOneTopLevelTypePerFileAsync()
     {
-        AssemblyInspectionResult inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
+        foreach (var inspection in Distribution.Value)
+        {
+            await Assert.That(inspection.SourceFileToTopLevelTypes.Count).IsGreaterThan(0);
+        }
 
-        await Assert.That(inspection.SourceFileToTopLevelTypes.Count).IsGreaterThan(0);
-
-        List<string> violations = inspection.SourceFileToTopLevelTypes
+        List<string> violations = Distribution.Value.SelectMany(assembly => assembly.SourceFileToTopLevelTypes)
             .Where(kvp => kvp.Value.Count > 1)
             .Select(kvp => $"{kvp.Key} declares multiple top-level types: {string.Join(", ", kvp.Value.OrderBy(t => t, StringComparer.Ordinal))}")
             .ToList();
@@ -233,8 +223,7 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CompiledAssembly_WhenScanningUserStrings_ContainsZeroHardcodedConsumerIdentifiersAsync()
     {
-        AssemblyInspectionResult inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
-        List<string> violations = inspection.UserStrings
+        List<string> violations = Distribution.Value.SelectMany(assembly => assembly.UserStrings)
             .SelectMany(literal => ForbiddenConsumerLiterals
                 .Where(forbidden => literal.Contains(forbidden, StringComparison.OrdinalIgnoreCase))
                 .Select(forbidden => $"UserString '{literal}' contains forbidden consumer literal '{forbidden}'."))

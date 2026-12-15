@@ -37,7 +37,7 @@ internal sealed class CommandContextLoader(
             OperationResult<string> resolved = await _gitValidator.ResolveRepositoryRootAsync(startDir, cancellationToken);
             if (!resolved.IsSuccess)
             {
-                return OperationResult<LoadedCommandContext>.FailFrom(resolved);
+                return OperationResult.FailFrom<LoadedCommandContext>(resolved);
             }
 
             repoRoot = resolved.Value!;
@@ -50,8 +50,8 @@ internal sealed class CommandContextLoader(
         string? configArg = parseResult.GetValue(_globalOptions.ConfigPath);
         if (configArg is not null && string.IsNullOrWhiteSpace(configArg))
         {
-            return OperationResult<LoadedCommandContext>.Fail(
-                DiagnosticCodes.ConfigPathInvalid, "Provide a nonempty --config path.", ExitCodeCategory.Usage);
+            return OperationResult.Fail<LoadedCommandContext>(
+                DiagnosticCodes.ConfigPathInvalid, "Provide a nonempty --config path.", FailureKind.Usage);
         }
 
         string configFullPath = ResolveConfigPath(repoRoot, configArg);
@@ -63,15 +63,15 @@ internal sealed class CommandContextLoader(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult<LoadedCommandContext>.Fail(
-                "config_unreadable", "Cannot read the selected configuration.", ExitCodeCategory.NotConfigured);
+            return OperationResult.Fail<LoadedCommandContext>(
+                "config_unreadable", "Cannot read the selected configuration.", FailureKind.NotConfigured);
         }
         if (!configResult.IsSuccess)
         {
-            return OperationResult<LoadedCommandContext>.FailFrom(configResult);
+            return OperationResult.FailFrom<LoadedCommandContext>(configResult);
         }
 
-        return OperationResult<LoadedCommandContext>.Ok(new LoadedCommandContext(repoRoot, configResult.Value!));
+        return OperationResult.Ok<LoadedCommandContext>(new LoadedCommandContext(repoRoot, configResult.Value!));
     }
 
     public OperationResult<(ReleasePolicy Policy, ScopeRegistry Scopes)> LoadPolicies(LoadedCommandContext context)
@@ -83,27 +83,27 @@ internal sealed class CommandContextLoader(
 
         if (!policyPath.IsSuccess)
         {
-            return OperationResult<(ReleasePolicy, ScopeRegistry)>.FailFrom(policyPath);
+            return OperationResult.FailFrom<(ReleasePolicy, ScopeRegistry)>(policyPath);
         }
 
         if (!scopePath.IsSuccess)
         {
-            return OperationResult<(ReleasePolicy, ScopeRegistry)>.FailFrom(scopePath);
+            return OperationResult.FailFrom<(ReleasePolicy, ScopeRegistry)>(scopePath);
         }
 
         OperationResult<ReleasePolicy> policy = _policyLoader.LoadPolicyFromFile(policyPath.Value!);
         if (!policy.IsSuccess)
         {
-            return OperationResult<(ReleasePolicy, ScopeRegistry)>.FailFrom(policy);
+            return OperationResult.FailFrom<(ReleasePolicy, ScopeRegistry)>(policy);
         }
 
         OperationResult<ScopeRegistry> scopes = _policyLoader.LoadScopeRegistryFromFile(scopePath.Value!);
         if (!scopes.IsSuccess)
         {
-            return OperationResult<(ReleasePolicy, ScopeRegistry)>.FailFrom(scopes);
+            return OperationResult.FailFrom<(ReleasePolicy, ScopeRegistry)>(scopes);
         }
 
-        return OperationResult<(ReleasePolicy, ScopeRegistry)>.Ok((policy.Value!, scopes.Value!));
+        return OperationResult.Ok<(ReleasePolicy, ScopeRegistry)>((policy.Value!, scopes.Value!));
     }
 
     public async Task<OperationResult<ToolSelection>> SelectToolsAsync(
@@ -119,7 +119,7 @@ internal sealed class CommandContextLoader(
                 OperationResult containment = PathSafety.EnsureNoSymlinkOrReparsePointInChain(path, root);
                 if (!containment.IsSuccess)
                 {
-                    return OperationResult<ToolSelection>.FailFrom(containment);
+                    return OperationResult.FailFrom<ToolSelection>(containment);
                 }
 
                 _ = File.GetAttributes(path);
@@ -130,34 +130,34 @@ internal sealed class CommandContextLoader(
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return OperationResult<ToolSelection>.Fail(
-                    "config_unreadable", "Cannot inspect the default configuration.", ExitCodeCategory.NotConfigured);
+                return OperationResult.Fail<ToolSelection>(
+                    "config_unreadable", "Cannot inspect the default configuration.", FailureKind.NotConfigured);
             }
         }
 
         var context = await LoadAsync(parseResult, requireGitRepository: false, cancellationToken);
         if (!context.IsSuccess)
         {
-            return OperationResult<ToolSelection>.FailFrom(context);
+            return OperationResult.FailFrom<ToolSelection>(context);
         }
 
         var source = ResolveToolchainLockOverridePath(context.Value!);
         return source.IsSuccess
             ? ToolSelection.Create(requested, source.Value)
-            : OperationResult<ToolSelection>.FailFrom(source);
+            : OperationResult.FailFrom<ToolSelection>(source);
     }
 
     public static OperationResult<string?> ResolveToolchainLockOverridePath(LoadedCommandContext context)
     {
         if (context.Config.Policy.ToolchainLockPath is not { } rel)
         {
-            return OperationResult<string?>.Ok(null);
+            return OperationResult.Ok<string?>(null);
         }
 
         OperationResult<string> resolved = PathSafety.ResolveContainedPath(context.RepositoryRoot, rel);
         if (!resolved.IsSuccess)
         {
-            return OperationResult<string?>.FailFrom(resolved);
+            return OperationResult.FailFrom<string?>(resolved);
         }
 
         // A disabled differ must not conceal a broken explicit lock.
@@ -165,13 +165,13 @@ internal sealed class CommandContextLoader(
         {
             var loaded = ToolchainLockLoader.LoadFromFile(resolved.Value!);
             return loaded.IsSuccess
-                ? OperationResult<string?>.Ok(resolved.Value)
-                : OperationResult<string?>.FailFrom(loaded);
+                ? OperationResult.Ok<string?>(resolved.Value)
+                : OperationResult.FailFrom<string?>(loaded);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult<string?>.Fail(
-                "toolchain_lock_unreadable", "Cannot read the configured toolchain lock.", ExitCodeCategory.NotConfigured);
+            return OperationResult.Fail<string?>(
+                "toolchain_lock_unreadable", "Cannot read the configured toolchain lock.", FailureKind.NotConfigured);
         }
     }
 
@@ -196,8 +196,7 @@ internal sealed class CommandContextLoader(
     public int EmitFailure(OperationResult failed)
     {
         _output.WriteErrorLine($"[{failed.DiagnosticCode ?? "error"}] {failed.Message}");
-        return failed.ExitCode;
+        return ExitCodes.FromResult(failed);
     }
 
-    public int EmitFailure<T>(OperationResult<T> failed) => EmitFailure(failed.ToNonGeneric());
 }

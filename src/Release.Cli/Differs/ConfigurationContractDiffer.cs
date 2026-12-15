@@ -1,13 +1,13 @@
 using Release.Application.Inputs;
 using Release.Application.Ports;
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Differs;
 
 internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader) : IContractDiffer
 {
-    private static readonly SafeRelativePath DefaultEnvExamplePath = new(".env.example");
+    private static readonly SafeRelativePath DefaultEnvExamplePath = SafeRelativePath.Parse(".env.example").Value;
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
     public string Kind => "configuration";
@@ -18,7 +18,7 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
     {
         if (request.BaseCommitOid is null)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         IReadOnlyList<SafeRelativePath> targets = request.DifferConfig.Paths.Count > 0
@@ -43,7 +43,7 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
             entries.AddRange(diff.Value!);
         }
 
-        return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok(entries);
+        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(entries);
     }
 
     private async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffSingleFileAsync(
@@ -57,17 +57,17 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
         OperationResult<Dictionary<string, string>> headKeys = await ReadKeysIfExistsAsync(repoRoot, headOid, path, cancellationToken);
         if (!baseKeys.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(baseKeys);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseKeys);
         }
 
         if (!headKeys.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(headKeys);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headKeys);
         }
 
         List<ContractDiffEntry> findings = [];
         CompareKeyDictionaries(baseKeys.Value!, headKeys.Value!, path.Value, findings);
-        return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok(findings);
+        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
     }
 
     private async Task<OperationResult<Dictionary<string, string>>> ReadKeysIfExistsAsync(
@@ -79,21 +79,21 @@ internal sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectRead
         OperationResult<bool> exists = await _gitObjectReader.FileExistsAtCommitAsync(repoRoot, oid, path, cancellationToken);
         if (!exists.IsSuccess)
         {
-            return OperationResult<Dictionary<string, string>>.FailFrom(exists);
+            return OperationResult.FailFrom<Dictionary<string, string>>(exists);
         }
 
         if (!exists.Value)
         {
-            return OperationResult<Dictionary<string, string>>.Ok(new Dictionary<string, string>(StringComparer.Ordinal));
+            return OperationResult.Ok<Dictionary<string, string>>(new Dictionary<string, string>(StringComparer.Ordinal));
         }
 
         OperationResult<string> content = await _gitObjectReader.ReadBlobTextAsync(repoRoot, oid, path, cancellationToken);
         if (!content.IsSuccess)
         {
-            return OperationResult<Dictionary<string, string>>.FailFrom(content);
+            return OperationResult.FailFrom<Dictionary<string, string>>(content);
         }
 
-        return OperationResult<Dictionary<string, string>>.Ok(ParseEnvAssignments(content.Value!));
+        return OperationResult.Ok<Dictionary<string, string>>(ParseEnvAssignments(content.Value!));
     }
 
     private static Dictionary<string, string> ParseEnvAssignments(string content)

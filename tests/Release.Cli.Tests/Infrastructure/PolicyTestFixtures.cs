@@ -1,6 +1,6 @@
 using Release.Cli.Configuration.Models;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Tests.Infrastructure;
 

@@ -32,8 +32,8 @@ internal sealed record ToolSelection(IReadOnlyList<string> Names, string? Overri
                 .Distinct(StringComparer.Ordinal).ToArray();
 
         return names.Length == 0
-            ? OperationResult<ToolSelection>.Fail(
-                "tool_selection_empty", "Provide at least one tool name or omit --tools.", ExitCodeCategory.Usage)
-            : OperationResult<ToolSelection>.Ok(new ToolSelection(names, overrideLockPath));
+            ? OperationResult.Fail<ToolSelection>(
+                "tool_selection_empty", "Provide at least one tool name or omit --tools.", FailureKind.Usage)
+            : OperationResult.Ok<ToolSelection>(new ToolSelection(names, overrideLockPath));
     }
 }

@@ -1,6 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Trust;
 
@@ -18,18 +18,18 @@ internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
 
         if (!result.IsSuccess)
         {
-            return OperationResult<string>.FailFrom(result);
+            return OperationResult.FailFrom<string>(result);
         }
 
         if (result.Value!.ExitCode != 0 || string.IsNullOrWhiteSpace(result.Value.StandardOut))
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.ConfigNotFound,
                 $"Directory '{startDirectory}' is not inside a Git repository: {result.Value.StandardError.Trim()}",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
-        return OperationResult<string>.Ok(Path.GetFullPath(result.Value.StandardOut.Trim()));
+        return OperationResult.Ok<string>(Path.GetFullPath(result.Value.StandardOut.Trim()));
     }
 
     public async Task<OperationResult<GitOid>> ResolveCommitOidAsync(
@@ -43,12 +43,12 @@ internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
 
         if (!result.IsSuccess)
         {
-            return OperationResult<GitOid>.FailFrom(result);
+            return OperationResult.FailFrom<GitOid>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult<GitOid>.Fail(
+            return OperationResult.Fail<GitOid>(
                 DiagnosticCodes.TagTargetMismatch,
                 $"Unable to resolve Git commit '{rev}': {result.Value.StandardError.Trim()}");
         }
@@ -70,12 +70,12 @@ internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
 
         if (!result.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<GitCommitRecord>>.FailFrom(result);
+            return OperationResult.FailFrom<IReadOnlyList<GitCommitRecord>>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult<IReadOnlyList<GitCommitRecord>>.Fail(
+            return OperationResult.Fail<IReadOnlyList<GitCommitRecord>>(
                 DiagnosticCodes.CommitFormatInvalid,
                 $"Failed reading Git commit range '{rangeSpec}': {result.Value.StandardError.Trim()}");
         }
@@ -94,14 +94,14 @@ internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
             OperationResult<GitOid> oid = GitOid.Parse(trimmed[..sep].Trim());
             if (!oid.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<GitCommitRecord>>.FailFrom(oid);
+                return OperationResult.FailFrom<IReadOnlyList<GitCommitRecord>>(oid);
             }
 
             string message = trimmed[(sep + 1)..].Trim();
             records.Add(new GitCommitRecord(oid.Value, message));
         }
 
-        return OperationResult<IReadOnlyList<GitCommitRecord>>.Ok(records);
+        return OperationResult.Ok<IReadOnlyList<GitCommitRecord>>(records);
     }
 
     public async Task<OperationResult<string>> GetTagObjectTypeAsync(
@@ -115,17 +115,17 @@ internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
 
         if (!result.IsSuccess)
         {
-            return OperationResult<string>.FailFrom(result);
+            return OperationResult.FailFrom<string>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.TagNotAnnotated,
                 $"Git tag 'refs/tags/{tagName}' does not exist: {result.Value.StandardError.Trim()}");
         }
 
-        return OperationResult<string>.Ok(result.Value.StandardOut.Trim());
+        return OperationResult.Ok<string>(result.Value.StandardOut.Trim());
     }
 
     public async Task<OperationResult<GitOid>> GetTagObjectOidAsync(
@@ -139,12 +139,12 @@ internal sealed class GitRepositoryValidator(IProcessRunner processRunner)
 
         if (!result.IsSuccess)
         {
-            return OperationResult<GitOid>.FailFrom(result);
+            return OperationResult.FailFrom<GitOid>(result);
         }
 
         if (result.Value!.ExitCode != 0)
         {
-            return OperationResult<GitOid>.Fail(
+            return OperationResult.Fail<GitOid>(
                 DiagnosticCodes.TagNotAnnotated,
                 $"Unable to resolve tag object OID for 'refs/tags/{tagName}'.");
         }

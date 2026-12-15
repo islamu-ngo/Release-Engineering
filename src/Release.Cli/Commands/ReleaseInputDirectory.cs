@@ -1,6 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
@@ -10,8 +10,8 @@ internal sealed record ReleaseInputDirectory(string VersionTree, string Selected
     {
         if (explicitDirectory is not null && string.IsNullOrWhiteSpace(explicitDirectory))
         {
-            return OperationResult<ReleaseInputDirectory>.Fail(
-                DiagnosticCodes.ConfigPathInvalid, "Provide a nonempty --release-dir or omit it.", ExitCodeCategory.Usage);
+            return OperationResult.Fail<ReleaseInputDirectory>(
+                DiagnosticCodes.ConfigPathInvalid, "Provide a nonempty --release-dir or omit it.", FailureKind.Usage);
         }
 
         string repository = context.RepositoryRoot;
@@ -21,21 +21,21 @@ internal sealed record ReleaseInputDirectory(string VersionTree, string Selected
         string relative = Path.GetRelativePath(archive, selected);
         if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
         {
-            return OperationResult<ReleaseInputDirectory>.Fail(
+            return OperationResult.Fail<ReleaseInputDirectory>(
                 DiagnosticCodes.ConfigPathInvalid, "Author inputs must be outside the signed release archive.");
         }
 
         OperationResult safe = PathSafety.EnsureNoSymlinkOrReparsePointInChain(tree, repository);
         if (!safe.IsSuccess)
         {
-            return OperationResult<ReleaseInputDirectory>.FailFrom(safe);
+            return OperationResult.FailFrom<ReleaseInputDirectory>(safe);
         }
 
         for (DirectoryInfo? current = new(Path.Combine(selected, "changes")); current is not null; current = current.Parent)
         {
             if (PathSafety.IsSymlinkOrReparsePoint(current.FullName))
             {
-                return OperationResult<ReleaseInputDirectory>.Fail(
+                return OperationResult.Fail<ReleaseInputDirectory>(
                     DiagnosticCodes.PathSymlinkRejected, "Release inputs and changes must be regular directories.");
             }
 
@@ -45,6 +45,6 @@ internal sealed record ReleaseInputDirectory(string VersionTree, string Selected
             }
         }
 
-        return OperationResult<ReleaseInputDirectory>.Ok(new(tree, selected));
+        return OperationResult.Ok<ReleaseInputDirectory>(new(tree, selected));
     }
 }

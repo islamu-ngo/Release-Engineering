@@ -1,7 +1,7 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -169,7 +169,7 @@ public sealed class ReleaseConfigLoaderTests
         OperationResult<ReleaseConfig> result = _loader.Parse(badNamespaceYaml);
 
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo("config_namespace_invalid");
     }
 
@@ -204,7 +204,7 @@ public sealed class ReleaseConfigLoaderTests
         OperationResult<ReleaseConfig> result = _loader.Parse(duplicateKeyYaml);
 
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo("config_duplicate_key");
     }
 
@@ -239,7 +239,7 @@ public sealed class ReleaseConfigLoaderTests
         OperationResult<ReleaseConfig> result = _loader.Parse(unknownKeyYaml);
 
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo("config_unknown_key");
     }
 
@@ -273,7 +273,7 @@ public sealed class ReleaseConfigLoaderTests
         OperationResult<ReleaseConfig> result = _loader.Parse(traversalYaml);
 
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo("config_path_invalid");
     }
 

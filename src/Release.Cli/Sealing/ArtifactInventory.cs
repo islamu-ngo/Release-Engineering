@@ -1,7 +1,7 @@
 using System.IO.Enumeration;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing.Models;
 
 namespace Release.Cli.Sealing;
@@ -52,19 +52,19 @@ internal sealed class ArtifactInventory
         {
             if (package is null || string.IsNullOrEmpty(package.Id) || !expected.Remove(package.Id, out var declaration))
             {
-                return OperationResult<ArtifactInventory>.Fail(DiagnosticCodes.PackageManifestInvalid, "Unknown, missing or duplicate package id.");
+                return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid, "Unknown, missing or duplicate package id.");
             }
 
             OperationResult result = inventory.Register(package, declaration, maximumPackageBytes, maximumSbomBytes);
             if (!result.IsSuccess)
             {
-                return OperationResult<ArtifactInventory>.FailFrom(result);
+                return OperationResult.FailFrom<ArtifactInventory>(result);
             }
         }
 
         if (expected.Count != 0)
         {
-            return OperationResult<ArtifactInventory>.Fail(
+            return OperationResult.Fail<ArtifactInventory>(
                 DiagnosticCodes.PackageManifestInvalid, $"Configured package '{expected.Keys.First()}' missing from manifest.");
         }
 
@@ -74,13 +74,13 @@ internal sealed class ArtifactInventory
                 package.Id != declaration.Id && MatchesPackage(package.FileName, declaration));
             if (ambiguous is not null)
             {
-                return OperationResult<ArtifactInventory>.Fail(DiagnosticCodes.PackageManifestInvalid,
+                return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid,
                     $"Package '{ambiguous.FileName}' also matches declaration '{declaration.Id}'; expected exactly one owner.");
             }
         }
 
         inventory.Packages = [.. packages.OrderBy(package => package.Id, StringComparer.Ordinal)];
-        return OperationResult<ArtifactInventory>.Ok(inventory);
+        return OperationResult.Ok<ArtifactInventory>(inventory);
     }
 
     private OperationResult Register(

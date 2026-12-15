@@ -2,7 +2,7 @@ using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Serialization;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;

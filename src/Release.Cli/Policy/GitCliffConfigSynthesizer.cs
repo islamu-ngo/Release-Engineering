@@ -19,48 +19,48 @@ internal sealed partial class GitCliffConfigSynthesizer(ReleasePolicy policy, Sc
         using Stream? stream = typeof(GitCliffConfigSynthesizer).Assembly.GetManifestResourceStream(EmbeddedBaseTemplateResource);
         if (stream is null)
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.ConfigNotFound,
                 $"Embedded base template '{EmbeddedBaseTemplateResource}' was not found.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         using StreamReader reader = new(stream);
         string baseToml = reader.ReadToEnd();
         if (!baseToml.Contains(ParsersPlaceholder, StringComparison.Ordinal))
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.PolicyInvalid,
                 "Embedded cliff.base.toml is missing the dynamic commit_parsers placeholder.");
         }
 
         string generatedParsers = BuildCommitParsersBlock();
-        return OperationResult<string>.Ok(baseToml.Replace(ParsersPlaceholder, generatedParsers, StringComparison.Ordinal));
+        return OperationResult.Ok<string>(baseToml.Replace(ParsersPlaceholder, generatedParsers, StringComparison.Ordinal));
     }
 
     public OperationResult<string> ValidateCustomConfig(string customTomlContent, string sourceName = "cliff.toml")
     {
         if (string.IsNullOrWhiteSpace(customTomlContent))
         {
-            return OperationResult<string>.Fail(DiagnosticCodes.ConfigEmpty, $"Custom cliff config '{sourceName}' is empty.");
+            return OperationResult.Fail<string>(DiagnosticCodes.ConfigEmpty, $"Custom cliff config '{sourceName}' is empty.");
         }
 
         if (UnsafeCommandPreprocessorRegex().IsMatch(customTomlContent))
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.CliffConfigUnsafePreprocessor,
                 $"Custom cliff config '{sourceName}' contains forbidden shell preprocessor commands.");
         }
 
         if (!OfflineRemoteTrueRegex().IsMatch(customTomlContent) || OfflineRemoteFalseRegex().IsMatch(customTomlContent))
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.CliffConfigNotOffline,
                 $"Custom cliff config '{sourceName}' must explicitly configure '[remote]' with 'offline = true'.");
         }
 
         _ = _policy;
-        return OperationResult<string>.Ok(customTomlContent);
+        return OperationResult.Ok<string>(customTomlContent);
     }
 
     private string BuildCommitParsersBlock()

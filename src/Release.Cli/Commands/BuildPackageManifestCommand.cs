@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;

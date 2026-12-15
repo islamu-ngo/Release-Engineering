@@ -1,15 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Release.Cli.Abstractions;
+using Release.Core.Diagnostics;
 
-namespace Release.Cli.Primitives;
+namespace Release.Core.Values;
 
-internal readonly partial record struct Sha256Digest
+public readonly partial record struct Sha256Digest
 {
     private const int RegexTimeoutMs = 100;
 
-    public Sha256Digest(string value)
+    internal Sha256Digest(string value)
     {
         Value = value;
     }
@@ -20,12 +20,12 @@ internal readonly partial record struct Sha256Digest
     {
         if (string.IsNullOrEmpty(raw) || !Sha256Regex().IsMatch(raw))
         {
-            return OperationResult<Sha256Digest>.Fail(
+            return OperationResult.Fail<Sha256Digest>(
                 "sha256_invalid",
                 $"SHA-256 digest '{raw ?? "<null>"}' must be exactly 64 lowercase hexadecimal characters.");
         }
 
-        return OperationResult<Sha256Digest>.Ok(new Sha256Digest(raw));
+        return OperationResult.Ok<Sha256Digest>(new Sha256Digest(raw));
     }
 
     public static Sha256Digest Compute(ReadOnlySpan<byte> bytes)

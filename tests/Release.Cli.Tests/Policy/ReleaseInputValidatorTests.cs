@@ -1,7 +1,7 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Policy;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;

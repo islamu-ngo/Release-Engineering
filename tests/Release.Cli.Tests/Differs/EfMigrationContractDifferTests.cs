@@ -2,7 +2,7 @@ using Release.Application.Inputs;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;

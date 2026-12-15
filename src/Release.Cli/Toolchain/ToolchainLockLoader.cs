@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Serialization;
 using Release.Cli.Toolchain.Models;
 
@@ -16,10 +16,10 @@ internal static class ToolchainLockLoader
         using Stream? stream = typeof(ToolchainLockLoader).Assembly.GetManifestResourceStream(EmbeddedResourceName);
         if (stream is null)
         {
-            return OperationResult<ToolchainLockDocument>.Fail(
+            return OperationResult.Fail<ToolchainLockDocument>(
                 "toolchain_lock_missing",
                 $"Embedded toolchain lock resource '{EmbeddedResourceName}' was not found.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         using StreamReader reader = new(stream);
@@ -31,15 +31,15 @@ internal static class ToolchainLockLoader
         string fullPath = Path.GetFullPath(path);
         if (!File.Exists(fullPath))
         {
-            return OperationResult<ToolchainLockDocument>.Fail(
+            return OperationResult.Fail<ToolchainLockDocument>(
                 "toolchain_lock_missing",
                 $"Toolchain lockfile not found at '{fullPath}'.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         if (PathSafety.IsSymlinkOrReparsePoint(fullPath))
         {
-            return OperationResult<ToolchainLockDocument>.Fail(
+            return OperationResult.Fail<ToolchainLockDocument>(
                 "path_symlink_rejected",
                 $"Toolchain lockfile '{fullPath}' must not be a symlink.");
         }
@@ -56,14 +56,14 @@ internal static class ToolchainLockLoader
         }
         catch (JsonException ex)
         {
-            return OperationResult<ToolchainLockDocument>.Fail(
+            return OperationResult.Fail<ToolchainLockDocument>(
                 "toolchain_lock_invalid",
                 $"Failed to parse toolchain lockfile '{sourceName}': {ex.Message}");
         }
 
         if (doc is null || doc.SchemaVersion != 2 || doc.Tools is null || doc.Tools.Count == 0)
         {
-            return OperationResult<ToolchainLockDocument>.Fail(
+            return OperationResult.Fail<ToolchainLockDocument>(
                 "toolchain_lock_invalid",
                 $"Toolchain lockfile '{sourceName}' must declare schemaVersion 2 with at least one tool entry.");
         }
@@ -73,14 +73,14 @@ internal static class ToolchainLockLoader
         {
             if (string.IsNullOrWhiteSpace(tool.Tool) || string.IsNullOrWhiteSpace(tool.Version) || tool.Platforms is null)
             {
-                return OperationResult<ToolchainLockDocument>.Fail(
+                return OperationResult.Fail<ToolchainLockDocument>(
                     "toolchain_lock_invalid",
                     $"Invalid tool entry in '{sourceName}'.");
             }
 
             if (!seenTools.Add(tool.Tool))
             {
-                return OperationResult<ToolchainLockDocument>.Fail(
+                return OperationResult.Fail<ToolchainLockDocument>(
                     "toolchain_lock_invalid",
                     $"Duplicate tool '{tool.Tool}' in '{sourceName}'.");
             }
@@ -88,11 +88,11 @@ internal static class ToolchainLockLoader
             OperationResult platformValidation = ValidateToolPlatforms(tool, sourceName);
             if (!platformValidation.IsSuccess)
             {
-                return OperationResult<ToolchainLockDocument>.Fail(platformValidation.DiagnosticCode!, platformValidation.Message!);
+                return OperationResult.Fail<ToolchainLockDocument>(platformValidation.DiagnosticCode!, platformValidation.Message!);
             }
         }
 
-        return OperationResult<ToolchainLockDocument>.Ok(doc);
+        return OperationResult.Ok<ToolchainLockDocument>(doc);
     }
 
     public static OperationResult<ResolvedToolLockEntry> ResolveEntry(
@@ -103,7 +103,7 @@ internal static class ToolchainLockLoader
         ToolchainToolEntry? tool = document.Tools.FirstOrDefault(t => string.Equals(t.Tool, toolName, StringComparison.Ordinal));
         if (tool is null)
         {
-            return OperationResult<ResolvedToolLockEntry>.Fail(
+            return OperationResult.Fail<ResolvedToolLockEntry>(
                 "toolchain_tool_unknown",
                 $"Tool '{toolName}' is not declared in toolchain.lock.json.");
         }
@@ -111,7 +111,7 @@ internal static class ToolchainLockLoader
         ToolchainPlatformEntry? plat = tool.Platforms.FirstOrDefault(p => string.Equals(p.Platform, platform, StringComparison.Ordinal));
         if (plat is null)
         {
-            return OperationResult<ResolvedToolLockEntry>.Fail(
+            return OperationResult.Fail<ResolvedToolLockEntry>(
                 "toolchain_platform_unsupported",
                 $"Tool '{toolName}' has no lockfile entry for platform '{platform}'.");
         }
@@ -120,12 +120,12 @@ internal static class ToolchainLockLoader
         OperationResult<Sha256Digest> archiveDigest = Sha256Digest.Parse(plat.ArchiveSha256);
         if (!exeDigest.IsSuccess || !archiveDigest.IsSuccess || !Uri.TryCreate(plat.Source, UriKind.Absolute, out Uri? uri))
         {
-            return OperationResult<ResolvedToolLockEntry>.Fail(
+            return OperationResult.Fail<ResolvedToolLockEntry>(
                 "toolchain_lock_invalid",
                 $"Invalid cryptographic lock entry for '{toolName}' on '{platform}'.");
         }
 
-        return OperationResult<ResolvedToolLockEntry>.Ok(new ResolvedToolLockEntry(
+        return OperationResult.Ok<ResolvedToolLockEntry>(new ResolvedToolLockEntry(
             tool.Tool,
             tool.Version,
             plat.Platform,

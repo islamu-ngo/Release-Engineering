@@ -1,7 +1,7 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Trust;
@@ -45,35 +45,20 @@ internal sealed class VerifyChecksumsCommand(
                 return _contextLoader.EmitFailure(ctx);
             }
 
-            OperationResult<SemVerVersion> version = SemVerVersion.Parse(parseResult.GetValue(versionOption));
-            OperationResult<SemVerVersion> tagVersion = SemVerVersion.ParseTag(parseResult.GetValue(tagOption));
-            OperationResult<GitOid> commit = GitOid.Parse(parseResult.GetValue(commitOption));
-            if (!version.IsSuccess)
+            var parsed = ReleaseIdentity.Parse(
+                version: parseResult.GetValue(versionOption),
+                tag: parseResult.GetValue(tagOption),
+                commit: parseResult.GetValue(commitOption));
+            if (!parsed.IsSuccess)
             {
-                return _contextLoader.EmitFailure(version);
+                return _contextLoader.EmitFailure(parsed);
             }
 
-            if (!tagVersion.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(tagVersion);
-            }
-
-            if (!string.Equals(version.Value.Value, tagVersion.Value.Value, StringComparison.Ordinal))
-            {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    DiagnosticCodes.ArtifactDigestMismatch,
-                    $"--version '{version.Value.Value}' does not match --tag '{tagVersion.Value.TagName}'."));
-            }
-
-            if (!commit.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(commit);
-            }
-
+            ReleaseIdentity identity = parsed.Value!;
             string dir = Path.GetFullPath(parseResult.GetValue(dirOption)!);
             ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
             OperationResult<VerifiedBundle> verified = await sealer.VerifySealedDirectoryAsync(
-                dir, version.Value, commit.Value, cancellationToken);
+                dir, expectedVersion: identity.Version, expectedCommitOid: identity.Commit, cancellationToken);
             if (!verified.IsSuccess)
             {
                 return _contextLoader.EmitFailure(verified);
@@ -89,7 +74,7 @@ internal sealed class VerifyChecksumsCommand(
                 string? signersOverride = parseResult.GetValue(allowedSignersOption);
                 OperationResult<string> signersPath = string.IsNullOrWhiteSpace(signersOverride)
                     ? PathSafety.ResolveContainedPath(ctx.Value.RepositoryRoot, ctx.Value.Config.Trust.AllowedSignersPath)
-                    : OperationResult<string>.Ok(Path.GetFullPath(signersOverride));
+                    : OperationResult.Ok<string>(Path.GetFullPath(signersOverride));
                 if (!signersPath.IsSuccess)
                 {
                     return _contextLoader.EmitFailure(signersPath);
@@ -105,7 +90,7 @@ internal sealed class VerifyChecksumsCommand(
                 signerSummary = sigResult.Value!.SignerPrincipal;
             }
 
-            _output.WriteLine($"verified_checksums: version={version.Value.Value} artifacts={bundle.Manifest.Artifacts.Count} signer={signerSummary}");
+            _output.WriteLine($"verified_checksums: version={identity.Version.Value} artifacts={bundle.Manifest.Artifacts.Count} signer={signerSummary}");
             return ExitCodes.Success;
         });
 

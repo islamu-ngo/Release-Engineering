@@ -2,7 +2,7 @@ using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
 
@@ -26,16 +26,16 @@ internal sealed class ReleasePackageManifestBuilder(
         string fullStaging = Path.GetFullPath(stagingDirectory);
         if (!Directory.Exists(fullStaging))
         {
-            return OperationResult<ReleasePackageManifestDocument>.Fail(
+            return OperationResult.Fail<ReleasePackageManifestDocument>(
                 DiagnosticCodes.PackageManifestInvalid,
                 $"Staging directory '{fullStaging}' does not exist.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         OperationResult rootCheck = PathSafety.EnsureNoSymlinkOrReparsePointInChain(fullStaging, fullStaging);
         if (!rootCheck.IsSuccess)
         {
-            return OperationResult<ReleasePackageManifestDocument>.Fail(DiagnosticCodes.ArtifactSymlinkRejected, rootCheck.Message!);
+            return OperationResult.Fail<ReleasePackageManifestDocument>(DiagnosticCodes.ArtifactSymlinkRejected, rootCheck.Message!);
         }
 
         string[] allFiles = Directory.GetFiles(fullStaging, "*", SearchOption.TopDirectoryOnly)
@@ -54,7 +54,7 @@ internal sealed class ReleasePackageManifestBuilder(
 
             if (!built.IsSuccess)
             {
-                return OperationResult<ReleasePackageManifestDocument>.FailFrom(built);
+                return OperationResult.FailFrom<ReleasePackageManifestDocument>(built);
             }
 
             entries.Add(built.Value!);
@@ -63,10 +63,10 @@ internal sealed class ReleasePackageManifestBuilder(
         var inventory = ValidateInventory(entries);
         if (!inventory.IsSuccess)
         {
-            return OperationResult<ReleasePackageManifestDocument>.FailFrom(inventory);
+            return OperationResult.FailFrom<ReleasePackageManifestDocument>(inventory);
         }
 
-        return OperationResult<ReleasePackageManifestDocument>.Ok(new ReleasePackageManifestDocument(
+        return OperationResult.Ok<ReleasePackageManifestDocument>(new ReleasePackageManifestDocument(
             SchemaVersion: 1,
             Version: version.Value,
             CommitOid: commitOid.Value,
@@ -85,14 +85,14 @@ internal sealed class ReleasePackageManifestBuilder(
         }
         catch (JsonException ex)
         {
-            return OperationResult<ArtifactInventory>.Fail(
+            return OperationResult.Fail<ArtifactInventory>(
                 DiagnosticCodes.PackageManifestInvalid,
                 $"Failed to parse release-packages.v1.json: {ex.Message}");
         }
 
         if (document is null || document.SchemaVersion != 1 || document.Packages is null)
         {
-            return OperationResult<ArtifactInventory>.Fail(
+            return OperationResult.Fail<ArtifactInventory>(
                 DiagnosticCodes.PackageManifestInvalid,
                 "release-packages.v1.json must declare schemaVersion 1 and a non-null packages array.");
         }
@@ -100,7 +100,7 @@ internal sealed class ReleasePackageManifestBuilder(
         if (!string.Equals(document.Version, expectedVersion.Value, StringComparison.Ordinal)
             || !string.Equals(document.CommitOid, expectedCommitOid.Value, StringComparison.Ordinal))
         {
-            return OperationResult<ArtifactInventory>.Fail(
+            return OperationResult.Fail<ArtifactInventory>(
                 DiagnosticCodes.PackageManifestInvalid,
                 "release-packages.v1.json version or commitOid does not match the release target.");
         }
@@ -123,14 +123,14 @@ internal sealed class ReleasePackageManifestBuilder(
 
         if (matches.Count == 0)
         {
-            return OperationResult<ReleasePackageEntry>.Fail(
+            return OperationResult.Fail<ReleasePackageEntry>(
                 DiagnosticCodes.PackageManifestInvalid,
                 $"No staged package file matched declared package '{pkgConfig.Id}' ({pkgConfig.Surface}/{pkgConfig.Rid}/.{pkgConfig.Format}).");
         }
 
         if (matches.Count > 1)
         {
-            return OperationResult<ReleasePackageEntry>.Fail(
+            return OperationResult.Fail<ReleasePackageEntry>(
                 DiagnosticCodes.PackageManifestInvalid,
                 $"Multiple staged package files matched declared package '{pkgConfig.Id}': {string.Join(", ", matches.Select(Path.GetFileName))}.");
         }
@@ -139,7 +139,7 @@ internal sealed class ReleasePackageManifestBuilder(
         string fileName = Path.GetFileName(pkgFullPath);
         if (!ArtifactName.IsPortable(fileName))
         {
-            return OperationResult<ReleasePackageEntry>.Fail(
+            return OperationResult.Fail<ReleasePackageEntry>(
                 DiagnosticCodes.PackageManifestInvalid,
                 $"Non-portable package filename for '{pkgConfig.Id}'.");
         }
@@ -153,7 +153,7 @@ internal sealed class ReleasePackageManifestBuilder(
 
         if (!pkgHash.IsSuccess)
         {
-            return OperationResult<ReleasePackageEntry>.FailFrom(pkgHash);
+            return OperationResult.FailFrom<ReleasePackageEntry>(pkgHash);
         }
 
         string? sbomFileName = null;
@@ -166,7 +166,7 @@ internal sealed class ReleasePackageManifestBuilder(
             string expectedSbomPath = Path.Combine(fullStaging, expectedSbomName);
             if (!File.Exists(expectedSbomPath) && !PathSafety.IsSymlinkOrReparsePoint(expectedSbomPath))
             {
-                return OperationResult<ReleasePackageEntry>.Fail(
+                return OperationResult.Fail<ReleasePackageEntry>(
                     DiagnosticCodes.PackageManifestInvalid,
                     $"Required CycloneDX SBOM '{expectedSbomName}' for package '{pkgConfig.Id}' is missing.");
             }
@@ -180,7 +180,7 @@ internal sealed class ReleasePackageManifestBuilder(
 
             if (!sbomHash.IsSuccess)
             {
-                return OperationResult<ReleasePackageEntry>.FailFrom(sbomHash);
+                return OperationResult.FailFrom<ReleasePackageEntry>(sbomHash);
             }
 
             sbomFileName = expectedSbomName;
@@ -188,7 +188,7 @@ internal sealed class ReleasePackageManifestBuilder(
             sbomSize = sbomHash.Value.SizeBytes;
         }
 
-        return OperationResult<ReleasePackageEntry>.Ok(new ReleasePackageEntry(
+        return OperationResult.Ok<ReleasePackageEntry>(new ReleasePackageEntry(
             pkgConfig.Id,
             pkgConfig.Surface,
             pkgConfig.Rid,

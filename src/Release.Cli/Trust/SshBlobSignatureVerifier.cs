@@ -1,6 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Trust.Models;
 
@@ -24,13 +24,13 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
         OperationResult inputCheck = ValidateInputFiles(payload, fullSig, fullSigners);
         if (!inputCheck.IsSuccess)
         {
-            return OperationResult<VerifiedBlobSignatureInfo>.FailFrom(inputCheck);
+            return OperationResult.FailFrom<VerifiedBlobSignatureInfo>(inputCheck);
         }
 
         OperationResult<IReadOnlyList<string>> principals = await FindEnrolledPrincipalsAsync(fullSigners, fullSig, cancellationToken);
         if (!principals.IsSuccess)
         {
-            return OperationResult<VerifiedBlobSignatureInfo>.FailFrom(principals);
+            return OperationResult.FailFrom<VerifiedBlobSignatureInfo>(principals);
         }
 
         foreach (string principal in principals.Value!)
@@ -52,13 +52,13 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
 
             if (!verifyProc.IsSuccess)
             {
-                return OperationResult<VerifiedBlobSignatureInfo>.FailFrom(verifyProc);
+                return OperationResult.FailFrom<VerifiedBlobSignatureInfo>(verifyProc);
             }
 
             if (verifyProc.Value!.ExitCode == 0
                 && verifyProc.Value.StandardOut.Contains($"Good \"{expectedNamespace.Value}\" signature", StringComparison.Ordinal))
             {
-                return OperationResult<VerifiedBlobSignatureInfo>.Ok(new VerifiedBlobSignatureInfo(
+                return OperationResult.Ok<VerifiedBlobSignatureInfo>(new VerifiedBlobSignatureInfo(
                     payload.FilePath,
                     fullSig,
                     expectedNamespace,
@@ -66,7 +66,7 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
             }
         }
 
-        return OperationResult<VerifiedBlobSignatureInfo>.Fail(
+        return OperationResult.Fail<VerifiedBlobSignatureInfo>(
             DiagnosticCodes.ChecksumSignatureInvalid,
             $"Detached OpenSSH signature '{fullSig}' failed verification under namespace '{expectedNamespace.Value}'.");
     }
@@ -85,12 +85,12 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
 
         if (!findProc.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<string>>.FailFrom(findProc);
+            return OperationResult.FailFrom<IReadOnlyList<string>>(findProc);
         }
 
         if (findProc.Value!.ExitCode != 0)
         {
-            return OperationResult<IReadOnlyList<string>>.Fail(
+            return OperationResult.Fail<IReadOnlyList<string>>(
                 DiagnosticCodes.ChecksumSignatureInvalid,
                 $"No enrolled signer principal matched signature '{fullSig}': {findProc.Value.StandardError.Trim()}");
         }
@@ -102,8 +102,8 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
             .ToList();
 
         return principals.Count > 0
-            ? OperationResult<IReadOnlyList<string>>.Ok(principals)
-            : OperationResult<IReadOnlyList<string>>.Fail(
+            ? OperationResult.Ok<IReadOnlyList<string>>(principals)
+            : OperationResult.Fail<IReadOnlyList<string>>(
                 DiagnosticCodes.ChecksumSignatureInvalid,
                 $"ssh-keygen find-principals returned no principal for '{fullSig}'.");
     }
@@ -117,7 +117,7 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
 
         if (!File.Exists(fullSigners))
         {
-            return OperationResult.Fail(DiagnosticCodes.ConfigNotFound, $"allowed-signers file not found at '{fullSigners}'.", ExitCodeCategory.NotConfigured);
+            return OperationResult.Fail(DiagnosticCodes.ConfigNotFound, $"allowed-signers file not found at '{fullSigners}'.", FailureKind.NotConfigured);
         }
 
         if (PathSafety.IsSymlinkOrReparsePoint(fullSig)

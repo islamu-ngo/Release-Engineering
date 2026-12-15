@@ -6,7 +6,8 @@ Authoritative map of all surfaces in **`islamu-ngo/Release-Engineering`**, their
 
 | Path | Kind | Status | Purpose |
 |---|---|---|---|
-| `Release.slnx` | `.NET 10` Solution | Active | Root solution binding `src/Release.Cli` and `tests/Release.Cli.Tests`. |
+| `Release.slnx` | `.NET 10` Solution | Active | Product assemblies, build host, tests and managed test peer. |
+| `src/Release.Core/` | `.NET 10` library | Active | Dependency-free release values, identity and typed failure contracts. Shipped with the CLI, not a separate package. |
 | `src/Release.Cli/` | `.NET 10` CLI (`ISLAMU.Release` / `islamu-release`) | Active | Offline-first release governance CLI (12 subcommands, strict 1-type-per-file layout, trim/single-file safe) packed as a NuGet `.NET` tool and trimmed self-contained single-file binaries. |
 | `tests/Release.Cli.Tests/` | `TUnit` test project | Active | Behavioral, IL/PDB architecture-boundary, contract-differ, `Verify.TUnit` snapshot, real-binary parity (`git-cliff`, `oasdiff`, `git`, `ssh-keygen -Y`), and adversarial invariant-breaker tests. |
 | `.github/workflows/ci.yml` | Self-CI Workflow | Active | SHA-pinned, read-only CI enforcing locked Release build, real-binary `TUnit` suite, `dotnet format whitespace`, self-dogfooding `preflight-range`, anonymous NuGet tool pack/restore smoke, and trimmed single-file `linux-x64` smoke. |

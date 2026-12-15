@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Toolchain;
@@ -68,10 +68,10 @@ internal sealed class ToolchainStore : IToolchainStore
         OperationResult<ResolvedToolLockEntry> lockEntryResult = ResolveLockEntry(toolName, platform, overrideLockPath);
         if (!lockEntryResult.IsSuccess)
         {
-            return OperationResult<ToolchainBinaryInfo>.Fail(
+            return OperationResult.Fail<ToolchainBinaryInfo>(
                 lockEntryResult.DiagnosticCode!,
                 lockEntryResult.Message!,
-                (ExitCodeCategory)lockEntryResult.ExitCode);
+                lockEntryResult.Failure.Kind);
         }
 
         ResolvedToolLockEntry entry = lockEntryResult.Value!;
@@ -83,32 +83,32 @@ internal sealed class ToolchainStore : IToolchainStore
             OperationResult symlinkCheck = PathSafety.EnsureNoSymlinkOrReparsePointInChain(toolExePath, rootCache);
             if (!symlinkCheck.IsSuccess)
             {
-                return OperationResult<ToolchainBinaryInfo>.Fail(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
+                return OperationResult.Fail<ToolchainBinaryInfo>(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
             }
         }
 
         if (!File.Exists(toolExePath))
         {
-            return OperationResult<ToolchainBinaryInfo>.Fail(
+            return OperationResult.Fail<ToolchainBinaryInfo>(
                 "toolchain_binary_missing",
                 $"Pinned tool '{entry.ToolName}' ({entry.Version}, {entry.Platform}) is not cached at '{toolExePath}'. Run 'islamu-release ensure-tools --tools {entry.ToolName}' to provision it.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         OperationResult<Sha256Digest> actualHash = ComputeFileSha256(toolExePath);
         if (!actualHash.IsSuccess)
         {
-            return OperationResult<ToolchainBinaryInfo>.Fail(actualHash.DiagnosticCode!, actualHash.Message!);
+            return OperationResult.Fail<ToolchainBinaryInfo>(actualHash.DiagnosticCode!, actualHash.Message!);
         }
 
         if (!actualHash.Value.FixedTimeEquals(entry.ExecutableSha256))
         {
-            return OperationResult<ToolchainBinaryInfo>.Fail(
+            return OperationResult.Fail<ToolchainBinaryInfo>(
                 "toolchain_sha256_mismatch",
                 $"SHA-256 verification failed for '{entry.ToolName}' at '{toolExePath}': expected '{entry.ExecutableSha256.Value}', got '{actualHash.Value.Value}'.");
         }
 
-        return OperationResult<ToolchainBinaryInfo>.Ok(new ToolchainBinaryInfo(
+        return OperationResult.Ok<ToolchainBinaryInfo>(new ToolchainBinaryInfo(
             entry.ToolName,
             entry.Version,
             entry.Platform,
@@ -127,10 +127,10 @@ internal sealed class ToolchainStore : IToolchainStore
 
         if (!lockResult.IsSuccess)
         {
-            return OperationResult<ResolvedToolLockEntry>.Fail(
+            return OperationResult.Fail<ResolvedToolLockEntry>(
                 lockResult.DiagnosticCode!,
                 lockResult.Message!,
-                (ExitCodeCategory)lockResult.ExitCode);
+                lockResult.Failure.Kind);
         }
 
         string effectivePlatform = string.IsNullOrWhiteSpace(platform) ? ResolveCurrentPlatform() : platform;
@@ -155,11 +155,11 @@ internal sealed class ToolchainStore : IToolchainStore
 
             Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
             hasher.GetHashAndReset(hash);
-            return OperationResult<Sha256Digest>.Ok(Sha256Digest.FromHashBytes(hash));
+            return OperationResult.Ok<Sha256Digest>(Sha256Digest.FromHashBytes(hash));
         }
         catch (IOException ex)
         {
-            return OperationResult<Sha256Digest>.Fail("toolchain_io_error", $"Failed reading '{path}': {ex.Message}");
+            return OperationResult.Fail<Sha256Digest>("toolchain_io_error", $"Failed reading '{path}': {ex.Message}");
         }
         finally
         {

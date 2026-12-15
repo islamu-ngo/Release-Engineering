@@ -1,13 +1,13 @@
 using System.Text.RegularExpressions;
-using Release.Cli.Abstractions;
+using Release.Core.Diagnostics;
 
-namespace Release.Cli.Primitives;
+namespace Release.Core.Values;
 
-internal readonly partial record struct ChangeId
+public readonly partial record struct ChangeId
 {
     private const int RegexTimeoutMs = 100;
 
-    public ChangeId(string value)
+    internal ChangeId(string value)
     {
         Value = value;
     }
@@ -18,12 +18,12 @@ internal readonly partial record struct ChangeId
     {
         if (string.IsNullOrEmpty(raw) || !ChangeIdRegex().IsMatch(raw))
         {
-            return OperationResult<ChangeId>.Fail(
+            return OperationResult.Fail<ChangeId>(
                 DiagnosticCodes.ChangeIdInvalid,
                 $"Change identifier '{raw ?? "<null>"}' must match 'CHG-YYYY-NNNN'.");
         }
 
-        return OperationResult<ChangeId>.Ok(new ChangeId(raw));
+        return OperationResult.Ok<ChangeId>(new ChangeId(raw));
     }
 
     public override string ToString() => Value ?? string.Empty;

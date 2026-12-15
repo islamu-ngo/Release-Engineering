@@ -3,7 +3,7 @@ using Release.Application.Ports;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Differs.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Differs;
 
@@ -24,7 +24,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
     {
         if (origin != ComparisonOrigin.InitialRelease && baseCommitOid is null)
         {
-            return OperationResult<ContractDiffDocument>.Fail(
+            return OperationResult.Fail<ContractDiffDocument>(
                 DiagnosticCodes.ReleaseBaselineMissing,
                 "Base commit OID is required unless --initial-release is explicitly enabled.");
         }
@@ -35,7 +35,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
             OperationResult commit = await reader.RequireCommitAsync(repositoryRoot, endpoint, cancellationToken);
             if (!commit.IsSuccess)
             {
-                return OperationResult<ContractDiffDocument>.FailFrom(commit);
+                return OperationResult.FailFrom<ContractDiffDocument>(commit);
             }
         }
 
@@ -48,7 +48,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
         {
             if (!_differsByKind.TryGetValue(differConfig.Kind, out IContractDiffer? differ))
             {
-                return OperationResult<ContractDiffDocument>.Fail(
+                return OperationResult.Fail<ContractDiffDocument>(
                     DiagnosticCodes.ConfigDifferInvalid,
                     $"Configured contract differ '{differConfig.Kind}' is not registered.");
             }
@@ -56,7 +56,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
             var targets = await CountTargetsAsync(repositoryRoot, differConfig, endpoints, cancellationToken);
             if (!targets.IsSuccess)
             {
-                return OperationResult<ContractDiffDocument>.FailFrom(targets);
+                return OperationResult.FailFrom<ContractDiffDocument>(targets);
             }
 
             string family = differConfig.Kind switch
@@ -83,7 +83,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
             OperationResult<IReadOnlyList<ContractDiffEntry>> diffResult = await differ.DiffAsync(request, cancellationToken);
             if (!diffResult.IsSuccess)
             {
-                return OperationResult<ContractDiffDocument>.FailFrom(diffResult);
+                return OperationResult.FailFrom<ContractDiffDocument>(diffResult);
             }
 
             coverage[family] = new ComparisonCoverage(family, "compared", targets.Value);
@@ -91,7 +91,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
         }
 
         IReadOnlyList<ContractDiffEntry> sorted = ContractDiffVocabulary.SortDeterministically(allEntries);
-        return OperationResult<ContractDiffDocument>.Ok(new ContractDiffDocument(
+        return OperationResult.Ok<ContractDiffDocument>(new ContractDiffDocument(
             SchemaVersion: 1,
             BaselineStatus: origin switch
             {
@@ -122,7 +122,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
                     var exists = await reader.FileExistsAtCommitAsync(repositoryRoot, endpoint, selection, cancellationToken);
                     if (!exists.IsSuccess)
                     {
-                        return OperationResult<int>.FailFrom(exists);
+                        return OperationResult.FailFrom<int>(exists);
                     }
 
                     if (exists.Value)
@@ -136,7 +136,7 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
                 var files = await reader.ListTreeFilesAsync(repositoryRoot, endpoint, selection.Value, cancellationToken);
                 if (!files.IsSuccess)
                 {
-                    return OperationResult<int>.FailFrom(files);
+                    return OperationResult.FailFrom<int>(files);
                 }
 
                 selected.UnionWith(SelectTargets(plan.Kind, selection, files.Value!));
@@ -144,15 +144,15 @@ internal sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs,
 
             if (selected.Count == 0)
             {
-                return OperationResult<int>.Fail("contract_target_missing", $"No {plan.Kind} targets at '{selection.Value}' in the selected commits.");
+                return OperationResult.Fail<int>("contract_target_missing", $"No {plan.Kind} targets at '{selection.Value}' in the selected commits.");
             }
 
             targets.UnionWith(selected);
         }
 
         return targets.Count == 0
-            ? OperationResult<int>.Fail("contract_target_missing", $"No targets configured for {plan.Kind}.")
-            : OperationResult<int>.Ok(targets.Count);
+            ? OperationResult.Fail<int>("contract_target_missing", $"No targets configured for {plan.Kind}.")
+            : OperationResult.Ok<int>(targets.Count);
     }
 
     private static IEnumerable<string> SelectTargets(string kind, SafeRelativePath root, IReadOnlyList<SafeRelativePath> files) =>

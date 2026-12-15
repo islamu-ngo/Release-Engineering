@@ -2,7 +2,7 @@ using Release.Application.Inputs;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Differs;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
 using TUnit.Assertions;
@@ -109,7 +109,7 @@ public sealed class OasDiffContractDifferTests
         OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(request);
 
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.ExitCode).IsEqualTo((int)ExitCodeCategory.Rejected);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.OasDiffSpecParseFailed);
         await Assert.That(result.Value).IsNull();
     }

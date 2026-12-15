@@ -1,6 +1,6 @@
 using System.CommandLine;
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
 
@@ -38,36 +38,21 @@ internal sealed class SealArtifactsCommand(CommandContextLoader contextLoader, I
                 return _contextLoader.EmitFailure(ctx);
             }
 
-            OperationResult<SemVerVersion> version = SemVerVersion.Parse(parseResult.GetValue(versionOption));
-            OperationResult<SemVerVersion> tagVersion = SemVerVersion.ParseTag(parseResult.GetValue(tagOption));
-            OperationResult<GitOid> commit = GitOid.Parse(parseResult.GetValue(commitOption));
-            if (!version.IsSuccess)
+            var parsed = ReleaseIdentity.Parse(
+                version: parseResult.GetValue(versionOption),
+                tag: parseResult.GetValue(tagOption),
+                commit: parseResult.GetValue(commitOption));
+            if (!parsed.IsSuccess)
             {
-                return _contextLoader.EmitFailure(version);
+                return _contextLoader.EmitFailure(parsed);
             }
 
-            if (!tagVersion.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(tagVersion);
-            }
-
-            if (!string.Equals(version.Value.Value, tagVersion.Value.Value, StringComparison.Ordinal))
-            {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    DiagnosticCodes.ArtifactDigestMismatch,
-                    $"--version '{version.Value.Value}' does not match --tag '{tagVersion.Value.TagName}'."));
-            }
-
-            if (!commit.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(commit);
-            }
-
+            ReleaseIdentity identity = parsed.Value!;
             ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
             OperationResult<SealedReleaseOutcome> outcome = await sealer.SealAsync(
                 parseResult.GetValue(dirOption)!,
-                version.Value,
-                commit.Value,
+                version: identity.Version,
+                commitOid: identity.Commit,
                 outputDirectory: parseResult.GetValue(outputDirOption)!,
                 preparedDirectory: parseResult.GetValue(preparedOption),
                 cancellationToken: cancellationToken);

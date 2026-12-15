@@ -24,7 +24,7 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
 
         if (!binaryResult.IsSuccess)
         {
-            return OperationResult<string>.FailFrom(binaryResult);
+            return OperationResult.FailFrom<string>(binaryResult);
         }
 
         string tempDir = Path.Combine(Path.GetTempPath(), $"islamu-cliff-{Guid.NewGuid():N}");
@@ -40,7 +40,7 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
             OperationResult projection = ContentSafetyScanner.CheckPublicJson(contextBytes, embargoKeywords);
             if (!projection.IsSuccess)
             {
-                return OperationResult<string>.FailFrom(projection);
+                return OperationResult.FailFrom<string>(projection);
             }
 
             await File.WriteAllBytesAsync(contextPath, contextBytes, cancellationToken);
@@ -61,12 +61,12 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
             OperationResult<ProcessExecutionResult> execResult = await _processRunner.RunAsync(request, cancellationToken);
             if (!execResult.IsSuccess)
             {
-                return OperationResult<string>.FailFrom(execResult);
+                return OperationResult.FailFrom<string>(execResult);
             }
 
             if (execResult.Value!.ExitCode != 0 || !File.Exists(outputPath))
             {
-                return OperationResult<string>.Fail(
+                return OperationResult.Fail<string>(
                     DiagnosticCodes.CliffExecutionFailed,
                     $"git-cliff failed with exit code {execResult.Value.ExitCode}.");
             }
@@ -77,17 +77,17 @@ internal sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessR
             OperationResult rendered = ContentSafetyScanner.CheckContent(markdown, embargoKeywords, "rendered notes");
             if (!rendered.IsSuccess)
             {
-                return OperationResult<string>.FailFrom(rendered);
+                return OperationResult.FailFrom<string>(rendered);
             }
 
             if (ContentSafetyScanner.ContainsEmail(markdown))
             {
-                return OperationResult<string>.Fail(
+                return OperationResult.Fail<string>(
                     DiagnosticCodes.CliffOutputEmailLeaked,
                     "Rendered release notes contained an email address after sanitization; output blocked.");
             }
 
-            return OperationResult<string>.Ok(markdown);
+            return OperationResult.Ok<string>(markdown);
         }
         finally
         {

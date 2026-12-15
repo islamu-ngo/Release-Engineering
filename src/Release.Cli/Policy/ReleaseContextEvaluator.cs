@@ -2,7 +2,7 @@ using System.Globalization;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration.Models;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Policy;
 
@@ -31,7 +31,7 @@ internal sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Relea
             OperationResult bumpCheck = ValidateVersionProgression(previous, manifest.Version, hasBreaking, hasFeatures);
             if (!bumpCheck.IsSuccess)
             {
-                return OperationResult<ReleaseContextDocument>.FailFrom(bumpCheck);
+                return OperationResult.FailFrom<ReleaseContextDocument>(bumpCheck);
             }
         }
 
@@ -40,7 +40,7 @@ internal sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Relea
             OperationResult impactCheck = ValidateRequiredBreakingImpacts(manifest);
             if (!impactCheck.IsSuccess)
             {
-                return OperationResult<ReleaseContextDocument>.FailFrom(impactCheck);
+                return OperationResult.FailFrom<ReleaseContextDocument>(impactCheck);
             }
         }
 
@@ -50,7 +50,7 @@ internal sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Relea
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        return OperationResult<ReleaseContextDocument>.Ok(new ReleaseContextDocument(
+        return OperationResult.Ok<ReleaseContextDocument>(new ReleaseContextDocument(
             SchemaVersion: 1,
             RepositorySlug: _releaseConfig.Repository.Slug,
             RepositoryDisplayName: _releaseConfig.Repository.DisplayName,

@@ -1,13 +1,13 @@
 using System.Text.RegularExpressions;
-using Release.Cli.Abstractions;
+using Release.Core.Diagnostics;
 
-namespace Release.Cli.Primitives;
+namespace Release.Core.Values;
 
-internal readonly partial record struct OpenSshNamespace
+public readonly partial record struct OpenSshNamespace
 {
     private const int RegexTimeoutMs = 100;
 
-    public OpenSshNamespace(string value)
+    internal OpenSshNamespace(string value)
     {
         Value = value;
     }
@@ -18,12 +18,12 @@ internal readonly partial record struct OpenSshNamespace
     {
         if (string.IsNullOrEmpty(raw) || !NamespaceRegex().IsMatch(raw))
         {
-            return OperationResult<OpenSshNamespace>.Fail(
+            return OperationResult.Fail<OpenSshNamespace>(
                 "config_namespace_invalid",
                 $"OpenSSH checksum namespace '{raw ?? "<null>"}' must match 'islamu.<repo-slug>.release-checksums' with lowercase ASCII characters and no trailing newline.");
         }
 
-        return OperationResult<OpenSshNamespace>.Ok(new OpenSshNamespace(raw));
+        return OperationResult.Ok<OpenSshNamespace>(new OpenSshNamespace(raw));
     }
 
     public override string ToString() => Value ?? string.Empty;

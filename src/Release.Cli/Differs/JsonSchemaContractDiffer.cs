@@ -2,7 +2,7 @@ using System.Text.Json;
 using Release.Application.Inputs;
 using Release.Application.Ports;
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Differs;
 
@@ -18,7 +18,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
     {
         if (request.BaseCommitOid is null)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         string? prefix = request.DifferConfig.Root?.Value;
@@ -26,12 +26,12 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
         OperationResult<IReadOnlyList<SafeRelativePath>> headFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.HeadCommitOid, prefix, request.DifferConfig.Paths, cancellationToken);
         if (!baseFiles.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(baseFiles);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseFiles);
         }
 
         if (!headFiles.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(headFiles);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headFiles);
         }
 
         HashSet<string> baseSet = baseFiles.Value!.Select(p => p.Value).ToHashSet(StringComparer.Ordinal);
@@ -52,16 +52,16 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
         foreach (string added in headSet.Where(p => !baseSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
         {
             var schema = await _gitObjectReader.ReadBlobTextAsync(
-                request.RepositoryRoot, request.HeadCommitOid, new SafeRelativePath(added), cancellationToken);
+                request.RepositoryRoot, request.HeadCommitOid, SafeRelativePath.Parse(added).Value, cancellationToken);
             if (!schema.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(schema);
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(schema);
             }
 
             var validation = DiffSchemaDocuments(added, baseJson: null, schema.Value!, findings);
             if (!validation.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(validation);
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(validation);
             }
 
             findings.Add(ContractDiffWireFormat.CreateEntry(
@@ -75,27 +75,27 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
 
         foreach (string shared in baseSet.Where(headSet.Contains).OrderBy(p => p, StringComparer.Ordinal))
         {
-            SafeRelativePath relPath = new(shared);
+            SafeRelativePath relPath = SafeRelativePath.Parse(shared).Value;
             OperationResult<string> baseText = await _gitObjectReader.ReadBlobTextAsync(request.RepositoryRoot, request.BaseCommitOid.Value, relPath, cancellationToken);
             OperationResult<string> headText = await _gitObjectReader.ReadBlobTextAsync(request.RepositoryRoot, request.HeadCommitOid, relPath, cancellationToken);
             if (!baseText.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(baseText);
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseText);
             }
 
             if (!headText.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(headText);
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headText);
             }
 
             OperationResult diffResult = DiffSchemaDocuments(shared, baseText.Value!, headText.Value!, findings);
             if (!diffResult.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(diffResult);
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(diffResult);
             }
         }
 
-        return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok(findings);
+        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
     }
 
     private async Task<OperationResult<IReadOnlyList<SafeRelativePath>>> ListSchemaFilesAsync(
@@ -113,7 +113,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
                 OperationResult<bool> exists = await _gitObjectReader.FileExistsAtCommitAsync(repoRoot, oid, path, cancellationToken);
                 if (!exists.IsSuccess)
                 {
-                    return OperationResult<IReadOnlyList<SafeRelativePath>>.FailFrom(exists);
+                    return OperationResult.FailFrom<IReadOnlyList<SafeRelativePath>>(exists);
                 }
 
                 if (exists.Value)
@@ -122,7 +122,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
                 }
             }
 
-            return OperationResult<IReadOnlyList<SafeRelativePath>>.Ok(present);
+            return OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(present);
         }
 
         OperationResult<IReadOnlyList<SafeRelativePath>> listed = await _gitObjectReader.ListTreeFilesAsync(repoRoot, oid, rootPrefix, cancellationToken);
@@ -131,7 +131,7 @@ internal sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader)
             return listed;
         }
 
-        return OperationResult<IReadOnlyList<SafeRelativePath>>.Ok(
+        return OperationResult.Ok<IReadOnlyList<SafeRelativePath>>(
             listed.Value!.Where(p => p.Value.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList());
     }
 

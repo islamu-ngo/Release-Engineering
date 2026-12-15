@@ -45,26 +45,26 @@ internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
     {
         if (yamlContent.Length > _maximumPolicyBytes)
         {
-            return OperationResult<ReleasePolicy>.Fail(DiagnosticCodes.ConfigTooLarge, $"Policy '{sourceName}' exceeds size ceiling.");
+            return OperationResult.Fail<ReleasePolicy>(DiagnosticCodes.ConfigTooLarge, $"Policy '{sourceName}' exceeds size ceiling.");
         }
 
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(yamlContent, sourceName);
         if (!parsed.IsSuccess)
         {
-            return OperationResult<ReleasePolicy>.FailFrom(parsed);
+            return OperationResult.FailFrom<ReleasePolicy>(parsed);
         }
 
         StrictYamlMapping root = parsed.Value!;
         OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(root, "policy", PolicyKeys);
         if (!keyCheck.IsSuccess)
         {
-            return OperationResult<ReleasePolicy>.FailFrom(keyCheck);
+            return OperationResult.FailFrom<ReleasePolicy>(keyCheck);
         }
 
         OperationResult<int> schema = StrictYamlParser.GetRequiredInt(root, "schemaVersion", "policy");
         if (!schema.IsSuccess || schema.Value != 1)
         {
-            return OperationResult<ReleasePolicy>.Fail(DiagnosticCodes.ConfigSchemaUnsupported, $"Policy '{sourceName}' requires schemaVersion 1.");
+            return OperationResult.Fail<ReleasePolicy>(DiagnosticCodes.ConfigSchemaUnsupported, $"Policy '{sourceName}' requires schemaVersion 1.");
         }
 
         OperationResult<int?> maxBytes = StrictYamlParser.GetOptionalInt(root, "maximumCommitMessageBytes", "policy");
@@ -78,25 +78,25 @@ internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
         OperationResult<IReadOnlyList<string>> requiredImpacts = StrictYamlParser.GetStringList(root, "requiredBreakingImpacts", "policy", required: false);
 
         OperationResult? firstFailure = FirstFailed(
-            maxBytes.ToNonGeneric(),
-            visibleTypes.ToNonGeneric(),
-            internalTypes.ToNonGeneric(),
-            breakingSignals.ToNonGeneric(),
-            skipTrailer.ToNonGeneric(),
-            skipValue.ToNonGeneric(),
-            skipReasonTrailer.ToNonGeneric(),
-            embargoKeywords.ToNonGeneric(),
-            requiredImpacts.ToNonGeneric());
+            maxBytes,
+            visibleTypes,
+            internalTypes,
+            breakingSignals,
+            skipTrailer,
+            skipValue,
+            skipReasonTrailer,
+            embargoKeywords,
+            requiredImpacts);
 
         if (firstFailure is not null)
         {
-            return OperationResult<ReleasePolicy>.FailFrom(firstFailure);
+            return OperationResult.FailFrom<ReleasePolicy>(firstFailure);
         }
 
         OperationResult typeCheck = ValidateDisjointIdentifiers(visibleTypes.Value!, internalTypes.Value!, "commit type", DiagnosticCodes.PolicyInvalid);
         if (!typeCheck.IsSuccess)
         {
-            return OperationResult<ReleasePolicy>.FailFrom(typeCheck);
+            return OperationResult.FailFrom<ReleasePolicy>(typeCheck);
         }
 
         string[] trailers = [skipTrailer.Value!, skipReasonTrailer.Value!, "Change-Id"];
@@ -104,21 +104,21 @@ internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
             || trailers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != trailers.Length
             || !CommitVocabulary.TrailerPattern().IsMatch(skipValue.Value!))
         {
-            return OperationResult<ReleasePolicy>.Fail(
+            return OperationResult.Fail<ReleasePolicy>(
                 DiagnosticCodes.PolicyInvalid, "Use distinct trailer keys and a nonempty skip token made of letters, digits or hyphens.");
         }
 
         int effectiveMaxBytes = maxBytes.Value ?? DefaultMaxCommitBytes;
         if (effectiveMaxBytes < 256)
         {
-            return OperationResult<ReleasePolicy>.Fail(DiagnosticCodes.PolicyInvalid, "maximumCommitMessageBytes must be at least 256.");
+            return OperationResult.Fail<ReleasePolicy>(DiagnosticCodes.PolicyInvalid, "maximumCommitMessageBytes must be at least 256.");
         }
 
         IReadOnlyList<string> effectiveEmbargo = embargoKeywords.Value!.Count > 0
             ? embargoKeywords.Value
             : DefaultEmbargoKeywords;
 
-        return OperationResult<ReleasePolicy>.Ok(new ReleasePolicy(
+        return OperationResult.Ok<ReleasePolicy>(new ReleasePolicy(
             schema.Value,
             effectiveMaxBytes,
             visibleTypes.Value!,
@@ -135,47 +135,47 @@ internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
     {
         if (yamlContent.Length > _maximumPolicyBytes)
         {
-            return OperationResult<ScopeRegistry>.Fail(DiagnosticCodes.ConfigTooLarge, $"Scope registry '{sourceName}' exceeds size ceiling.");
+            return OperationResult.Fail<ScopeRegistry>(DiagnosticCodes.ConfigTooLarge, $"Scope registry '{sourceName}' exceeds size ceiling.");
         }
 
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(yamlContent, sourceName);
         if (!parsed.IsSuccess)
         {
-            return OperationResult<ScopeRegistry>.FailFrom(parsed);
+            return OperationResult.FailFrom<ScopeRegistry>(parsed);
         }
 
         StrictYamlMapping root = parsed.Value!;
         OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(root, "scopeRegistry", ScopeRegistryKeys);
         if (!keyCheck.IsSuccess)
         {
-            return OperationResult<ScopeRegistry>.FailFrom(keyCheck);
+            return OperationResult.FailFrom<ScopeRegistry>(keyCheck);
         }
 
         OperationResult<int> schema = StrictYamlParser.GetRequiredInt(root, "schemaVersion", "scopeRegistry");
         if (!schema.IsSuccess || schema.Value != 1)
         {
-            return OperationResult<ScopeRegistry>.Fail(DiagnosticCodes.ConfigSchemaUnsupported, $"Scope registry '{sourceName}' requires schemaVersion 1.");
+            return OperationResult.Fail<ScopeRegistry>(DiagnosticCodes.ConfigSchemaUnsupported, $"Scope registry '{sourceName}' requires schemaVersion 1.");
         }
 
         OperationResult<IReadOnlyList<string>> publicScopes = StrictYamlParser.GetStringList(root, "publicScopes", "scopeRegistry", required: true);
         OperationResult<IReadOnlyList<string>> engineeringScopes = StrictYamlParser.GetStringList(root, "engineeringScopes", "scopeRegistry", required: true);
         if (!publicScopes.IsSuccess)
         {
-            return OperationResult<ScopeRegistry>.FailFrom(publicScopes);
+            return OperationResult.FailFrom<ScopeRegistry>(publicScopes);
         }
 
         if (!engineeringScopes.IsSuccess)
         {
-            return OperationResult<ScopeRegistry>.FailFrom(engineeringScopes);
+            return OperationResult.FailFrom<ScopeRegistry>(engineeringScopes);
         }
 
         OperationResult disjoint = ValidateDisjointIdentifiers(publicScopes.Value!, engineeringScopes.Value!, "scope", DiagnosticCodes.ScopeOverlap);
         if (!disjoint.IsSuccess)
         {
-            return OperationResult<ScopeRegistry>.FailFrom(disjoint);
+            return OperationResult.FailFrom<ScopeRegistry>(disjoint);
         }
 
-        return OperationResult<ScopeRegistry>.Ok(new ScopeRegistry(schema.Value, publicScopes.Value!, engineeringScopes.Value!));
+        return OperationResult.Ok<ScopeRegistry>(new ScopeRegistry(schema.Value, publicScopes.Value!, engineeringScopes.Value!));
     }
 
     private OperationResult<T> ReadBoundedFile<T>(string path, Func<string, string, OperationResult<T>> parser)
@@ -183,17 +183,17 @@ internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
         string fullPath = Path.GetFullPath(path);
         if (!File.Exists(fullPath))
         {
-            return OperationResult<T>.Fail(DiagnosticCodes.ConfigNotFound, $"Policy file not found at '{fullPath}'.", ExitCodeCategory.NotConfigured);
+            return OperationResult.Fail<T>(DiagnosticCodes.ConfigNotFound, $"Policy file not found at '{fullPath}'.", FailureKind.NotConfigured);
         }
 
         if (PathSafety.IsSymlinkOrReparsePoint(fullPath))
         {
-            return OperationResult<T>.Fail(DiagnosticCodes.PathSymlinkRejected, $"Policy file '{fullPath}' must not be a symlink.");
+            return OperationResult.Fail<T>(DiagnosticCodes.PathSymlinkRejected, $"Policy file '{fullPath}' must not be a symlink.");
         }
 
         if (new FileInfo(fullPath).Length > _maximumPolicyBytes)
         {
-            return OperationResult<T>.Fail(DiagnosticCodes.ConfigTooLarge, $"Policy file '{fullPath}' exceeds size ceiling.");
+            return OperationResult.Fail<T>(DiagnosticCodes.ConfigTooLarge, $"Policy file '{fullPath}' exceeds size ceiling.");
         }
 
         return parser(File.ReadAllText(fullPath), fullPath);
@@ -204,28 +204,28 @@ internal sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
         OperationResult<StrictYamlMapping> section = StrictYamlParser.GetRequiredMapping(root, "requiredBreakingSignals", "policy");
         if (!section.IsSuccess)
         {
-            return OperationResult<BreakingSignalsPolicy>.FailFrom(section);
+            return OperationResult.FailFrom<BreakingSignalsPolicy>(section);
         }
 
         OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(section.Value!, "requiredBreakingSignals", BreakingSignalKeys);
         if (!keyCheck.IsSuccess)
         {
-            return OperationResult<BreakingSignalsPolicy>.FailFrom(keyCheck);
+            return OperationResult.FailFrom<BreakingSignalsPolicy>(keyCheck);
         }
 
         OperationResult<bool> bang = StrictYamlParser.GetRequiredBool(section.Value!, "bang", "requiredBreakingSignals");
         OperationResult<string> footer = StrictYamlParser.GetRequiredString(section.Value!, "footer", "requiredBreakingSignals");
         if (!bang.IsSuccess)
         {
-            return OperationResult<BreakingSignalsPolicy>.FailFrom(bang);
+            return OperationResult.FailFrom<BreakingSignalsPolicy>(bang);
         }
 
         if (!footer.IsSuccess)
         {
-            return OperationResult<BreakingSignalsPolicy>.FailFrom(footer);
+            return OperationResult.FailFrom<BreakingSignalsPolicy>(footer);
         }
 
-        return OperationResult<BreakingSignalsPolicy>.Ok(new BreakingSignalsPolicy(bang.Value, footer.Value!));
+        return OperationResult.Ok<BreakingSignalsPolicy>(new BreakingSignalsPolicy(bang.Value, footer.Value!));
     }
 
     private static OperationResult ValidateDisjointIdentifiers(

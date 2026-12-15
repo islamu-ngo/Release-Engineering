@@ -1,14 +1,14 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Release.Cli.Abstractions;
+using Release.Core.Diagnostics;
 
-namespace Release.Cli.Primitives;
+namespace Release.Core.Values;
 
-internal readonly partial record struct SemVerVersion : IComparable<SemVerVersion>
+public readonly partial record struct SemVerVersion : IComparable<SemVerVersion>
 {
     private const int RegexTimeoutMs = 100;
 
-    public SemVerVersion(int major, int minor, int patch, string? preRelease, string? buildMetadata, string value)
+    private SemVerVersion(int major, int minor, int patch, string? preRelease, string? buildMetadata, string value)
     {
         Major = major;
         Minor = minor;
@@ -45,44 +45,44 @@ internal readonly partial record struct SemVerVersion : IComparable<SemVerVersio
     {
         if (string.IsNullOrEmpty(raw))
         {
-            return OperationResult<SemVerVersion>.Fail("semver_invalid", "Version must be a non-empty SemVer 2.0 string.");
+            return OperationResult.Fail<SemVerVersion>("semver_invalid", "Version must be a non-empty SemVer 2.0 string.");
         }
 
         Match match = SemVerRegex().Match(raw);
         if (!match.Success)
         {
-            return OperationResult<SemVerVersion>.Fail("semver_invalid", $"Value '{raw}' is not a valid SemVer 2.0 version.");
+            return OperationResult.Fail<SemVerVersion>("semver_invalid", $"Value '{raw}' is not a valid SemVer 2.0 version.");
         }
 
         if (!int.TryParse(match.Groups["major"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int major)
             || !int.TryParse(match.Groups["minor"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int minor)
             || !int.TryParse(match.Groups["patch"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int patch))
         {
-            return OperationResult<SemVerVersion>.Fail("semver_invalid", $"Version numeric components overflow 32-bit integer bounds: '{raw}'.");
+            return OperationResult.Fail<SemVerVersion>("semver_invalid", $"Version numeric components overflow 32-bit integer bounds: '{raw}'.");
         }
 
         string? preRelease = match.Groups["prerelease"].Success ? match.Groups["prerelease"].Value : null;
         string? build = match.Groups["build"].Success ? match.Groups["build"].Value : null;
 
-        return OperationResult<SemVerVersion>.Ok(new SemVerVersion(major, minor, patch, preRelease, build, raw));
+        return OperationResult.Ok<SemVerVersion>(new SemVerVersion(major, minor, patch, preRelease, build, raw));
     }
 
     public static OperationResult<SemVerVersion> ParseTag(string? raw, string prefix = "v")
     {
         if (string.IsNullOrEmpty(raw) || string.IsNullOrEmpty(prefix))
         {
-            return OperationResult<SemVerVersion>.Fail("tag_invalid", "Release tag and prefix must be non-empty.");
+            return OperationResult.Fail<SemVerVersion>("tag_invalid", "Release tag and prefix must be non-empty.");
         }
 
         if (!raw.StartsWith(prefix, StringComparison.Ordinal))
         {
-            return OperationResult<SemVerVersion>.Fail("tag_invalid", $"Release tag '{raw}' must start with '{prefix}'.");
+            return OperationResult.Fail<SemVerVersion>("tag_invalid", $"Release tag '{raw}' must start with '{prefix}'.");
         }
 
         OperationResult<SemVerVersion> parsed = Parse(raw[prefix.Length..]);
         if (!parsed.IsSuccess)
         {
-            return OperationResult<SemVerVersion>.Fail("tag_invalid", $"Release tag '{raw}' is not a valid SemVer tag: {parsed.Message}");
+            return OperationResult.Fail<SemVerVersion>("tag_invalid", $"Release tag '{raw}' is not a valid SemVer tag: {parsed.Message}");
         }
 
         return parsed;
@@ -153,12 +153,12 @@ internal readonly partial record struct SemVerVersion : IComparable<SemVerVersio
                 continue;
             }
 
-            bool lNumeric = ulong.TryParse(l, NumberStyles.None, CultureInfo.InvariantCulture, out ulong lNum);
-            bool rNumeric = ulong.TryParse(r, NumberStyles.None, CultureInfo.InvariantCulture, out ulong rNum);
+            bool lNumeric = l.All(char.IsAsciiDigit);
+            bool rNumeric = r.All(char.IsAsciiDigit);
 
             if (lNumeric && rNumeric)
             {
-                return lNum.CompareTo(rNum);
+                return l.Length == r.Length ? string.CompareOrdinal(l, r) : l.Length.CompareTo(r.Length);
             }
 
             if (lNumeric)

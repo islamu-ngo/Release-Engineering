@@ -41,7 +41,7 @@ internal sealed class VerifyReleaseTagCommand(
             string? signersOverride = parseResult.GetValue(allowedSignersOption);
             OperationResult<string> signersPath = string.IsNullOrWhiteSpace(signersOverride)
                 ? PathSafety.ResolveContainedPath(ctx.Value!.RepositoryRoot, ctx.Value.Config.Trust.AllowedSignersPath)
-                : OperationResult<string>.Ok(Path.GetFullPath(signersOverride));
+                : OperationResult.Ok<string>(Path.GetFullPath(signersOverride));
             if (!signersPath.IsSuccess)
             {
                 return _contextLoader.EmitFailure(signersPath);

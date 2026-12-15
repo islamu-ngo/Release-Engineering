@@ -1,7 +1,7 @@
 using Release.Application.Inputs;
 using Release.Application.Ports;
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Differs;
 
@@ -17,7 +17,7 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
     {
         if (request.BaseCommitOid is null || request.DifferConfig.Root is null)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
         string storeRoot = request.DifferConfig.Root.Value.Value;
@@ -25,12 +25,12 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
         OperationResult<IReadOnlyList<SafeRelativePath>> headFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.HeadCommitOid, storeRoot, cancellationToken);
         if (!baseFiles.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(baseFiles);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseFiles);
         }
 
         if (!headFiles.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(headFiles);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headFiles);
         }
 
         List<ContractDiffEntry> findings = [];
@@ -48,10 +48,10 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
 
         if (!curationCheck.IsSuccess)
         {
-            return OperationResult<IReadOnlyList<ContractDiffEntry>>.FailFrom(curationCheck);
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(curationCheck);
         }
 
-        return OperationResult<IReadOnlyList<ContractDiffEntry>>.Ok(findings);
+        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
     }
 
     private static void CompareCatalogEntries(
@@ -109,17 +109,17 @@ internal sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRe
 
         foreach (string shared in baseCuration.Where(headCuration.Contains).OrderBy(p => p, StringComparer.Ordinal))
         {
-            SafeRelativePath rel = new(shared);
+            SafeRelativePath rel = SafeRelativePath.Parse(shared).Value;
             OperationResult<string> baseText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, baseOid, rel, cancellationToken);
             OperationResult<string> headText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, headOid, rel, cancellationToken);
             if (!baseText.IsSuccess)
             {
-                return baseText.ToNonGeneric();
+                return baseText;
             }
 
             if (!headText.IsSuccess)
             {
-                return headText.ToNonGeneric();
+                return headText;
             }
 
             if (!string.Equals(baseText.Value, headText.Value, StringComparison.Ordinal))

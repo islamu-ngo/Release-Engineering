@@ -22,7 +22,7 @@ internal sealed class StagedDirectory : IDisposable
         if (string.IsNullOrWhiteSpace(destination))
         {
             return OperationResult.Fail(DiagnosticCodes.ConfigPathInvalid,
-                "Provide a fresh --output-dir.", ExitCodeCategory.Usage);
+                "Provide a fresh --output-dir.", FailureKind.Usage);
         }
 
         try

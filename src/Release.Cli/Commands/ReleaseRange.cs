@@ -1,6 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Trust;
 
 namespace Release.Cli.Commands;
@@ -16,7 +16,7 @@ internal sealed record ReleaseRange(ReleaseManifestInput Manifest, GitOid Head, 
         OperationResult<GitOid> head = await git.ResolveCommitOidAsync(repositoryRoot, "HEAD", cancellationToken);
         if (!head.IsSuccess)
         {
-            return OperationResult<ReleaseRange>.FailFrom(head);
+            return OperationResult.FailFrom<ReleaseRange>(head);
         }
 
         if (manifest.PreviousPublishedTag is { } previous)
@@ -25,12 +25,12 @@ internal sealed record ReleaseRange(ReleaseManifestInput Manifest, GitOid Head, 
                 repositoryRoot, previous.TagName, cancellationToken);
             if (!target.IsSuccess)
             {
-                return OperationResult<ReleaseRange>.FailFrom(target);
+                return OperationResult.FailFrom<ReleaseRange>(target);
             }
 
             if (manifest.BaseCommitOid is { } declared && declared != target.Value)
             {
-                return OperationResult<ReleaseRange>.Fail(
+                return OperationResult.Fail<ReleaseRange>(
                     DiagnosticCodes.TagTargetMismatch,
                     $"baseCommitOid '{declared}' does not match '{previous.TagName}' target '{target.Value}'.");
             }
@@ -42,7 +42,7 @@ internal sealed record ReleaseRange(ReleaseManifestInput Manifest, GitOid Head, 
         OperationResult<IReadOnlyList<GitCommitRecord>> commits = await git.ReadCommitRangeAsync(
             repositoryRoot, $"{manifest.BaseCommitOid!.Value}..{head.Value}", cancellationToken);
         return commits.IsSuccess
-            ? OperationResult<ReleaseRange>.Ok(new ReleaseRange(manifest, head.Value, commits.Value!))
-            : OperationResult<ReleaseRange>.FailFrom(commits);
+            ? OperationResult.Ok<ReleaseRange>(new ReleaseRange(manifest, head.Value, commits.Value!))
+            : OperationResult.FailFrom<ReleaseRange>(commits);
     }
 }

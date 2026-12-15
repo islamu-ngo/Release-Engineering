@@ -2,7 +2,7 @@ using System.Globalization;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Policy.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Yaml;
 
 namespace Release.Cli.Policy;
@@ -29,15 +29,15 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
         if (!File.Exists(releaseYamlPath))
         {
-            return OperationResult<ReleaseManifestInput>.Fail(
+            return OperationResult.Fail<ReleaseManifestInput>(
                 DiagnosticCodes.ConfigNotFound,
                 $"Release manifest not found at '{releaseYamlPath}'.",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         if (PathSafety.IsSymlinkOrReparsePoint(releaseYamlPath))
         {
-            return OperationResult<ReleaseManifestInput>.Fail(DiagnosticCodes.PathSymlinkRejected, $"'{releaseYamlPath}' must not be a symlink.");
+            return OperationResult.Fail<ReleaseManifestInput>(DiagnosticCodes.PathSymlinkRejected, $"'{releaseYamlPath}' must not be a symlink.");
         }
 
         string summary = string.Empty;
@@ -45,7 +45,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         {
             if (PathSafety.IsSymlinkOrReparsePoint(summaryPath))
             {
-                return OperationResult<ReleaseManifestInput>.Fail(DiagnosticCodes.PathSymlinkRejected, $"'{summaryPath}' must not be a symlink.");
+                return OperationResult.Fail<ReleaseManifestInput>(DiagnosticCodes.PathSymlinkRejected, $"'{summaryPath}' must not be a symlink.");
             }
 
             summary = File.ReadAllText(summaryPath).Trim();
@@ -54,7 +54,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult<IReadOnlyList<ChangeFragment>> fragments = LoadFragments(Path.Combine(fullDir, "changes"));
         if (!fragments.IsSuccess)
         {
-            return OperationResult<ReleaseManifestInput>.FailFrom(fragments);
+            return OperationResult.FailFrom<ReleaseManifestInput>(fragments);
         }
 
         return Validate(File.ReadAllText(releaseYamlPath), summary, fragments.Value!);
@@ -68,20 +68,20 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(releaseYamlContent, "release.yaml");
         if (!parsed.IsSuccess)
         {
-            return OperationResult<ReleaseManifestInput>.FailFrom(parsed);
+            return OperationResult.FailFrom<ReleaseManifestInput>(parsed);
         }
 
         StrictYamlMapping root = parsed.Value!;
         OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(root, "release", ReleaseManifestKeys);
         if (!keyCheck.IsSuccess)
         {
-            return OperationResult<ReleaseManifestInput>.FailFrom(keyCheck);
+            return OperationResult.FailFrom<ReleaseManifestInput>(keyCheck);
         }
 
         OperationResult<int> schema = StrictYamlParser.GetRequiredInt(root, "schemaVersion", "release");
         if (!schema.IsSuccess || schema.Value != 1)
         {
-            return OperationResult<ReleaseManifestInput>.Fail(DiagnosticCodes.ConfigSchemaUnsupported, "release.yaml requires schemaVersion 1.");
+            return OperationResult.Fail<ReleaseManifestInput>(DiagnosticCodes.ConfigSchemaUnsupported, "release.yaml requires schemaVersion 1.");
         }
 
         OperationResult<SemVerVersion> version = ParseVersionField(root);
@@ -90,23 +90,23 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult<GitOid?> baseCommit = ParseOptionalBaseCommit(root);
         OperationResult<IReadOnlyList<ChangeImpactEntry>> impacts = ChangeIdPolicy.ParseImpacts(root, "release");
 
-        OperationResult? firstFailure = new[]
+        OperationResult? firstFailure = new OperationResult[]
         {
-            version.ToNonGeneric(),
-            releaseDate.ToNonGeneric(),
-            previousTag.ToNonGeneric(),
-            baseCommit.ToNonGeneric(),
-            impacts.ToNonGeneric(),
+            version,
+            releaseDate,
+            previousTag,
+            baseCommit,
+            impacts,
         }.FirstOrDefault(r => !r.IsSuccess);
 
         if (firstFailure is not null)
         {
-            return OperationResult<ReleaseManifestInput>.FailFrom(firstFailure);
+            return OperationResult.FailFrom<ReleaseManifestInput>(firstFailure);
         }
 
         if (previousTag.Value is null && baseCommit.Value is null)
         {
-            return OperationResult<ReleaseManifestInput>.Fail(
+            return OperationResult.Fail<ReleaseManifestInput>(
                 DiagnosticCodes.ReleaseBaselineMissing,
                 "Initial release (previousPublishedTag: null) requires baseCommitOid.");
         }
@@ -125,10 +125,10 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, publicImpacts);
         if (!safetyCheck.IsSuccess)
         {
-            return OperationResult<ReleaseManifestInput>.FailFrom(safetyCheck);
+            return OperationResult.FailFrom<ReleaseManifestInput>(safetyCheck);
         }
 
-        return OperationResult<ReleaseManifestInput>.Ok(new ReleaseManifestInput(
+        return OperationResult.Ok<ReleaseManifestInput>(new ReleaseManifestInput(
             schema.Value,
             version.Value,
             releaseDate.Value,
@@ -176,7 +176,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
     {
         if (!Directory.Exists(changesDir))
         {
-            return OperationResult<IReadOnlyList<ChangeFragment>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<ChangeFragment>>([]);
         }
 
         List<ChangeFragment> fragments = [];
@@ -185,19 +185,19 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         {
             if (PathSafety.IsSymlinkOrReparsePoint(file))
             {
-                return OperationResult<IReadOnlyList<ChangeFragment>>.Fail(DiagnosticCodes.PathSymlinkRejected, $"Fragment '{file}' must not be a symlink.");
+                return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(DiagnosticCodes.PathSymlinkRejected, $"Fragment '{file}' must not be a symlink.");
             }
 
             OperationResult<ChangeFragment> parsed = ChangeIdPolicy.ParseFragment(File.ReadAllText(file), file);
             if (!parsed.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<ChangeFragment>>.FailFrom(parsed);
+                return OperationResult.FailFrom<IReadOnlyList<ChangeFragment>>(parsed);
             }
 
             ChangeFragment fragment = parsed.Value!;
             if (!sources.TryAdd(fragment.Id, file))
             {
-                return OperationResult<IReadOnlyList<ChangeFragment>>.Fail("change_fragment_duplicate",
+                return OperationResult.Fail<IReadOnlyList<ChangeFragment>>("change_fragment_duplicate",
                     $"Duplicate {fragment.Id} in {Path.GetFileName(sources[fragment.Id])} and {Path.GetFileName(file)}.");
             }
 
@@ -206,11 +206,11 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
         if (sources.Any(pair => Path.GetFileNameWithoutExtension(pair.Value) != pair.Key.Value))
         {
-            return OperationResult<IReadOnlyList<ChangeFragment>>.Fail(
+            return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(
                 DiagnosticCodes.ChangeIdInvalid, "Change fragment filename must match its declared ID.");
         }
 
-        return OperationResult<IReadOnlyList<ChangeFragment>>.Ok(fragments);
+        return OperationResult.Ok<IReadOnlyList<ChangeFragment>>(fragments);
     }
 
     private OperationResult ValidateContentSafety(
@@ -253,7 +253,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
     private static OperationResult<SemVerVersion> ParseVersionField(StrictYamlMapping root)
     {
         OperationResult<string> raw = StrictYamlParser.GetRequiredString(root, "version", "release");
-        return raw.IsSuccess ? SemVerVersion.Parse(raw.Value) : OperationResult<SemVerVersion>.FailFrom(raw);
+        return raw.IsSuccess ? SemVerVersion.Parse(raw.Value) : OperationResult.FailFrom<SemVerVersion>(raw);
     }
 
     private static OperationResult<DateOnly> ParseReleaseDate(StrictYamlMapping root)
@@ -261,12 +261,12 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult<string> raw = StrictYamlParser.GetRequiredString(root, "releaseDate", "release");
         if (!raw.IsSuccess)
         {
-            return OperationResult<DateOnly>.FailFrom(raw);
+            return OperationResult.FailFrom<DateOnly>(raw);
         }
 
         return DateOnly.TryParseExact(raw.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
-            ? OperationResult<DateOnly>.Ok(parsed)
-            : OperationResult<DateOnly>.Fail(DiagnosticCodes.ReleaseDateInvalid, $"releaseDate '{raw.Value}' must use YYYY-MM-DD format.");
+            ? OperationResult.Ok<DateOnly>(parsed)
+            : OperationResult.Fail<DateOnly>(DiagnosticCodes.ReleaseDateInvalid, $"releaseDate '{raw.Value}' must use YYYY-MM-DD format.");
     }
 
     private static OperationResult<SemVerVersion?> ParseOptionalPreviousTag(StrictYamlMapping root)
@@ -274,12 +274,12 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult<string?> raw = StrictYamlParser.GetOptionalString(root, "previousPublishedTag", "release");
         if (!raw.IsSuccess)
         {
-            return OperationResult<SemVerVersion?>.FailFrom(raw);
+            return OperationResult.FailFrom<SemVerVersion?>(raw);
         }
 
         if (raw.Value is null)
         {
-            return OperationResult<SemVerVersion?>.Ok(null);
+            return OperationResult.Ok<SemVerVersion?>(null);
         }
 
         OperationResult<SemVerVersion> parsed = raw.Value.StartsWith('v')
@@ -287,8 +287,8 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             : SemVerVersion.Parse(raw.Value);
 
         return parsed.IsSuccess
-            ? OperationResult<SemVerVersion?>.Ok(parsed.Value)
-            : OperationResult<SemVerVersion?>.FailFrom(parsed);
+            ? OperationResult.Ok<SemVerVersion?>(parsed.Value)
+            : OperationResult.FailFrom<SemVerVersion?>(parsed);
     }
 
     private static OperationResult<GitOid?> ParseOptionalBaseCommit(StrictYamlMapping root)
@@ -296,17 +296,17 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         OperationResult<string?> raw = StrictYamlParser.GetOptionalString(root, "baseCommitOid", "release");
         if (!raw.IsSuccess)
         {
-            return OperationResult<GitOid?>.FailFrom(raw);
+            return OperationResult.FailFrom<GitOid?>(raw);
         }
 
         if (raw.Value is null)
         {
-            return OperationResult<GitOid?>.Ok(null);
+            return OperationResult.Ok<GitOid?>(null);
         }
 
         OperationResult<GitOid> parsed = GitOid.Parse(raw.Value);
         return parsed.IsSuccess
-            ? OperationResult<GitOid?>.Ok(parsed.Value)
-            : OperationResult<GitOid?>.FailFrom(parsed);
+            ? OperationResult.Ok<GitOid?>(parsed.Value)
+            : OperationResult.FailFrom<GitOid?>(parsed);
     }
 }

@@ -1,5 +1,5 @@
 using Release.Cli.Abstractions;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Configuration;
 
@@ -75,7 +75,7 @@ internal static class PathSafety
     {
         if (string.IsNullOrWhiteSpace(rootDirectory))
         {
-            return OperationResult<string>.Fail("path_root_invalid", "Root directory must be non-empty.");
+            return OperationResult.Fail<string>("path_root_invalid", "Root directory must be non-empty.");
         }
 
         string normalizedRoot = Path.GetFullPath(rootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -90,7 +90,7 @@ internal static class PathSafety
         string requiredPrefix = normalizedRoot + Path.DirectorySeparatorChar;
         if (!resolved.StartsWith(requiredPrefix, StringComparison.Ordinal))
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 "path_escape_rejected",
                 $"Path '{relativePath.Value}' escapes root directory '{normalizedRoot}'.");
         }
@@ -98,10 +98,10 @@ internal static class PathSafety
         OperationResult symlinkCheck = EnsureNoSymlinkOrReparsePointInChain(resolved, normalizedRoot);
         if (!symlinkCheck.IsSuccess)
         {
-            return OperationResult<string>.Fail(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
+            return OperationResult.Fail<string>(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
         }
 
-        return OperationResult<string>.Ok(resolved);
+        return OperationResult.Ok<string>(resolved);
     }
 
     public static async Task<OperationResult> WriteFileAtomicallyAsync(

@@ -1,13 +1,13 @@
 using System.Text.RegularExpressions;
-using Release.Cli.Abstractions;
+using Release.Core.Diagnostics;
 
-namespace Release.Cli.Primitives;
+namespace Release.Core.Values;
 
-internal readonly partial record struct GitOid
+public readonly partial record struct GitOid
 {
     private const int RegexTimeoutMs = 100;
 
-    public GitOid(string value)
+    internal GitOid(string value)
     {
         Value = value;
     }
@@ -20,12 +20,12 @@ internal readonly partial record struct GitOid
     {
         if (string.IsNullOrEmpty(raw) || !GitOidRegex().IsMatch(raw))
         {
-            return OperationResult<GitOid>.Fail(
+            return OperationResult.Fail<GitOid>(
                 "git_oid_invalid",
                 $"Git object identifier '{raw ?? "<null>"}' must be 40 or 64 lowercase hexadecimal characters.");
         }
 
-        return OperationResult<GitOid>.Ok(new GitOid(raw));
+        return OperationResult.Ok<GitOid>(new GitOid(raw));
     }
 
     public override string ToString() => Value ?? string.Empty;

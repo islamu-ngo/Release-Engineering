@@ -13,7 +13,7 @@ internal static class StrictYamlParser
     {
         if (string.IsNullOrWhiteSpace(yamlContent))
         {
-            return OperationResult<StrictYamlMapping>.Fail("config_empty", $"YAML source '{sourceName}' is empty.");
+            return OperationResult.Fail<StrictYamlMapping>("config_empty", $"YAML source '{sourceName}' is empty.");
         }
 
         try
@@ -23,40 +23,40 @@ internal static class StrictYamlParser
 
             if (!parser.MoveNext() || parser.Current is not StreamStart)
             {
-                return OperationResult<StrictYamlMapping>.Fail("config_yaml_invalid", $"YAML source '{sourceName}' does not begin with a valid stream.");
+                return OperationResult.Fail<StrictYamlMapping>("config_yaml_invalid", $"YAML source '{sourceName}' does not begin with a valid stream.");
             }
 
             if (!parser.MoveNext() || parser.Current is not DocumentStart)
             {
-                return OperationResult<StrictYamlMapping>.Fail("config_yaml_invalid", $"YAML source '{sourceName}' contains no YAML document.");
+                return OperationResult.Fail<StrictYamlMapping>("config_yaml_invalid", $"YAML source '{sourceName}' contains no YAML document.");
             }
 
             if (!parser.MoveNext())
             {
-                return OperationResult<StrictYamlMapping>.Fail("config_yaml_invalid", $"YAML source '{sourceName}' ended unexpectedly.");
+                return OperationResult.Fail<StrictYamlMapping>("config_yaml_invalid", $"YAML source '{sourceName}' ended unexpectedly.");
             }
 
             OperationResult<IStrictYamlNode> rootResult = ReadNode(parser, sourceName, depth: 0);
             if (!rootResult.IsSuccess)
             {
-                return OperationResult<StrictYamlMapping>.Fail(rootResult.DiagnosticCode!, rootResult.Message!);
+                return OperationResult.Fail<StrictYamlMapping>(rootResult.DiagnosticCode!, rootResult.Message!);
             }
 
             if (rootResult.Value is not StrictYamlMapping rootMapping)
             {
-                return OperationResult<StrictYamlMapping>.Fail("config_yaml_invalid", $"YAML root of '{sourceName}' must be a mapping.");
+                return OperationResult.Fail<StrictYamlMapping>("config_yaml_invalid", $"YAML root of '{sourceName}' must be a mapping.");
             }
 
             if (parser.MoveNext() && parser.Current is DocumentEnd && parser.MoveNext() && parser.Current is not StreamEnd)
             {
-                return OperationResult<StrictYamlMapping>.Fail("config_yaml_invalid", $"YAML source '{sourceName}' must contain exactly one document.");
+                return OperationResult.Fail<StrictYamlMapping>("config_yaml_invalid", $"YAML source '{sourceName}' must contain exactly one document.");
             }
 
-            return OperationResult<StrictYamlMapping>.Ok(rootMapping);
+            return OperationResult.Ok<StrictYamlMapping>(rootMapping);
         }
         catch (YamlException ex)
         {
-            return OperationResult<StrictYamlMapping>.Fail("config_yaml_invalid", $"YAML syntax error in '{sourceName}': {ex.Message}");
+            return OperationResult.Fail<StrictYamlMapping>("config_yaml_invalid", $"YAML syntax error in '{sourceName}': {ex.Message}");
         }
     }
 
@@ -76,32 +76,32 @@ internal static class StrictYamlParser
         if (!mapping.Entries.TryGetValue(key, out IStrictYamlNode? node)
             || node is not StrictYamlScalar { IsNullLiteral: false, Value: { Length: > 0 } value })
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 "config_missing_required",
                 $"Required string '{sectionName}.{key}' is missing or empty.");
         }
 
-        return OperationResult<string>.Ok(value);
+        return OperationResult.Ok<string>(value);
     }
 
     public static OperationResult<string?> GetOptionalString(StrictYamlMapping mapping, string key, string sectionName)
     {
         if (!mapping.Entries.TryGetValue(key, out IStrictYamlNode? node))
         {
-            return OperationResult<string?>.Ok(null);
+            return OperationResult.Ok<string?>(null);
         }
 
         if (node is StrictYamlScalar { IsNullLiteral: true })
         {
-            return OperationResult<string?>.Ok(null);
+            return OperationResult.Ok<string?>(null);
         }
 
         if (node is StrictYamlScalar { Value: { Length: > 0 } value })
         {
-            return OperationResult<string?>.Ok(value);
+            return OperationResult.Ok<string?>(value);
         }
 
-        return OperationResult<string?>.Fail(
+        return OperationResult.Fail<string?>(
             "config_invalid_type",
             $"Optional field '{sectionName}.{key}' must be a non-empty string or null.");
     }
@@ -111,17 +111,17 @@ internal static class StrictYamlParser
         OperationResult<string> raw = GetRequiredString(mapping, key, sectionName);
         if (!raw.IsSuccess)
         {
-            return OperationResult<int>.Fail(raw.DiagnosticCode!, raw.Message!);
+            return OperationResult.Fail<int>(raw.DiagnosticCode!, raw.Message!);
         }
 
         if (!int.TryParse(raw.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
         {
-            return OperationResult<int>.Fail(
+            return OperationResult.Fail<int>(
                 "config_invalid_type",
                 $"Field '{sectionName}.{key}' must be an integer, got '{raw.Value}'.");
         }
 
-        return OperationResult<int>.Ok(parsed);
+        return OperationResult.Ok<int>(parsed);
     }
 
     public static OperationResult<int?> GetOptionalInt(StrictYamlMapping mapping, string key, string sectionName)
@@ -129,22 +129,22 @@ internal static class StrictYamlParser
         OperationResult<string?> raw = GetOptionalString(mapping, key, sectionName);
         if (!raw.IsSuccess)
         {
-            return OperationResult<int?>.Fail(raw.DiagnosticCode!, raw.Message!);
+            return OperationResult.Fail<int?>(raw.DiagnosticCode!, raw.Message!);
         }
 
         if (raw.Value is null)
         {
-            return OperationResult<int?>.Ok(null);
+            return OperationResult.Ok<int?>(null);
         }
 
         if (!int.TryParse(raw.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
         {
-            return OperationResult<int?>.Fail(
+            return OperationResult.Fail<int?>(
                 "config_invalid_type",
                 $"Field '{sectionName}.{key}' must be an integer, got '{raw.Value}'.");
         }
 
-        return OperationResult<int?>.Ok(parsed);
+        return OperationResult.Ok<int?>(parsed);
     }
 
     public static OperationResult<bool> GetRequiredBool(StrictYamlMapping mapping, string key, string sectionName)
@@ -152,20 +152,20 @@ internal static class StrictYamlParser
         OperationResult<string> raw = GetRequiredString(mapping, key, sectionName);
         if (!raw.IsSuccess)
         {
-            return OperationResult<bool>.Fail(raw.DiagnosticCode!, raw.Message!);
+            return OperationResult.Fail<bool>(raw.DiagnosticCode!, raw.Message!);
         }
 
         if (string.Equals(raw.Value, "true", StringComparison.Ordinal))
         {
-            return OperationResult<bool>.Ok(true);
+            return OperationResult.Ok<bool>(true);
         }
 
         if (string.Equals(raw.Value, "false", StringComparison.Ordinal))
         {
-            return OperationResult<bool>.Ok(false);
+            return OperationResult.Ok<bool>(false);
         }
 
-        return OperationResult<bool>.Fail(
+        return OperationResult.Fail<bool>(
             "config_invalid_type",
             $"Field '{sectionName}.{key}' must be 'true' or 'false', got '{raw.Value}'.");
     }
@@ -175,25 +175,25 @@ internal static class StrictYamlParser
         OperationResult<string?> raw = GetOptionalString(mapping, key, sectionName);
         if (!raw.IsSuccess)
         {
-            return OperationResult<bool?>.Fail(raw.DiagnosticCode!, raw.Message!);
+            return OperationResult.Fail<bool?>(raw.DiagnosticCode!, raw.Message!);
         }
 
         if (raw.Value is null)
         {
-            return OperationResult<bool?>.Ok(null);
+            return OperationResult.Ok<bool?>(null);
         }
 
         if (string.Equals(raw.Value, "true", StringComparison.Ordinal))
         {
-            return OperationResult<bool?>.Ok(true);
+            return OperationResult.Ok<bool?>(true);
         }
 
         if (string.Equals(raw.Value, "false", StringComparison.Ordinal))
         {
-            return OperationResult<bool?>.Ok(false);
+            return OperationResult.Ok<bool?>(false);
         }
 
-        return OperationResult<bool?>.Fail(
+        return OperationResult.Fail<bool?>(
             "config_invalid_type",
             $"Field '{sectionName}.{key}' must be 'true' or 'false', got '{raw.Value}'.");
     }
@@ -202,29 +202,29 @@ internal static class StrictYamlParser
     {
         if (!mapping.Entries.TryGetValue(key, out IStrictYamlNode? node) || node is not StrictYamlMapping child)
         {
-            return OperationResult<StrictYamlMapping>.Fail(
+            return OperationResult.Fail<StrictYamlMapping>(
                 "config_missing_required",
                 $"Required mapping '{sectionName}.{key}' is missing or invalid.");
         }
 
-        return OperationResult<StrictYamlMapping>.Ok(child);
+        return OperationResult.Ok<StrictYamlMapping>(child);
     }
 
     public static OperationResult<StrictYamlMapping?> GetOptionalMapping(StrictYamlMapping mapping, string key, string sectionName)
     {
         if (!mapping.Entries.TryGetValue(key, out IStrictYamlNode? node) || node is StrictYamlScalar { IsNullLiteral: true })
         {
-            return OperationResult<StrictYamlMapping?>.Ok(null);
+            return OperationResult.Ok<StrictYamlMapping?>(null);
         }
 
         if (node is not StrictYamlMapping child)
         {
-            return OperationResult<StrictYamlMapping?>.Fail(
+            return OperationResult.Fail<StrictYamlMapping?>(
                 "config_invalid_type",
                 $"Optional mapping '{sectionName}.{key}' must be a mapping or null.");
         }
 
-        return OperationResult<StrictYamlMapping?>.Ok(child);
+        return OperationResult.Ok<StrictYamlMapping?>(child);
     }
 
     public static OperationResult<IReadOnlyList<string>> GetStringList(
@@ -236,13 +236,13 @@ internal static class StrictYamlParser
         if (!mapping.Entries.TryGetValue(key, out IStrictYamlNode? node))
         {
             return required
-                ? OperationResult<IReadOnlyList<string>>.Fail("config_missing_required", $"Required sequence '{sectionName}.{key}' is missing.")
-                : OperationResult<IReadOnlyList<string>>.Ok([]);
+                ? OperationResult.Fail<IReadOnlyList<string>>("config_missing_required", $"Required sequence '{sectionName}.{key}' is missing.")
+                : OperationResult.Ok<IReadOnlyList<string>>([]);
         }
 
         if (node is not StrictYamlSequence sequence)
         {
-            return OperationResult<IReadOnlyList<string>>.Fail("config_invalid_type", $"Field '{sectionName}.{key}' must be a sequence.");
+            return OperationResult.Fail<IReadOnlyList<string>>("config_invalid_type", $"Field '{sectionName}.{key}' must be a sequence.");
         }
 
         List<string> results = new(sequence.Items.Count);
@@ -250,7 +250,7 @@ internal static class StrictYamlParser
         {
             if (item is not StrictYamlScalar { IsNullLiteral: false, Value: { Length: > 0 } value })
             {
-                return OperationResult<IReadOnlyList<string>>.Fail(
+                return OperationResult.Fail<IReadOnlyList<string>>(
                     "config_invalid_type",
                     $"Sequence '{sectionName}.{key}' must contain only non-empty string scalars.");
             }
@@ -258,26 +258,26 @@ internal static class StrictYamlParser
             results.Add(value);
         }
 
-        return OperationResult<IReadOnlyList<string>>.Ok(results);
+        return OperationResult.Ok<IReadOnlyList<string>>(results);
     }
 
     private static OperationResult<IStrictYamlNode> ReadNode(IParser parser, string sourceName, int depth)
     {
         if (depth > MaximumNestingDepth)
         {
-            return OperationResult<IStrictYamlNode>.Fail("config_yaml_invalid", $"YAML nesting depth exceeded {MaximumNestingDepth} in '{sourceName}'.");
+            return OperationResult.Fail<IStrictYamlNode>("config_yaml_invalid", $"YAML nesting depth exceeded {MaximumNestingDepth} in '{sourceName}'.");
         }
 
         ParsingEvent current = parser.Current!;
         return current switch
         {
-            AnchorAlias => OperationResult<IStrictYamlNode>.Fail(
+            AnchorAlias => OperationResult.Fail<IStrictYamlNode>(
                 "config_yaml_alias_rejected",
                 $"YAML aliases and anchors are forbidden in '{sourceName}'."),
             Scalar scalar => ReadScalar(scalar, sourceName),
             MappingStart mappingStart => ReadMapping(parser, mappingStart, sourceName, depth + 1),
             SequenceStart sequenceStart => ReadSequence(parser, sequenceStart, sourceName, depth + 1),
-            _ => OperationResult<IStrictYamlNode>.Fail(
+            _ => OperationResult.Fail<IStrictYamlNode>(
                 "config_yaml_invalid",
                 $"Unexpected YAML token '{current.GetType().Name}' in '{sourceName}'."),
         };
@@ -287,7 +287,7 @@ internal static class StrictYamlParser
     {
         if (!scalar.Anchor.IsEmpty)
         {
-            return OperationResult<IStrictYamlNode>.Fail("config_yaml_alias_rejected", $"YAML anchors are forbidden in '{sourceName}'.");
+            return OperationResult.Fail<IStrictYamlNode>("config_yaml_alias_rejected", $"YAML anchors are forbidden in '{sourceName}'.");
         }
 
         bool isNullLiteral = scalar.Style == ScalarStyle.Plain
@@ -295,14 +295,14 @@ internal static class StrictYamlParser
                 || string.Equals(scalar.Value, "null", StringComparison.Ordinal)
                 || string.Equals(scalar.Value, "~", StringComparison.Ordinal));
 
-        return OperationResult<IStrictYamlNode>.Ok(new StrictYamlScalar(isNullLiteral ? null : scalar.Value, isNullLiteral));
+        return OperationResult.Ok<IStrictYamlNode>(new StrictYamlScalar(isNullLiteral ? null : scalar.Value, isNullLiteral));
     }
 
     private static OperationResult<IStrictYamlNode> ReadMapping(IParser parser, MappingStart start, string sourceName, int depth)
     {
         if (!start.Anchor.IsEmpty)
         {
-            return OperationResult<IStrictYamlNode>.Fail("config_yaml_alias_rejected", $"YAML anchors are forbidden in '{sourceName}'.");
+            return OperationResult.Fail<IStrictYamlNode>("config_yaml_alias_rejected", $"YAML anchors are forbidden in '{sourceName}'.");
         }
 
         Dictionary<string, IStrictYamlNode> entries = new(StringComparer.Ordinal);
@@ -310,12 +310,12 @@ internal static class StrictYamlParser
         {
             if (parser.Current is MappingEnd)
             {
-                return OperationResult<IStrictYamlNode>.Ok(new StrictYamlMapping(entries));
+                return OperationResult.Ok<IStrictYamlNode>(new StrictYamlMapping(entries));
             }
 
             if (parser.Current is not Scalar keyScalar)
             {
-                return OperationResult<IStrictYamlNode>.Fail(
+                return OperationResult.Fail<IStrictYamlNode>(
                     "config_yaml_invalid",
                     $"Non-scalar YAML mapping key encountered in '{sourceName}'.");
             }
@@ -323,14 +323,14 @@ internal static class StrictYamlParser
             string key = keyScalar.Value;
             if (string.Equals(key, "<<", StringComparison.Ordinal))
             {
-                return OperationResult<IStrictYamlNode>.Fail(
+                return OperationResult.Fail<IStrictYamlNode>(
                     "config_yaml_alias_rejected",
                     $"YAML merge key '<<' is forbidden in '{sourceName}'.");
             }
 
             if (!parser.MoveNext())
             {
-                return OperationResult<IStrictYamlNode>.Fail(
+                return OperationResult.Fail<IStrictYamlNode>(
                     "config_yaml_invalid",
                     $"Missing value for YAML key '{key}' in '{sourceName}'.");
             }
@@ -343,20 +343,20 @@ internal static class StrictYamlParser
 
             if (!entries.TryAdd(key, valueResult.Value!))
             {
-                return OperationResult<IStrictYamlNode>.Fail(
+                return OperationResult.Fail<IStrictYamlNode>(
                     "config_duplicate_key",
                     $"Duplicate YAML key '{key}' in '{sourceName}'.");
             }
         }
 
-        return OperationResult<IStrictYamlNode>.Fail("config_yaml_invalid", $"Unterminated YAML mapping in '{sourceName}'.");
+        return OperationResult.Fail<IStrictYamlNode>("config_yaml_invalid", $"Unterminated YAML mapping in '{sourceName}'.");
     }
 
     private static OperationResult<IStrictYamlNode> ReadSequence(IParser parser, SequenceStart start, string sourceName, int depth)
     {
         if (!start.Anchor.IsEmpty)
         {
-            return OperationResult<IStrictYamlNode>.Fail("config_yaml_alias_rejected", $"YAML anchors are forbidden in '{sourceName}'.");
+            return OperationResult.Fail<IStrictYamlNode>("config_yaml_alias_rejected", $"YAML anchors are forbidden in '{sourceName}'.");
         }
 
         List<IStrictYamlNode> items = [];
@@ -364,7 +364,7 @@ internal static class StrictYamlParser
         {
             if (parser.Current is SequenceEnd)
             {
-                return OperationResult<IStrictYamlNode>.Ok(new StrictYamlSequence(items));
+                return OperationResult.Ok<IStrictYamlNode>(new StrictYamlSequence(items));
             }
 
             OperationResult<IStrictYamlNode> itemResult = ReadNode(parser, sourceName, depth);
@@ -376,6 +376,6 @@ internal static class StrictYamlParser
             items.Add(itemResult.Value!);
         }
 
-        return OperationResult<IStrictYamlNode>.Fail("config_yaml_invalid", $"Unterminated YAML sequence in '{sourceName}'.");
+        return OperationResult.Fail<IStrictYamlNode>("config_yaml_invalid", $"Unterminated YAML sequence in '{sourceName}'.");
     }
 }

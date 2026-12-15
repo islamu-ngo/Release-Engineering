@@ -66,7 +66,7 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
 1. **Zero Hardcoded Consumer Strings (`REL-INV-001`):** No consumer repository names, image names, or foreign namespaces (`islamu.event.*`, `islamu.configurator.*`) appear in `Release.Cli.dll` UserString metadata.
 2. **Strict Layer Boundaries:** `Console`, `System.CommandLine`, and `Environment.Exit` are confined exclusively to `Release.Cli.Program` and `Release.Cli.Commands.*`; `HttpClient` is confined exclusively to `Release.Cli.Toolchain.ToolchainDownloader`.
 3. **Acyclic Layer Direction:** Lower layers never reference higher layers (`Abstractions` / `Primitives` / `Yaml` -> `Configuration` / `Toolchain` -> `Policy` / `Differs` / `Sealing` / `Trust` -> `Commands`).
-4. **Strict One-Top-Level-Type-Per-File Layout:** Every `.cs` file in `src/Release.Cli` declares exactly one top-level type (record, class, interface, struct, or enum).
+4. **Strict One-Top-Level-Type-Per-File Layout:** Each authored source file in a shipping assembly declares one top-level type. `Release.Core` has no project dependencies. `OperationResult` controls success and failure creation; `FailureKind` becomes a numeric exit only at CLI presentation. `ReleaseIdentity` requires exact version/tag identity, not merely equal precedence.
 
 ### Core Modules (`src/Release.Cli/`)
 

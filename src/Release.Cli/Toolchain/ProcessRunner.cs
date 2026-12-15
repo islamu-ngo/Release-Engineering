@@ -20,12 +20,12 @@ internal sealed class ProcessRunner : IProcessRunner
         if (request.MaximumStandardOutputBytes < 0 || request.MaximumStandardErrorBytes < 0
             || request.Timeout is { } timeout && (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1))
         {
-            return OperationResult<ProcessExecutionResult>.Fail("process_invalid_request", "Invalid process timeout or output budget.");
+            return OperationResult.Fail<ProcessExecutionResult>("process_invalid_request", "Invalid process timeout or output budget.");
         }
 
         if (string.IsNullOrWhiteSpace(request.FileName))
         {
-            return OperationResult<ProcessExecutionResult>.Fail("process_invalid_request", "Process executable filename must be non-empty.");
+            return OperationResult.Fail<ProcessExecutionResult>("process_invalid_request", "Process executable filename must be non-empty.");
         }
 
         ProcessStartInfo startInfo = new()
@@ -71,17 +71,17 @@ internal sealed class ProcessRunner : IProcessRunner
         {
             if (!process.Start())
             {
-                return OperationResult<ProcessExecutionResult>.Fail(
+                return OperationResult.Fail<ProcessExecutionResult>(
                     "process_start_failed",
                     $"Failed to start process '{request.FileName}'.");
             }
         }
         catch (Win32Exception ex)
         {
-            return OperationResult<ProcessExecutionResult>.Fail(
+            return OperationResult.Fail<ProcessExecutionResult>(
                 "process_start_failed",
                 $"Executable '{request.FileName}' could not be started: {ex.Message}",
-                ExitCodeCategory.NotConfigured);
+                FailureKind.NotConfigured);
         }
 
         using CancellationTokenSource deadline = new(request.Timeout ?? DefaultTimeout);
@@ -101,7 +101,7 @@ internal sealed class ProcessRunner : IProcessRunner
         if (!stop.Task.IsCompleted)
         {
             await completed;
-            return OperationResult<ProcessExecutionResult>.Ok(new ProcessExecutionResult(
+            return OperationResult.Ok<ProcessExecutionResult>(new ProcessExecutionResult(
                 ExitCode: process.ExitCode, StandardOut: await stdout, StandardError: await stderr));
         }
 
@@ -126,7 +126,7 @@ internal sealed class ProcessRunner : IProcessRunner
             _ => ("process_read_failed", "could not read a redirected pipe"),
         };
         string cleanup = joined ? string.Empty : " [process_cleanup_incomplete] Exit or pipe completion could not be confirmed.";
-        return OperationResult<ProcessExecutionResult>.Fail(code, $"Process '{request.FileName}' {message}.{cleanup}");
+        return OperationResult.Fail<ProcessExecutionResult>(code, $"Process '{request.FileName}' {message}.{cleanup}");
     }
 
     private static async Task<bool> TerminateAndJoinAsync(Process process, Task completed, CancellationTokenSource cleanup)

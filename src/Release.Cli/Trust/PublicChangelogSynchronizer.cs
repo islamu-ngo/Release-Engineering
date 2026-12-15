@@ -3,7 +3,7 @@ using System.Text.Json;
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Configuration.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Sealing;
 using Release.Cli.Sealing.Models;
 using Release.Cli.Serialization;
@@ -32,32 +32,32 @@ internal sealed class PublicChangelogSynchronizer(
     {
         OperationResult<string> archiveRootResult = string.IsNullOrWhiteSpace(sealedArtifactsRoot)
             ? PathSafety.ResolveContainedPath(repositoryRoot, _releaseConfig.Changelog.ArchiveRoot)
-            : OperationResult<string>.Ok(Path.GetFullPath(sealedArtifactsRoot));
+            : OperationResult.Ok<string>(Path.GetFullPath(sealedArtifactsRoot));
 
         OperationResult<string> publicPageResult = PathSafety.ResolveContainedPath(repositoryRoot, _releaseConfig.Changelog.PublicPage);
         OperationResult<string> manifestPathResult = PathSafety.ResolveContainedPath(repositoryRoot, _releaseConfig.Changelog.ManifestPath);
         OperationResult<string> signersPathResult = string.IsNullOrWhiteSpace(allowedSignersOverridePath)
             ? PathSafety.ResolveContainedPath(repositoryRoot, _releaseConfig.Trust.AllowedSignersPath)
-            : OperationResult<string>.Ok(Path.GetFullPath(allowedSignersOverridePath));
+            : OperationResult.Ok<string>(Path.GetFullPath(allowedSignersOverridePath));
 
         OperationResult? pathFailure = new[]
         {
-            archiveRootResult.ToNonGeneric(),
-            publicPageResult.ToNonGeneric(),
-            manifestPathResult.ToNonGeneric(),
-            signersPathResult.ToNonGeneric(),
+            archiveRootResult,
+            publicPageResult,
+            manifestPathResult,
+            signersPathResult,
         }.FirstOrDefault(r => !r.IsSuccess);
 
         if (pathFailure is not null)
         {
-            return OperationResult<PublicChangelogSyncResult>.FailFrom(pathFailure);
+            return OperationResult.FailFrom<PublicChangelogSyncResult>(pathFailure);
         }
 
         OperationResult<IReadOnlyList<(SemVerVersion Version, PublicationReleaseRecord Record)>> verifiedReleases =
             await VerifyArchivedReleasesAsync(archiveRootResult.Value!, signersPathResult.Value!, cancellationToken);
         if (!verifiedReleases.IsSuccess)
         {
-            return OperationResult<PublicChangelogSyncResult>.FailFrom(verifiedReleases);
+            return OperationResult.FailFrom<PublicChangelogSyncResult>(verifiedReleases);
         }
 
         IReadOnlyList<PublicationReleaseRecord> orderedRecords = verifiedReleases.Value!
@@ -79,7 +79,7 @@ internal sealed class PublicChangelogSynchronizer(
         OperationResult<string> updatedPageResult = BuildUpdatedPublicChangelogPage(publicPageResult.Value!, orderedRecords);
         if (!updatedPageResult.IsSuccess)
         {
-            return OperationResult<PublicChangelogSyncResult>.FailFrom(updatedPageResult);
+            return OperationResult.FailFrom<PublicChangelogSyncResult>(updatedPageResult);
         }
 
         string expectedPage = updatedPageResult.Value!;
@@ -102,12 +102,12 @@ internal sealed class PublicChangelogSynchronizer(
         {
             if (!pageMatches || !manifestMatches)
             {
-                return OperationResult<PublicChangelogSyncResult>.Fail(
+                return OperationResult.Fail<PublicChangelogSyncResult>(
                     DiagnosticCodes.ChangelogOutOfSync,
                     "Public changelog page or publication-manifest.v1.json is out of sync with verified release archives.");
             }
 
-            return OperationResult<PublicChangelogSyncResult>.Ok(new PublicChangelogSyncResult(
+            return OperationResult.Ok<PublicChangelogSyncResult>(new PublicChangelogSyncResult(
                 true, orderedRecords.Count, manifestFullPath, publicPageFullPath));
         }
 
@@ -116,17 +116,17 @@ internal sealed class PublicChangelogSynchronizer(
             manifestFullPath, utf8.GetBytes(expectedManifestJson), overwrite: true, cancellationToken);
         if (!writeManifest.IsSuccess)
         {
-            return OperationResult<PublicChangelogSyncResult>.FailFrom(writeManifest);
+            return OperationResult.FailFrom<PublicChangelogSyncResult>(writeManifest);
         }
 
         OperationResult writePage = await PathSafety.WriteFileAtomicallyAsync(
             publicPageFullPath, utf8.GetBytes(expectedPage), overwrite: true, cancellationToken);
         if (!writePage.IsSuccess)
         {
-            return OperationResult<PublicChangelogSyncResult>.FailFrom(writePage);
+            return OperationResult.FailFrom<PublicChangelogSyncResult>(writePage);
         }
 
-        return OperationResult<PublicChangelogSyncResult>.Ok(new PublicChangelogSyncResult(
+        return OperationResult.Ok<PublicChangelogSyncResult>(new PublicChangelogSyncResult(
             true, orderedRecords.Count, manifestFullPath, publicPageFullPath));
     }
 
@@ -137,7 +137,7 @@ internal sealed class PublicChangelogSynchronizer(
     {
         if (!Directory.Exists(archiveRoot))
         {
-            return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.Ok([]);
+            return OperationResult.Ok<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>([]);
         }
 
         List<(SemVerVersion, PublicationReleaseRecord)> verified = [];
@@ -155,7 +155,7 @@ internal sealed class PublicChangelogSynchronizer(
                 versionDir, parsedVersion.Value, expectedCommitOid: null, cancellationToken);
             if (!verifiedSeal.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.FailFrom(verifiedSeal);
+                return OperationResult.FailFrom<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>(verifiedSeal);
             }
 
             VerifiedBundle bundle = verifiedSeal.Value!;
@@ -167,7 +167,7 @@ internal sealed class PublicChangelogSynchronizer(
                 cancellationToken);
             if (!signature.IsSuccess)
             {
-                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.FailFrom(signature);
+                return OperationResult.FailFrom<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>(signature);
             }
 
             string notesRel = $"{_releaseConfig.Changelog.ArchiveRoot.Value}/{dirName}/release-notes.md";
@@ -179,7 +179,7 @@ internal sealed class PublicChangelogSynchronizer(
                 notesRel)));
         }
 
-        return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.Ok(verified);
+        return OperationResult.Ok<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>(verified);
     }
 
     private OperationResult<string> BuildUpdatedPublicChangelogPage(
@@ -194,7 +194,7 @@ internal sealed class PublicChangelogSynchronizer(
         int endIdx = existing.IndexOf(EndMarker, StringComparison.Ordinal);
         if (beginIdx < 0 || endIdx < 0 || endIdx < beginIdx)
         {
-            return OperationResult<string>.Fail(
+            return OperationResult.Fail<string>(
                 DiagnosticCodes.ChangelogOutOfSync,
                 $"Public changelog page '{publicPagePath}' is missing '{BeginMarker}' / '{EndMarker}' markers.");
         }
@@ -218,7 +218,7 @@ internal sealed class PublicChangelogSynchronizer(
 
         section.Append(EndMarker);
         string updated = existing[..beginIdx] + section + existing[(endIdx + EndMarker.Length)..];
-        return OperationResult<string>.Ok(updated);
+        return OperationResult.Ok<string>(updated);
     }
 
     private static string EscapePath(string path) =>

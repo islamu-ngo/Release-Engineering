@@ -1,4 +1,4 @@
-using Release.Cli.Primitives;
+using Release.Core.Values;
 
 namespace Release.Cli.Policy.Models;
 

@@ -5,7 +5,7 @@ using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Differs;
 using Release.Cli.Differs.Models;
-using Release.Cli.Primitives;
+using Release.Core.Values;
 using Release.Cli.Serialization;
 
 namespace Release.Cli.Commands;
