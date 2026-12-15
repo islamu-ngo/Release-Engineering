@@ -58,7 +58,7 @@ public sealed class ReleaseArtifactSealerTests
                 && a.Tier == "binary"
                 && a.SizeBytes == LargeBinaryBytes)).IsTrue();
 
-            OperationResult<ReleaseArtifactManifestDocument> verified = await sealer.VerifySealedDirectoryAsync(
+            OperationResult<VerifiedBundle> verified = await sealer.VerifySealedDirectoryAsync(
                 outputDir,
                 SemVerVersion.Parse("0.1.0").Value,
                 new GitOid(SampleCommit));

@@ -1,5 +1,6 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Primitives;
+using Release.Cli.Sealing;
 using Release.Cli.Tests.Infrastructure;
 using Release.Cli.Toolchain;
 using Release.Cli.Trust;
@@ -30,18 +31,20 @@ public sealed class SshBlobSignatureVerifierTests
         string allowedSignersBoth = await steward.WriteAllowedSignersAsync("allowed-signers-both", $"git,{repoANamespace.Value},{repoBNamespace.Value}");
 
         SshBlobSignatureVerifier verifier = new(new ProcessRunner());
+        var capture = await CapturedMetadata.ReadAsync(sumsPath, steward.RootDirectory, maximumBytes: 1024, CancellationToken.None);
+        await Assert.That(capture.IsSuccess).IsTrue();
 
         // 1. Valid verification under matching repo-alpha namespace
         OperationResult<VerifiedBlobSignatureInfo> valid = await verifier.VerifyAsync(
-            sumsPath, repoASig, allowedSignersRepoA, repoANamespace);
+            capture.Value!, repoASig, allowedSignersRepoA, repoANamespace);
         await Assert.That(valid.IsSuccess).IsTrue();
         await Assert.That(valid.Value!.SignerPrincipal).IsEqualTo("steward@openislamu.invalid");
 
         // 2. Worst Break #1: Replay valid repo-alpha signature against repo-beta (even if key is enrolled for both!)
         OperationResult<VerifiedBlobSignatureInfo> replayB = await verifier.VerifyAsync(
-            sumsPath, repoASig, allowedSignersRepoB, repoBNamespace);
+            capture.Value!, repoASig, allowedSignersRepoB, repoBNamespace);
         OperationResult<VerifiedBlobSignatureInfo> replayBoth = await verifier.VerifyAsync(
-            sumsPath, repoASig, allowedSignersBoth, repoBNamespace);
+            capture.Value!, repoASig, allowedSignersBoth, repoBNamespace);
 
         await Assert.That(replayB.IsSuccess).IsFalse();
         await Assert.That(replayB.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChecksumSignatureInvalid);
@@ -54,7 +57,7 @@ public sealed class SshBlobSignatureVerifierTests
         string rogueSig = await rogue.SignBlobAsync(rogueFile, repoANamespace.Value);
 
         OperationResult<VerifiedBlobSignatureInfo> unenrolled = await verifier.VerifyAsync(
-            rogueFile, rogueSig, allowedSignersRepoA, repoANamespace);
+            capture.Value!, rogueSig, allowedSignersRepoA, repoANamespace);
         await Assert.That(unenrolled.IsSuccess).IsFalse();
         await Assert.That(unenrolled.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChecksumSignatureInvalid);
     }

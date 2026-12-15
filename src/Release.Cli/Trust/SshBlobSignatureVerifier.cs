@@ -1,6 +1,7 @@
 using Release.Cli.Abstractions;
 using Release.Cli.Configuration;
 using Release.Cli.Primitives;
+using Release.Cli.Sealing;
 using Release.Cli.Trust.Models;
 
 namespace Release.Cli.Trust;
@@ -11,17 +12,16 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
     private readonly IProcessRunner _processRunner = processRunner;
 
     public async Task<OperationResult<VerifiedBlobSignatureInfo>> VerifyAsync(
-        string filePath,
+        CapturedMetadata payload,
         string signaturePath,
         string allowedSignersPath,
         OpenSshNamespace expectedNamespace,
         CancellationToken cancellationToken = default)
     {
-        string fullFile = Path.GetFullPath(filePath);
         string fullSig = Path.GetFullPath(signaturePath);
         string fullSigners = Path.GetFullPath(allowedSignersPath);
 
-        OperationResult inputCheck = ValidateInputFiles(fullFile, fullSig, fullSigners);
+        OperationResult inputCheck = ValidateInputFiles(payload, fullSig, fullSigners);
         if (!inputCheck.IsSuccess)
         {
             return OperationResult<VerifiedBlobSignatureInfo>.FailFrom(inputCheck);
@@ -33,7 +33,6 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
             return OperationResult<VerifiedBlobSignatureInfo>.FailFrom(principals);
         }
 
-        string payloadText = await File.ReadAllTextAsync(fullFile, cancellationToken);
         foreach (string principal in principals.Value!)
         {
             OperationResult<ProcessExecutionResult> verifyProc = await _processRunner.RunAsync(
@@ -47,7 +46,7 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
                         "-n", expectedNamespace.Value,
                         "-s", fullSig,
                     ],
-                    StandardInput: payloadText,
+                    StandardInput: payload.Text,
                     Timeout: TimeSpan.FromSeconds(30)),
                 cancellationToken);
 
@@ -56,7 +55,7 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
                 && verifyProc.Value.StandardOut.Contains($"Good \"{expectedNamespace.Value}\" signature", StringComparison.Ordinal))
             {
                 return OperationResult<VerifiedBlobSignatureInfo>.Ok(new VerifiedBlobSignatureInfo(
-                    fullFile,
+                    payload.FilePath,
                     fullSig,
                     expectedNamespace,
                     principal));
@@ -105,33 +104,27 @@ internal sealed class SshBlobSignatureVerifier(IProcessRunner processRunner)
                 $"ssh-keygen find-principals returned no principal for '{fullSig}'.");
     }
 
-    private static OperationResult ValidateInputFiles(string fullFile, string fullSig, string fullSigners)
+    private static OperationResult ValidateInputFiles(CapturedMetadata payload, string fullSig, string fullSigners)
     {
-        if (!File.Exists(fullSigners))
-        {
-            return OperationResult.Fail(DiagnosticCodes.ConfigNotFound, $"allowed-signers file not found at '{fullSigners}'.", ExitCodeCategory.NotConfigured);
-        }
-
-        if (!File.Exists(fullFile))
-        {
-            return OperationResult.Fail(DiagnosticCodes.ArtifactMissing, $"Signed checksum file not found at '{fullFile}'.");
-        }
-
         if (!File.Exists(fullSig))
         {
             return OperationResult.Fail(DiagnosticCodes.ChecksumSignatureMissing, $"Detached signature file not found at '{fullSig}'.");
         }
 
-        if (PathSafety.IsSymlinkOrReparsePoint(fullFile)
-            || PathSafety.IsSymlinkOrReparsePoint(fullSig)
+        if (!File.Exists(fullSigners))
+        {
+            return OperationResult.Fail(DiagnosticCodes.ConfigNotFound, $"allowed-signers file not found at '{fullSigners}'.", ExitCodeCategory.NotConfigured);
+        }
+
+        if (PathSafety.IsSymlinkOrReparsePoint(fullSig)
             || PathSafety.IsSymlinkOrReparsePoint(fullSigners))
         {
             return OperationResult.Fail(DiagnosticCodes.PathSymlinkRejected, "Symlinks are forbidden for signed checksums, signatures, or allowed-signers.");
         }
 
-        if (new FileInfo(fullFile).Length > MaximumSignedBlobBytes)
+        if (payload.SizeBytes > MaximumSignedBlobBytes || new FileInfo(fullSig).Length > MaximumSignedBlobBytes)
         {
-            return OperationResult.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded, $"Signed checksum file '{fullFile}' exceeds {MaximumSignedBlobBytes} byte ceiling.");
+            return OperationResult.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded, $"Signed checksum or signature exceeds {MaximumSignedBlobBytes} byte ceiling.");
         }
 
         return OperationResult.Ok();

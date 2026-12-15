@@ -136,16 +136,16 @@ internal sealed class ReleaseArtifactSealer(
             sha256SumsPath));
     }
 
-    public async Task<OperationResult<ReleaseArtifactManifestDocument>> VerifySealedDirectoryAsync(
+    public async Task<OperationResult<VerifiedBundle>> VerifySealedDirectoryAsync(
         string sealedDirectory,
         SemVerVersion expectedVersion,
-        GitOid expectedCommitOid,
+        GitOid? expectedCommitOid,
         CancellationToken cancellationToken = default)
     {
         string fullDir = Path.GetFullPath(sealedDirectory);
         if (!Directory.Exists(fullDir))
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.Fail(
+            return OperationResult<VerifiedBundle>.Fail(
                 DiagnosticCodes.ArtifactMissing,
                 $"Sealed directory '{fullDir}' does not exist.",
                 ExitCodeCategory.NotConfigured);
@@ -154,33 +154,33 @@ internal sealed class ReleaseArtifactSealer(
         OperationResult dirCheck = EnsureCleanFlatDirectory(fullDir);
         if (!dirCheck.IsSuccess)
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.FailFrom(dirCheck);
+            return OperationResult<VerifiedBundle>.FailFrom(dirCheck);
         }
 
         string manifestPath = Path.Combine(fullDir, ArtifactManifestFileName);
         string sumsPath = Path.Combine(fullDir, Sha256SumsFileName);
         if (!File.Exists(manifestPath) || !File.Exists(sumsPath))
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.Fail(
+            return OperationResult<VerifiedBundle>.Fail(
                 DiagnosticCodes.ArtifactMissing,
                 $"Sealed directory '{fullDir}' is missing '{ArtifactManifestFileName}' or '{Sha256SumsFileName}'.");
         }
 
-        OperationResult<string> manifestText = await ReadBoundedMetadataTextAsync(manifestPath, fullDir, cancellationToken);
-        OperationResult<string> sumsText = await ReadBoundedMetadataTextAsync(sumsPath, fullDir, cancellationToken);
+        OperationResult<CapturedMetadata> manifestText = await CapturedMetadata.ReadAsync(manifestPath, fullDir, _maximumMetadataFileBytes, cancellationToken);
+        OperationResult<CapturedMetadata> sumsText = await CapturedMetadata.ReadAsync(sumsPath, fullDir, _maximumMetadataFileBytes, cancellationToken);
         if (!manifestText.IsSuccess)
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.FailFrom(manifestText);
+            return OperationResult<VerifiedBundle>.FailFrom(manifestText);
         }
 
         if (!sumsText.IsSuccess)
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.FailFrom(sumsText);
+            return OperationResult<VerifiedBundle>.FailFrom(sumsText);
         }
 
-        if (sumsText.Value!.Contains("\r\n", StringComparison.Ordinal))
+        if (sumsText.Value!.Text.Contains('\r', StringComparison.Ordinal))
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.Fail(
+            return OperationResult<VerifiedBundle>.Fail(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 "SHA256SUMS must use canonical LF line endings.");
         }
@@ -188,11 +188,11 @@ internal sealed class ReleaseArtifactSealer(
         ReleaseArtifactManifestDocument? manifest;
         try
         {
-            manifest = JsonSerializer.Deserialize(manifestText.Value!, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
+            manifest = JsonSerializer.Deserialize(manifestText.Value!.Text, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
         }
         catch (JsonException ex)
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.Fail(
+            return OperationResult<VerifiedBundle>.Fail(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 $"Invalid {ArtifactManifestFileName}: {ex.Message}");
         }
@@ -202,23 +202,31 @@ internal sealed class ReleaseArtifactSealer(
             || !string.Equals(manifest.RepositorySlug, _releaseConfig.Repository.Slug, StringComparison.Ordinal)
             || !string.Equals(manifest.Version, expectedVersion.Value, StringComparison.Ordinal)
             || !string.Equals(manifest.TagName, expectedVersion.TagName, StringComparison.Ordinal)
-            || !string.Equals(manifest.CommitOid, expectedCommitOid.Value, StringComparison.Ordinal))
+            || !GitOid.Parse(manifest.CommitOid).IsSuccess
+            || (expectedCommitOid is { } expected && manifest.CommitOid != expected.Value))
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.Fail(
+            return OperationResult<VerifiedBundle>.Fail(
                 DiagnosticCodes.ArtifactDigestMismatch,
                 "Sealed release-artifact-manifest.v1.json identity does not match expected repository/version/tag/commit.");
         }
 
-        OperationResult<Dictionary<string, Sha256Digest>> parsedSums = ParseSha256Sums(sumsText.Value);
+        OperationResult<Dictionary<string, Sha256Digest>> parsedSums = ParseSha256Sums(sumsText.Value.Text);
         if (!parsedSums.IsSuccess)
         {
-            return OperationResult<ReleaseArtifactManifestDocument>.FailFrom(parsedSums);
+            return OperationResult<VerifiedBundle>.FailFrom(parsedSums);
         }
 
-        OperationResult verifyAll = await VerifyManifestAndSumsEntriesAsync(fullDir, manifest, parsedSums.Value!, cancellationToken);
+        OperationResult verifyAll = await VerifyManifestAndSumsEntriesAsync(
+            fullDir, manifest, manifestText.Value.Digest, parsedSums.Value!, cancellationToken);
+        if (verifyAll.IsSuccess && !string.Equals(
+            sumsText.Value.Text, BuildCanonicalSha256Sums(manifest.Artifacts, manifestText.Value.Digest), StringComparison.Ordinal))
+        {
+            return OperationResult<VerifiedBundle>.Fail(DiagnosticCodes.ArtifactDigestMismatch, "Noncanonical SHA256SUMS.");
+        }
+
         return verifyAll.IsSuccess
-            ? OperationResult<ReleaseArtifactManifestDocument>.Ok(manifest)
-            : OperationResult<ReleaseArtifactManifestDocument>.FailFrom(verifyAll);
+            ? OperationResult<VerifiedBundle>.Ok(new VerifiedBundle(manifest, sumsText.Value))
+            : OperationResult<VerifiedBundle>.FailFrom(verifyAll);
     }
 
     private async Task<OperationResult<Dictionary<string, DeclaredArtifactDescriptor>>> BuildDeclaredInventoryAsync(
@@ -264,14 +272,14 @@ internal sealed class ReleaseArtifactSealer(
                 : OperationResult.Ok();
         }
 
-        OperationResult<string> json = await ReadBoundedMetadataTextAsync(imageManifestPath, fullStaging, cancellationToken);
+        var json = await CapturedMetadata.ReadAsync(imageManifestPath, fullStaging, _maximumMetadataFileBytes, cancellationToken);
         if (!json.IsSuccess)
         {
             return json.ToNonGeneric();
         }
 
         ReleaseImageManifestValidator validator = new(_releaseConfig.Deliverables);
-        OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json.Value!, version, commitOid);
+        OperationResult<ReleaseImageManifestDocument> validated = validator.ParseAndValidate(json.Value!.Text, version, commitOid);
         if (!validated.IsSuccess)
         {
             return validated.ToNonGeneric();
@@ -297,14 +305,14 @@ internal sealed class ReleaseArtifactSealer(
                 : OperationResult.Ok();
         }
 
-        OperationResult<string> json = await ReadBoundedMetadataTextAsync(pkgManifestPath, fullStaging, cancellationToken);
+        var json = await CapturedMetadata.ReadAsync(pkgManifestPath, fullStaging, _maximumMetadataFileBytes, cancellationToken);
         if (!json.IsSuccess)
         {
             return json.ToNonGeneric();
         }
 
         ReleasePackageManifestBuilder builder = new(_releaseConfig.Deliverables, _maximumBinaryFileBytes, _maximumMetadataFileBytes);
-        OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!, version, commitOid);
+        OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!.Text, version, commitOid);
         if (!validated.IsSuccess)
         {
             return validated.ToNonGeneric();
@@ -375,6 +383,7 @@ internal sealed class ReleaseArtifactSealer(
     private async Task<OperationResult> VerifyManifestAndSumsEntriesAsync(
         string fullDir,
         ReleaseArtifactManifestDocument manifest,
+        Sha256Digest manifestDigest,
         Dictionary<string, Sha256Digest> sumsMap,
         CancellationToken cancellationToken)
     {
@@ -423,15 +432,8 @@ internal sealed class ReleaseArtifactSealer(
                 "SHA256SUMS entry count does not match release-artifact-manifest.v1.json.");
         }
 
-        OperationResult<(Sha256Digest Digest, long SizeBytes)> manifestHash = await StreamingFileHasher.HashAndOptionallyStageAsync(
-            Path.Combine(fullDir, ArtifactManifestFileName), fullDir, null, _maximumMetadataFileBytes, cancellationToken);
-        if (!manifestHash.IsSuccess)
-        {
-            return manifestHash.ToNonGeneric();
-        }
-
         if (!sumsMap.TryGetValue(ArtifactManifestFileName, out Sha256Digest expectedManifestDigest)
-            || !manifestHash.Value.Digest.FixedTimeEquals(expectedManifestDigest))
+            || !manifestDigest.FixedTimeEquals(expectedManifestDigest))
         {
             return OperationResult.Fail(DiagnosticCodes.ArtifactDigestMismatch, "SHA256SUMS digest mismatch for release-artifact-manifest.v1.json.");
         }
@@ -463,28 +465,6 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         return OperationResult.Ok();
-    }
-
-    private async Task<OperationResult<string>> ReadBoundedMetadataTextAsync(
-        string filePath,
-        string rootDir,
-        CancellationToken cancellationToken)
-    {
-        OperationResult symlinkCheck = PathSafety.EnsureNoSymlinkOrReparsePointInChain(filePath, rootDir);
-        if (!symlinkCheck.IsSuccess)
-        {
-            return OperationResult<string>.Fail(DiagnosticCodes.ArtifactSymlinkRejected, symlinkCheck.Message!);
-        }
-
-        FileInfo info = new(filePath);
-        if (info.Length > _maximumMetadataFileBytes)
-        {
-            return OperationResult<string>.Fail(
-                DiagnosticCodes.ArtifactSizeCeilingExceeded,
-                $"Metadata file '{Path.GetFileName(filePath)}' exceeds {_maximumMetadataFileBytes} byte ceiling.");
-        }
-
-        return OperationResult<string>.Ok(await File.ReadAllTextAsync(filePath, cancellationToken));
     }
 
     private static OperationResult EnsureCleanFlatDirectory(string directory)

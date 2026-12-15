@@ -151,62 +151,31 @@ internal sealed class PublicChangelogSynchronizer(
                 continue;
             }
 
-            string manifestPath = Path.Combine(versionDir, ReleaseArtifactSealer.ArtifactManifestFileName);
-            string sumsPath = Path.Combine(versionDir, ReleaseArtifactSealer.Sha256SumsFileName);
-            string sigPath = sumsPath + ".sig";
-
-            if (!File.Exists(manifestPath) || !File.Exists(sumsPath))
-            {
-                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.Fail(
-                    DiagnosticCodes.ArtifactMissing,
-                    $"Archived release '{dirName}' is missing sealed manifest or SHA256SUMS.");
-            }
-
-            OperationResult<VerifiedBlobSignatureInfo> sigResult = await _signatureVerifier.VerifyAsync(
-                sumsPath,
-                sigPath,
-                allowedSignersPath,
-                _releaseConfig.Trust.ChecksumNamespace,
-                cancellationToken);
-            if (!sigResult.IsSuccess)
-            {
-                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.FailFrom(sigResult);
-            }
-
-            ReleaseArtifactManifestDocument? rawManifest = JsonSerializer.Deserialize(
-                await File.ReadAllTextAsync(manifestPath, cancellationToken),
-                ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
-
-            if (rawManifest is null)
-            {
-                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.Fail(
-                    DiagnosticCodes.ArtifactDigestMismatch,
-                    $"Failed deserializing archived manifest for '{dirName}'.");
-            }
-
-            OperationResult<GitOid> commitOid = GitOid.Parse(rawManifest.CommitOid);
-            if (!commitOid.IsSuccess)
-            {
-                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.FailFrom(commitOid);
-            }
-
-            OperationResult<ReleaseArtifactManifestDocument> verifiedSeal = await _sealer.VerifySealedDirectoryAsync(
-                versionDir,
-                parsedVersion.Value,
-                commitOid.Value,
-                cancellationToken);
+            var verifiedSeal = await _sealer.VerifySealedDirectoryAsync(
+                versionDir, parsedVersion.Value, expectedCommitOid: null, cancellationToken);
             if (!verifiedSeal.IsSuccess)
             {
                 return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.FailFrom(verifiedSeal);
             }
 
-            Sha256Digest sumsDigest = Sha256Digest.Compute(await File.ReadAllBytesAsync(sumsPath, cancellationToken));
+            VerifiedBundle bundle = verifiedSeal.Value!;
+            var signature = await _signatureVerifier.VerifyAsync(
+                bundle.Checksums,
+                signaturePath: bundle.Checksums.FilePath + ".sig",
+                allowedSignersPath,
+                expectedNamespace: _releaseConfig.Trust.ChecksumNamespace,
+                cancellationToken);
+            if (!signature.IsSuccess)
+            {
+                return OperationResult<IReadOnlyList<(SemVerVersion, PublicationReleaseRecord)>>.FailFrom(signature);
+            }
+
             string notesRel = $"{_releaseConfig.Changelog.ArchiveRoot.Value}/{dirName}/release-notes.md";
             verified.Add((parsedVersion.Value, new PublicationReleaseRecord(
                 parsedVersion.Value.Value,
                 parsedVersion.Value.TagName,
-                commitOid.Value.Value,
-                sumsDigest.Value,
+                bundle.Manifest.CommitOid,
+                bundle.Checksums.Digest.Value,
                 notesRel)));
         }
 

@@ -72,7 +72,7 @@ internal sealed class VerifyChecksumsCommand(
 
             string dir = Path.GetFullPath(parseResult.GetValue(dirOption)!);
             ReleaseArtifactSealer sealer = new(ctx.Value!.Config);
-            OperationResult<ReleaseArtifactManifestDocument> verified = await sealer.VerifySealedDirectoryAsync(
+            OperationResult<VerifiedBundle> verified = await sealer.VerifySealedDirectoryAsync(
                 dir, version.Value, commit.Value, cancellationToken);
             if (!verified.IsSuccess)
             {
@@ -80,8 +80,8 @@ internal sealed class VerifyChecksumsCommand(
             }
 
             bool requireSig = parseResult.GetValue(requireSignatureOption);
-            string sumsPath = Path.Combine(dir, ReleaseArtifactSealer.Sha256SumsFileName);
-            string sigPath = sumsPath + ".sig";
+            VerifiedBundle bundle = verified.Value!;
+            string sigPath = bundle.Checksums.FilePath + ".sig";
             string signerSummary = "unsigned";
 
             if (requireSig || File.Exists(sigPath))
@@ -96,7 +96,7 @@ internal sealed class VerifyChecksumsCommand(
                 }
 
                 OperationResult<VerifiedBlobSignatureInfo> sigResult = await _signatureVerifier.VerifyAsync(
-                    sumsPath, sigPath, signersPath.Value!, ctx.Value.Config.Trust.ChecksumNamespace, cancellationToken);
+                    bundle.Checksums, sigPath, signersPath.Value!, ctx.Value.Config.Trust.ChecksumNamespace, cancellationToken);
                 if (!sigResult.IsSuccess)
                 {
                     return _contextLoader.EmitFailure(sigResult);
@@ -105,7 +105,7 @@ internal sealed class VerifyChecksumsCommand(
                 signerSummary = sigResult.Value!.SignerPrincipal;
             }
 
-            _output.WriteLine($"verified_checksums: version={version.Value.Value} artifacts={verified.Value!.Artifacts.Count} signer={signerSummary}");
+            _output.WriteLine($"verified_checksums: version={version.Value.Value} artifacts={bundle.Manifest.Artifacts.Count} signer={signerSummary}");
             return ExitCodes.Success;
         });
 

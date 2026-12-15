@@ -99,6 +99,8 @@ cosign verify \
 
 ## Step 4: Air-Gapped Offline Verification (`SHA256SUMS.sig`)
 
+Run `islamu-release verify-checksums --directory <bundle> --version <version> --tag <tag> --commit <oid> --require-signature` from the configured repository to check the complete bundle against the expected release. Use the full commit ID from the independently verified tag. A missing signature fails in required mode. Without `--require-signature`, only an absent signature can yield `signer=unsigned`; a present but invalid or foreign signature always fails. An unsigned result confirms consistency, not authorization.
+
 > **Important Availability Note:** `SHA256SUMS.sig` is **not** created by GitHub Actions CI and is **not** included in the initial GitHub Release assets — because CI never holds the maintainer's private SSH key. After the GitHub Release publishes, the operator independently verifies `SHA256SUMS` via Cosign, signs it locally offline with `ssh-keygen -Y sign`, and commits it to the repository at `docs/internal/releases/<version>/SHA256SUMS.sig` alongside the post-release changelog sync PR.
 >
 > Until that post-release PR is merged, air-gapped environments should run Step 3A (`cosign verify-blob`) on an online verification station before transferring the verified assets.
