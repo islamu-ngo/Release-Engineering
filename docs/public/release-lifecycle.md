@@ -112,6 +112,8 @@ Push signed tag vX.Y.Z
 
 See [Actions & Reusable Workflows](actions-and-workflows.md) and [ADR-003](../internal/adr/ADR-003-composite-actions-oidc-identity-isolation.md) for full permission boundaries and Fulcio OIDC details.
 
+**Release Engineering self-publication:** In addition to the generic consumer flow, the repository publishes its tool to NuGet before GitHub promotion. A registry conflict cannot confirm which build NuGet accepted. Only a confirmed original push and matching seal and bundle evidence allow a GitHub-only retry. Package search availability is a separate post-release check. For uncertain results, [stop and reconcile read-only](../internal/RELEASE_RUNBOOK.md#if-publication-stops).
+
 #### Step 3: Post-Release Offline Countersigning & Tracked Changelog Sync (2-Minute Local Step → PR)
 
 The **GitHub Release page already has the full 3-persona release notes and Cosign/SLSA proofs** immediately after job 5. To also enable **air-gapped offline verification** and update the repository's tracked `docs/public/changelog/README.md` (see [Verification & Trust](verification-and-trust.md#step-4-air-gapped-offline-verification-sha256sumssig) and [Release Runbook](../internal/RELEASE_RUNBOOK.md#5-post-release-verification-offline-countersigning--changelog-sync)):

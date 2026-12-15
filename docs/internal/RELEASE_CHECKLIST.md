@@ -21,7 +21,7 @@ Mandatory pre-tag and post-tag verification gates for cutting any release of **`
 
 ## Post-Tag Verification Gates
 
-- [ ] **CI Pipeline Complete:** `.github/workflows/release.yml` succeeded across `preflight`, `build`, `prepare-and-seal`, `sign-and-attest`, `publish-nuget`, and `publish-release`.
+- [ ] **CI Pipeline Complete:** `.github/workflows/release.yml` succeeded across `preflight`, `build`, `prepare-and-seal`, all `sign-and-attest` legs, `registry-ready`, `publish-nuget`, `verify-acceptance` and `publish-release`. Confirm the receipt matches the original package, seal and bundle. On any uncertain write, follow the [read-only reconciliation procedure](RELEASE_RUNBOOK.md#if-publication-stops).
 - [ ] **NuGet.org Verified:** `ISLAMU.Release` `<VERSION>` installs cleanly anonymously via `dotnet tool restore` in a clean temp directory and runs `dotnet tool run islamu-release -- --version`.
 - [ ] **Cosign & SLSA Verified:** `cosign verify-blob` passed against `https://github.com/islamu-ngo/Release-Engineering/.github/workflows/release.yml@refs/tags/v<VERSION>` and `gh attestation verify` passed for provenance and each archive's `--predicate-type https://cyclonedx.org/bom`.
 - [ ] **Offline Countersignature Committed:** Sign `docs/internal/releases/<VERSION>/SHA256SUMS` locally under `islamu.release-engineering.release-checksums`. Verify with `islamu-release verify-checksums --require-signature`. Check the staged archive, including `.nupkg` and `SHA256SUMS.sig`, from a separate index export per the [runbook](RELEASE_RUNBOOK.md). Merge all members with both generated ledger files only after `sync-public-changelog --check` succeeds.

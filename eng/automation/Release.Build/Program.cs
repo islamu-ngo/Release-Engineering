@@ -30,6 +30,9 @@ internal static class Program
                 case ["binary-smoke", var binary]:
                     await ConsumerSmoke.RunBinaryAsync(root, workspace.Path, Path.GetFullPath(binary));
                     break;
+                case ["registry-candidate" or "registry-ready" or "registry-confirm"]:
+                    await RegistryRecovery.RunAsync(args[0]);
+                    break;
                 default:
                     await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY");
                     return 64;

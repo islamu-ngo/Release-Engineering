@@ -21,6 +21,27 @@ public sealed class RequiredGateTests
         "dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check";
 
     [Test]
+    [Arguments("prepare-and-seal", "registry-candidate")]
+    [Arguments("registry-ready", "registry-ready")]
+    [Arguments("verify-acceptance", "registry-confirm")]
+    public async Task Release_RequiresReadOnlyEvidenceBeforePublication(string jobName, string operation)
+    {
+        var jobs = ReadWorkflow("release.yml")["jobs"];
+        var job = (YamlMappingNode)jobs[jobName];
+        await Assert.That(IsRequired(job)).IsTrue();
+        await Assert.That(((YamlMappingNode)job["permissions"]).Children.Count).IsEqualTo(1);
+        await Assert.That(job["permissions"]["contents"].ToString()).IsEqualTo("read");
+        string command = $"dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- {operation}";
+        var step = ((YamlSequenceNode)job["steps"]).Children.Cast<YamlMappingNode>()
+            .Single(candidate => candidate.Children.TryGetValue("run", out var script) && script.ToString() == command);
+        await Assert.That(IsRequired(step)).IsTrue();
+        await Assert.That(step["env"]["RELEASE_NEEDS"].ToString()).IsEqualTo("${{ toJSON(needs) }}");
+        var publisher = (YamlMappingNode)jobs["publish-release"];
+        await Assert.That(IsRequired(publisher)).IsTrue();
+        await Assert.That(((YamlSequenceNode)publisher["needs"]).Children.Select(node => node.ToString())).Contains("publish-nuget");
+    }
+
+    [Test]
     public async Task Ci_RequiresFullSuiteAndReadOnlyLedgerOnMainAsync()
     {
         await Assert.That(MissingGate(ReadWorkflow())).IsNull();
@@ -136,7 +157,7 @@ public sealed class RequiredGateTests
     private static YamlMappingNode FindStep(YamlSequenceNode steps, string name) =>
         steps.Children.OfType<YamlMappingNode>().Single(step => Named(step, name));
 
-    private static YamlMappingNode ReadWorkflow()
+    private static YamlMappingNode ReadWorkflow(string file = "ci.yml")
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Release.slnx")))
@@ -145,7 +166,7 @@ public sealed class RequiredGateTests
         }
 
         string repository = root?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
-        using StreamReader reader = File.OpenText(Path.Combine(repository, ".github", "workflows", "ci.yml"));
+        using StreamReader reader = File.OpenText(Path.Combine(repository, ".github", "workflows", file));
         YamlStream stream = new();
         stream.Load(reader);
         return (YamlMappingNode)stream.Documents.Single().RootNode;

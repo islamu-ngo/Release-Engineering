@@ -75,10 +75,18 @@ Watch `.github/workflows/release.yml` execute:
 2. `build` — packs `ISLAMU.Release` NuGet tool (version stamped by `MinVer`) and publishes trimmed self-contained single-file binaries (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`).
 3. `prepare-and-seal` — runs `git-cliff --no-exec --offline`, generates `Syft` CycloneDX SBOMs, runs `build-package-manifest`, and executes two-tier streaming `seal-artifacts` to emit `release-packages.v1.json`, `release-artifact-manifest.v1.json`, and `SHA256SUMS`.
 4. `sign-and-attest` — the `files` matrix leg signs and verifies `SHA256SUMS` with keyless Cosign OIDC under `https://github.com/islamu-ngo/Release-Engineering/.github/workflows/release.yml@refs/tags/v<VERSION>` and attests file provenance. Four package legs use `actions/attest` v4 with their paired CycloneDX predicates.
-5. `publish-nuget` — authenticates via NuGet Trusted Publishing OIDC (`NuGet/login`) and pushes `ISLAMU.Release.<VERSION>.nupkg` to `nuget.org`.
-6. `publish-release` — verifies uploaded asset round-trip SHA-256 digests and publishes the GitHub Release atomically, followed by optional contributor enrichment.
+5. `registry-ready` — a read-only job binds the original sealed package identity and upload ID/digest to the bundle ID/digest from the `files` leg. All five signing legs must succeed.
+6. `publish-nuget` — rechecks the tag and staged package. Only the original attempt authenticates via NuGet Trusted Publishing and pushes `ISLAMU.Release.<VERSION>.nupkg`. Only a successful push acknowledges the exact receipt.
+7. `verify-acceptance` — independently rebuilds the receipt from the original job outputs and requires an exact match and successful dependencies. This read-only job does not query NuGet.
+8. `publish-release` — downloads the seal and bundle by their original artifact IDs, verifies the tag, draft and uploaded bytes, then promotes once. Optional credits follow.
 
-NuGet and GitHub are not one transaction. If GitHub publication fails after NuGet succeeds, verify the existing package and rerun only failed jobs with the original sealed artifact and bundle. NuGet uses `--skip-duplicate`; this is not a content comparison. A complete matching draft can resume. Investigate partial drafts, moved tags and mismatched assets manually: never overwrite a release, replace assets or recreate a tag.
+### If publication stops
+
+NuGet and GitHub are not one transaction. **Push accepted** means the original command succeeded, not that the package is indexed, available or byte-identical after registry signing.
+
+- If the reply was lost, a duplicate was reported, a job failed or evidence expired, **hold publication**. Do not retry the push, rebuild the same version, infer acceptance from a registry listing or create a release by hand.
+- Reconcile read-only: record the run ID, original attempt, workflow revision, annotated tag object and commit. Check the original job results, package ID/version/length/SHA-256 and checksum-file SHA-256, seal and bundle artifact IDs and transport digests. Inspect NuGet status and any GitHub draft, body and assets without writing. Escalate unresolved differences to the release steward. Never replace a tag or asset.
+- Only after confirmed original acceptance may a GitHub-only retry reuse the original outputs in the same run. Rerun only the failed verification or GitHub publication job and its downstream jobs. A fresh release can be created once; a complete matching draft can resume without uploading again. Stop on partial, changed or published state, or if any required job output is unavailable.
 
 ---
 

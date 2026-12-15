@@ -1,0 +1,215 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Release.Cli.Abstractions;
+using Release.Cli.Toolchain;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+using YamlDotNet.RepresentationModel;
+
+namespace Release.Cli.Tests.Commands;
+
+public sealed class RegistryRecoveryTests
+{
+    private const string Package = "ISLAMU.Release.1.2.3.nupkg";
+    private const string DigestA = "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd";
+    private const string DigestB = "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c";
+    private static readonly string Commit = new('a', 40);
+    private static readonly string Tag = new('b', 40);
+    private static readonly string SealDigest = new('c', 64);
+    private static readonly string BundleDigest = new('d', 64);
+
+    [Test]
+    public async Task Workflow_ConflictCannotReportAcceptanceOrReachGitHubByName()
+    {
+        string root = await RepositoryAsync();
+        using StreamReader reader = File.OpenText(Path.Combine(root, ".github", "workflows", "release.yml"));
+        YamlStream workflow = new();
+        workflow.Load(reader);
+        YamlNode jobs = workflow.Documents.Single().RootNode["jobs"];
+        YamlNode nuget = jobs["publish-nuget"];
+        YamlNode push = Steps(nuget).Single(step => step.Children.TryGetValue("run", out var run)
+            && run.ToString().Contains("dotnet nuget push", StringComparison.Ordinal));
+        await Assert.That(push["run"].ToString()).DoesNotContain("--skip-duplicate");
+        await Assert.That(push["id"].ToString()).IsEqualTo("push");
+        await Assert.That(push["if"].ToString()).Contains("github.run_attempt == '1'");
+        await Assert.That(((YamlMappingNode)push).Children.ContainsKey("continue-on-error")).IsFalse();
+        await Assert.That(nuget["outputs"]["accepted"].ToString())
+            .IsEqualTo("${{ steps.push.outcome == 'success' && needs.registry-ready.outputs.receipt || '' }}");
+        await Assert.That(jobs["sign-and-attest"]["outputs"]["bundle"].ToString()).Contains("steps.upload.outputs.artifact-id");
+        await Assert.That(Steps(jobs["sign-and-attest"]).Single(step =>
+            step.Children.TryGetValue("id", out var id) && id.ToString() == "upload")["if"].ToString()).IsEqualTo("matrix.subject == 'files'");
+        YamlNode publisher = jobs["publish-release"];
+        await Assert.That(((YamlSequenceNode)publisher["needs"]).Children.Select(node => node.ToString())).Contains("verify-acceptance");
+        await Assert.That(((YamlSequenceNode)jobs["verify-acceptance"]["needs"]).Children.Select(node => node.ToString())).Contains("publish-nuget");
+        foreach (string job in new[] { "sign-and-attest", "publish-nuget", "publish-release" })
+        {
+            var privileged = (YamlMappingNode)jobs[job];
+            await Assert.That(privileged.Children.ContainsKey("continue-on-error")).IsFalse();
+            foreach (var step in Steps(privileged))
+            {
+                if (step.Children.TryGetValue("run", out var script))
+                {
+                    await Assert.That(script.ToString()).DoesNotContain("Release.Build");
+                }
+            }
+        }
+
+        YamlMappingNode[] downloads = Steps(publisher).Where(step => step["uses"].ToString().StartsWith("actions/download-artifact@", StringComparison.Ordinal)).ToArray();
+        await Assert.That(downloads.Length).IsEqualTo(2);
+        foreach (string field in new[] { "sealId", "bundleId" })
+        {
+            string expected = "${{ fromJSON(needs.verify-acceptance.outputs.receipt)." + field + " }}";
+            var transfer = (YamlMappingNode)downloads.Single(step => step["with"]["artifact-ids"].ToString() == expected)["with"];
+            await Assert.That(transfer.Children.ContainsKey("name")).IsFalse();
+            await Assert.That(transfer["digest-mismatch"].ToString()).IsEqualTo("error");
+        }
+
+        static IEnumerable<YamlMappingNode> Steps(YamlNode job) =>
+            ((YamlSequenceNode)job["steps"]).Children.Cast<YamlMappingNode>();
+    }
+
+    [Test]
+    [Arguments("lost-reply")]
+    [Arguments("duplicate")]
+    [Arguments("different-bytes")]
+    [Arguments("bundle")]
+    [Arguments("seal")]
+    [Arguments("signing-failed")]
+    [Arguments("missing-leg")]
+    [Arguments("seal-digest")]
+    [Arguments("bundle-id")]
+    [Arguments("wrong-run")]
+    [Arguments("lost-output")]
+    [Arguments("retry-confirmed")]
+    public async Task Registry_OnlyConfirmedOriginalCanResumeOnLaterAttempt(string scenario)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("registry-replay-");
+        try
+        {
+            string root = await RepositoryAsync();
+            var needs = new JsonObject
+            {
+                ["preflight"] = Success(new() { ["version"] = "1.2.3", ["commit"] = Commit, ["tag-object"] = Tag }),
+            };
+            Dictionary<string, string?> environment = new()
+            {
+                ["GITHUB_REPOSITORY"] = "islamu-ngo/sample",
+                ["GITHUB_REF_NAME"] = "v1.2.3",
+                ["GITHUB_WORKFLOW_SHA"] = Commit,
+                ["GITHUB_RUN_ID"] = "1234",
+                ["GITHUB_RUN_ATTEMPT"] = "1",
+                ["SEALED_DIRECTORY"] = temp.FullName,
+                ["SEAL_ID"] = "101",
+                ["SEAL_DIGEST"] = SealDigest,
+            };
+            string original = await CandidateAsync("A", DigestA);
+            JsonObject seal = new() { ["candidate"] = original, ["sealed"] = "101", ["seal-digest"] = SealDigest };
+            seal["subjects"] = """["files","linux-amd64","linux-arm64","osx-arm64","windows"]""";
+            JsonObject signing = new() { ["bundle"] = "102", ["bundle-digest"] = BundleDigest, ["signed-seal"] = "101" };
+            needs["prepare-and-seal"] = Success(seal);
+            needs["sign-and-attest"] = Success(signing);
+            string receipt = await InvokeAsync("registry-ready", expectedExit: 0);
+
+            // Independent registry store: the first write lands even when the acknowledgement is lost.
+            Dictionary<string, string> registry = new(StringComparer.Ordinal) { [Package] = DigestA };
+            JsonObject acceptance = new() { ["accepted"] = receipt };
+            needs["publish-nuget"] = Success(acceptance);
+            needs["registry-ready"] = Success(new() { ["receipt"] = receipt });
+            switch (scenario)
+            {
+                case "duplicate":
+                case "different-bytes":
+                    await Assert.That(registry.TryAdd(Package, DigestB)).IsFalse();
+                    seal["candidate"] = await CandidateAsync("B", DigestB);
+                    if (scenario == "duplicate")
+                    {
+                        needs["publish-nuget"]!["result"] = "failure";
+                        acceptance["accepted"] = "";
+                    }
+
+                    break;
+                case "lost-reply": needs["publish-nuget"]!["result"] = "failure"; break;
+                case "lost-output": acceptance.Remove("accepted"); break;
+                case "bundle": signing["bundle-digest"] = new string('e', 64); break;
+                case "seal": seal["sealed"] = "109"; break;
+                case "seal-digest": seal["seal-digest"] = new string('f', 64); break;
+                case "bundle-id": signing["bundle"] = "103"; break;
+                case "missing-leg": seal["subjects"] = """["files"]"""; break;
+                case "signing-failed": needs["sign-and-attest"]!["result"] = "failure"; break;
+                case "wrong-run": environment["GITHUB_RUN_ID"] = "1235"; break;
+                case "retry-confirmed": break;
+                default: throw new ArgumentOutOfRangeException(nameof(scenario));
+            }
+
+            environment["GITHUB_RUN_ATTEMPT"] = "2";
+            string retryPush = await InvokeAsync("registry-ready", expectedExit: 1);
+            await Assert.That(retryPush).IsEqualTo(string.Empty);
+            bool confirmed = scenario == "retry-confirmed";
+            string authorization = await InvokeAsync("registry-confirm", expectedExit: confirmed ? 0 : 1);
+            await Assert.That(authorization).IsEqualTo(confirmed ? receipt : string.Empty);
+            await Assert.That(registry[Package]).IsEqualTo(DigestA);
+
+            async Task<string> CandidateAsync(string bytes, string digest)
+            {
+                await WriteFixtureAsync(temp.FullName, bytes, digest);
+                string candidate = await InvokeAsync("registry-candidate", expectedExit: 0);
+                await Assert.That(candidate).Contains(digest);
+                return candidate;
+            }
+
+            async Task<string> InvokeAsync(string command, int expectedExit)
+            {
+                string file = Path.Combine(temp.FullName, Guid.NewGuid().ToString("N"));
+                environment["GITHUB_OUTPUT"] = file;
+                environment["RELEASE_NEEDS"] = needs.ToJsonString();
+                var result = await new ProcessRunner().RunAsync(new ProcessExecutionRequest(
+                    FileName: "dotnet",
+                    Arguments: ["eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll", command],
+                    WorkingDirectory: root, EnvironmentVariables: environment));
+                await Assert.That(result.IsSuccess).IsTrue();
+                await Assert.That(result.Value!.ExitCode).IsEqualTo(expectedExit);
+                if (!File.Exists(file))
+                {
+                    return string.Empty;
+                }
+
+                string[] output = File.ReadLines(file).Single().Split('=', 2);
+                await Assert.That(output[0]).IsEqualTo(command == "registry-candidate" ? "candidate" : "receipt");
+                return output[1];
+            }
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    private static JsonObject Success(JsonObject outputs) => new() { ["result"] = "success", ["outputs"] = outputs };
+
+    private static async Task<string> RepositoryAsync()
+    {
+        var result = await new ProcessRunner().RunAsync(new ProcessExecutionRequest(
+            "git", ["rev-parse", "--show-toplevel"], AppContext.BaseDirectory));
+        return result.Value!.StandardOut.Trim();
+    }
+
+    private static async Task WriteFixtureAsync(string directory, string bytes, string digest)
+    {
+        await File.WriteAllTextAsync(Path.Combine(directory, Package), bytes);
+        string package = $$"""{"fileName":"{{Package}}","sha256":"{{digest}}","sizeBytes":1}""";
+        string packages = $$"""{"schemaVersion":1,"version":"1.2.3","commitOid":"{{Commit}}","packages":[{{package}}]}""";
+        string packageHash = Hash(packages);
+        string manifest = $$"""
+            {"schemaVersion":1,"repositorySlug":"islamu-ngo/sample","version":"1.2.3","tagName":"v1.2.3","commitOid":"{{Commit}}",
+            "artifacts":[{{package}},{"fileName":"release-packages.v1.json","sha256":"{{packageHash}}","sizeBytes":{{Encoding.UTF8.GetByteCount(packages)}}}]}
+            """;
+        await File.WriteAllTextAsync(Path.Combine(directory, "release-packages.v1.json"), packages);
+        await File.WriteAllTextAsync(Path.Combine(directory, "release-artifact-manifest.v1.json"), manifest);
+        await File.WriteAllTextAsync(Path.Combine(directory, "SHA256SUMS"),
+            $"{digest}  {Package}\n{Hash(manifest)}  release-artifact-manifest.v1.json\n{packageHash}  release-packages.v1.json\n");
+
+        static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    }
+}

@@ -66,6 +66,8 @@ Run one matrix leg per `subject` from preparation, passing the downloaded `direc
 ### `actions/publish-release`
 Creates or safely resumes a draft GitHub Release, verifies uploaded bytes end-to-end, and publishes atomically once.
 
+The action does not establish registry acceptance. In Release Engineering's own workflow, `registry-ready` binds the sealed candidate to the signing bundle before the first NuGet push. `verify-acceptance` requires the original successful acknowledgement before this action can run. Both artifacts are downloaded by immutable ID with digest mismatch treated as failure. A duplicate version or lost response is a stop, not a successful retry. See the [operator recovery procedure](../internal/RELEASE_RUNBOOK.md#if-publication-stops).
+
 - **Inputs:** `directory` (flat sealed files), `bundle` (the separately verified `SHA256SUMS.sigstore.json` outside that directory), `tag` (`v` plus SemVer), `tag-object` (annotated object SHA), `commit` (peeled commit SHA), and `token` (caller job token). The tag determines prerelease status; build metadata does not.
 - **Outputs:** `release-id` and `url` after successful publication.
 - **Runner:** Linux with Bash, GNU coreutils, curl and jq. Allow temporary disk space for a private copy of the inputs. Serialize runs per tag without cancelling an active publisher.
