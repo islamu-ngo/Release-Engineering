@@ -1,0 +1,97 @@
+name: Sign and attest a sealed release subject
+description: >-
+  Run in the caller's Linux release.yml tag job with id-token and attestations write.
+  For images, log in to the target registry first and grant package write access.
+inputs:
+  directory:
+    description: Flat unsigned output of seal-artifacts.
+    required: true
+  subject:
+    description: "Matrix entry: files, a package filename with a paired SBOM, or a canonical image@sha256:digest."
+    default: files
+    required: false
+  token:
+    description: Caller GitHub token for attestation uploads.
+    default: ${{ github.token }}
+    required: false
+outputs:
+  bundle:
+    description: Absolute path to the verified SHA256SUMS.sigstore.json (files only).
+    value: ${{ steps.sign.outputs.bundle }}
+runs:
+  using: composite
+  steps:
+    - name: Verify the caller, sealed inventory and matrix subject
+      id: subject
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        SUBJECT: ${{ inputs.subject }}
+      run: bash "$GITHUB_ACTION_PATH/subjects.sh"
+
+    - name: Install verified Cosign
+      if: steps.subject.outputs.mode != 'package'
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: v3.1.6
+        install-dir: ${{ steps.subject.outputs.work }}/bin
+
+    - name: Sign and verify against the exact caller workflow and tag
+      id: sign
+      if: steps.subject.outputs.mode != 'package'
+      shell: bash
+      env:
+        WORK: ${{ steps.subject.outputs.work }}
+        MODE: ${{ steps.subject.outputs.mode }}
+        IMAGE_NAME: ${{ steps.subject.outputs.name }}
+        IMAGE_DIGEST: ${{ steps.subject.outputs.digest }}
+      run: |
+        set -euo pipefail
+        cd "$WORK"
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          Linux/X64) sha=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+          Linux/ARM64) sha=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+          *) echo 'Unsupported Cosign runner' >&2; exit 1 ;;
+        esac
+        printf '%s  bin/cosign\n' "$sha" | sha256sum --strict --check -
+        identity=(--certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF"
+                  --certificate-oidc-issuer "https://token.actions.githubusercontent.com")
+        case "$MODE" in
+          files)
+            bundle="$WORK/SHA256SUMS.sigstore.json"
+            bin/cosign sign-blob --yes --bundle "$bundle" SHA256SUMS
+            bin/cosign verify-blob --bundle "$bundle" "${identity[@]}" SHA256SUMS
+            printf 'bundle=%s\n' "$bundle" >> "$GITHUB_OUTPUT"
+            ;;
+          image)
+            bin/cosign sign --yes "$IMAGE_NAME@$IMAGE_DIGEST"
+            bin/cosign verify "${identity[@]}" "$IMAGE_NAME@$IMAGE_DIGEST"
+            ;;
+          *) exit 1 ;;
+        esac
+
+    - name: Attest sealed file provenance
+      if: steps.subject.outputs.mode == 'files'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-checksums: ${{ steps.subject.outputs.checksums }}
+        github-token: ${{ inputs.token }}
+
+    - name: Attest the package's CycloneDX SBOM
+      if: steps.subject.outputs.mode == 'package'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ steps.subject.outputs.name }}
+        subject-digest: ${{ steps.subject.outputs.digest }}
+        sbom-path: ${{ steps.subject.outputs.sbom }}
+        github-token: ${{ inputs.token }}
+
+    - name: Attest image provenance in GitHub and the registry
+      if: steps.subject.outputs.mode == 'image'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ steps.subject.outputs.name }}
+        subject-digest: ${{ steps.subject.outputs.digest }}
+        push-to-registry: true
+        create-storage-record: false
+        github-token: ${{ inputs.token }}

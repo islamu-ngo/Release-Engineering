@@ -1,0 +1,22 @@
+name: Append public contributor credits
+description: Best-effort GitHub handles on the published release body only.
+inputs:
+  token:
+    description: Caller token with contents write
+    required: true
+  release-id:
+    description: Published ID from publish-release
+    required: true
+  directory:
+    description: Directory containing release-rendering-context.v1.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RELEASE_ID: ${{ inputs.release-id }}
+        DIRECTORY: ${{ inputs.directory }}
+      run: bash "$GITHUB_ACTION_PATH/append.sh"

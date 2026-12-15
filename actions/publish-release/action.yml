@@ -1,0 +1,41 @@
+name: Publish sealed release
+description: Verify the remote tag and draft bytes before publishing once.
+inputs:
+  directory:
+    description: Flat seal-artifacts output directory
+    required: true
+  bundle:
+    description: External verified SHA256SUMS.sigstore.json path
+    required: true
+  tag:
+    description: Release tag including v
+    required: true
+  tag-object:
+    description: Verified annotated tag object SHA
+    required: true
+  commit:
+    description: Peeled commit SHA
+    required: true
+  token:
+    description: Caller token with contents write
+    required: true
+outputs:
+  release-id:
+    description: Published release ID
+    value: ${{ steps.publish.outputs.release-id }}
+  url:
+    description: Published release URL
+    value: ${{ steps.publish.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - id: publish
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        BUNDLE: ${{ inputs.bundle }}
+        TAG: ${{ inputs.tag }}
+        TAG_OBJECT: ${{ inputs.tag-object }}
+        COMMIT: ${{ inputs.commit }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/publish.sh"
