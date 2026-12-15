@@ -48,6 +48,11 @@
     <RestoreLockedMode>true</RestoreLockedMode>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(PackAsTool)' == 'false'">
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/obj/packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
+
   <!-- Opt-in resource-bounded MSBuild/Roslyn settings for constrained local or remote sessions -->
   <PropertyGroup Condition="'$(ISLAMU_EXECUTION_PROFILE)' == 'constrained'">
     <UseSharedCompilation>false</UseSharedCompilation>

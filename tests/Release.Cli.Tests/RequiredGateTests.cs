@@ -12,6 +12,9 @@ public sealed class RequiredGateTests
     private const string Ledger = "Check publication ledger";
     private const string Consumer = "Verify packed consumer";
     private const string BuildHost = "Build release automation";
+    private const string RuntimeClosure = "Verify standalone dependency closure and rooted trim probe";
+    private const string RuntimeCommand = "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- runtime-closure";
+    private const string NativeCommand = "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- native-smoke \"$TARGET_RID\"";
     private const string HostCommand = "dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal";
     private const string ConsumerCommand =
         "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke \"$RUNNER_TEMP\"/nupkg/ISLAMU.Release.*.nupkg";
@@ -75,6 +78,9 @@ public sealed class RequiredGateTests
     [Arguments("write-ledger", Ledger)]
     [Arguments("wrong-project", Suite)]
     [Arguments("remove-consumer", Consumer)]
+    [Arguments("remove-closure", RuntimeClosure)]
+    [Arguments("remove-native", "native")]
+    [Arguments("remove-platform", "native")]
     public async Task Ci_WhenGateIsWeakened_IdentifiesLostObligationAsync(string mutation, string expected)
     {
         YamlMappingNode workflow = ReadWorkflow();
@@ -117,6 +123,15 @@ public sealed class RequiredGateTests
             case "remove-consumer":
                 steps.Children.Remove(FindStep(steps, Consumer));
                 break;
+            case "remove-closure":
+                steps.Children.Remove(FindStep(steps, RuntimeClosure));
+                break;
+            case "remove-native":
+                ((YamlMappingNode)workflow["jobs"]).Children.Remove("native");
+                break;
+            case "remove-platform":
+                ((YamlSequenceNode)workflow["jobs"]["native"]["strategy"]["matrix"]["include"]).Children.RemoveAt(0);
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(mutation));
         }
@@ -150,6 +165,7 @@ public sealed class RequiredGateTests
         foreach ((string name, string command) in new[]
         {
             (Suite, TestCommand), (Ledger, CheckCommand), (BuildHost, HostCommand), (Consumer, ConsumerCommand),
+                     (RuntimeClosure, RuntimeCommand),
         })
         {
             if (!steps.Children.OfType<YamlMappingNode>().Any(step =>
@@ -161,7 +177,20 @@ public sealed class RequiredGateTests
             }
         }
 
-        return null;
+        if (!jobs.Children.TryGetValue("native", out var native) || native is not YamlMappingNode matrixJob || !IsRequired(matrixJob)
+            || matrixJob["runs-on"].ToString() != "${{ matrix.runner }}"
+            || matrixJob["strategy"]["matrix"] is not YamlMappingNode { Children.Count: 1 } matrix
+            || matrix["include"] is not YamlSequenceNode rows)
+        {
+            return "native";
+        }
+
+        string[] expected = ["linux-arm64:ubuntu-24.04-arm", "linux-x64:ubuntu-24.04", "osx-arm64:macos-15", "win-x64:windows-2025"];
+        var actual = rows.Children.Select(row => $"{row["rid"]}:{row["runner"]}").Order(StringComparer.Ordinal);
+        bool invokesSmoke = ((YamlSequenceNode)matrixJob["steps"]).Children.OfType<YamlMappingNode>().Any(step =>
+            IsRequired(step) && step.Children.TryGetValue("run", out var run) && run.ToString() == NativeCommand
+            && step["env"]["TARGET_RID"].ToString() == "${{ matrix.rid }}");
+        return invokesSmoke && actual.SequenceEqual(expected, StringComparer.Ordinal) ? null : "native";
     }
 
     private static bool IsRequired(YamlMappingNode node) =>

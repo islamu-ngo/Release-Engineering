@@ -8,6 +8,8 @@ This guide walks ISLAMU repository maintainers through onboarding an **`islamu-n
 
 ## Prerequisites
 
+Standalone builds target `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64`. The Windows toolchain lock uses `windows-x64` for external tools. A standalone executable does not require the .NET SDK at runtime; building from source still requires the repository SDK.
+
 - A Git repository with Conventional Commits enforced on `main` or `develop`.
 - An offline maintainer SSH key (`ssh-ed25519` or hardware-backed `ed25519-sk`) kept exclusively on your workstation or FIDO2 hardware key — **never** stored in the repository or GitHub Secrets.
 - For `.NET` repositories: `.NET 10` SDK and `MinVer` (`PrivateAssets="all"`) in `Directory.Build.props` so assembly/package versions derive automatically from signed `v*` tags.

@@ -6,6 +6,8 @@ A 5-minute mental model for contributing to **`islamu-ngo/Release-Engineering`**
 
 ## 1. Mental Model
 
+Keep decisions in `Release.Core`, operations and effect contracts in `Release.Application`, and local adapters in `Release.Infrastructure`. The CLI only composes and presents them. When dependencies change, review both ordinary project lockfiles and `eng/release/standalone-dependencies.json`. Standalone builds use `obj/packages.<RID>.lock.json` for each participating project, not the ordinary locks.
+
 Think of this repository as a **cryptographically verified release engine with zero product-specific knowledge**:
 
 - **`src/Release.Cli/`** (Layer 1, active — NuGet PackageId `ISLAMU.Release`, command `islamu-release`) is a lean `.NET 10` CLI bound by [`Release.slnx`](../../Release.slnx) that reads a consumer repo's `eng/release/release.config.yaml` and runs offline governance, contract diffing, `git-cliff` note rendering, deterministic two-tier streaming sealing, and OpenSSH verification.

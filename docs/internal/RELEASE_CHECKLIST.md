@@ -6,6 +6,8 @@ Mandatory pre-tag and post-tag verification gates for cutting any release of **`
 
 ## Pre-Tag Gates
 
+- [ ] Verify `runtime-closure` on Linux x64 and a successful `native-smoke` on each matching runner (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`). A cross-restore is not evidence that the trimmed tool runs. Check no ordinary project lock changed.
+
 - [ ] **Distribution closure:** Run `ArchitectureBoundaryTests` on the candidate and reconcile `architecture-census.txt` with its commit, repository projects and packed first-party DLLs. No unclassified root, missing assembly, duplicate subject or CI-only executable may ship.
 
 - [ ] **Branch Clean:** `main` is up to date with `origin/main` and working tree is clean (`git status`).

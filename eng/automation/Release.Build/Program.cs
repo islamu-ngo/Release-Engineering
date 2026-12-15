@@ -22,6 +22,12 @@ internal static class Program
             using BuildWorkspace workspace = new();
             switch (args)
             {
+                case ["runtime-closure"]:
+                    await RuntimeClosure.VerifyAsync(root, workspace.Path);
+                    break;
+                case ["native-smoke", var rid]:
+                    await RuntimeClosure.RunNativeAsync(root, workspace.Path, rid);
+                    break;
                 case ["rehearse", var version]:
                     await Rehearsal.RunAsync(root, workspace.Path, version);
                     break;
@@ -35,7 +41,7 @@ internal static class Program
                     await RegistryRecovery.RunAsync(args[0]);
                     break;
                 default:
-                    await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY");
+                    await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID");
                     return 64;
             }
 

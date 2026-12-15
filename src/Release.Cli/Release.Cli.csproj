@@ -18,15 +18,6 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
-  <!--
-    Standalone RID-specific self-contained single-file publishes resolve platform runtime packs
-    outside the RID-agnostic dotnet-tool lock file without mutating packages.lock.json.
-  -->
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(PackAsTool)' == 'false'">
-    <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
-    <RestoreLockedMode>false</RestoreLockedMode>
-  </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="MinVer" PrivateAssets="all" />
     <PackageReference Include="SonarAnalyzer.CSharp" PrivateAssets="all" />

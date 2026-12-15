@@ -20,7 +20,8 @@ internal static class DependencyGraph
         new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
         new("eng/automation/Release.Build/Release.Build.csproj", "build", [], []),
         new("tests/TestChild/TestChild.csproj", "peer", [], []),
-        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core", "Release.Application", "Release.Infrastructure"], ["Release.Build", "TestChild"]),
+        new("tests/TrimProbe/TrimProbe.csproj", "probe", ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
+        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core", "Release.Application", "Release.Infrastructure"], ["Release.Build", "TestChild", "TrimProbe"]),
     ];
 
     internal static IReadOnlyList<AssemblyInspectionResult> InspectDistribution() =>
@@ -53,10 +54,12 @@ internal static class DependencyGraph
     private static async Task InspectAsync(string root, Subject subject, List<string> report)
     {
         string evaluation = await RunAsync(root, "dotnet", "msbuild", subject.Project, "-nologo", "-p:Configuration=Release",
-            "-getProperty:TargetPath,AssemblyName", "-getItem:Compile,ProjectReference");
+            "-getProperty:TargetPath,AssemblyName", "-getItem:Compile,ProjectReference,TrimmerRootAssembly");
         using JsonDocument document = JsonDocument.Parse(evaluation);
         JsonElement properties = document.RootElement.GetProperty("Properties");
         JsonElement items = document.RootElement.GetProperty("Items");
+        RequireSame($"{subject.Name} trimmer roots", subject.Role == "probe" ? subject.References : [],
+            items.GetProperty("TrimmerRootAssembly").EnumerateArray().Select(item => item.GetProperty("Identity").GetString()!));
         string target = properties.GetProperty("TargetPath").GetString()!;
         if (!File.Exists(target))
         {
@@ -162,7 +165,7 @@ internal static class DependencyGraph
     private static string FullPath(JsonElement item) => item.GetProperty("FullPath").GetString()!;
     private static bool IsBuildOnly(JsonElement item) => item.TryGetProperty("ReferenceOutputAssembly", out var value)
         && string.Equals(value.GetString(), "false", StringComparison.OrdinalIgnoreCase);
-    private static bool IsFirstParty(string name) => name.StartsWith("Release.", StringComparison.Ordinal) || name == "TestChild";
+    private static bool IsFirstParty(string name) => name.StartsWith("Release.", StringComparison.Ordinal) || name is "TestChild" or "TrimProbe";
     private static bool IsSource(string path) => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj");
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 

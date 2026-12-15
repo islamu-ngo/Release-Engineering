@@ -16,6 +16,10 @@ Testing in **`islamu-ngo/Release-Engineering`** prioritizes **adversarial invari
 
 ## 2. Three-Ring Verification Model
 
+Build `eng/automation/Release.Build/Release.Build.csproj` in Release. On Linux x64, run `dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- runtime-closure`. It checks cold and warm isolated package caches for each RID against `eng/release/standalone-dependencies.json`, including resolved IDs, versions, NuGet content hashes and raw package SHA-512 digests. The SDK supplies the native app host; downloaded packs are checked separately. Do not regenerate expectations as part of the gate.
+
+The non-packable `tests/TrimProbe` roots all three libraries to surface trim warnings in code not used by a particular CLI invocation. The architecture census checks the exact roots. Separately, `native-smoke <RID>` on the matching runner publishes the normal executable without those roots, provisions verified tools and exercises the embedded lock, the template and usage errors.
+
 | Ring | Scope | When to Run |
 |---|---|---|
 | **Ring 1 (Fast In-Memory & Synthetic Fixtures)** | Config parsing, scope routing, embargo scanning, `\z` regex boundaries, manifest serialization, path-traversal guards | Continuously during coding (`--treenode-filter`) |

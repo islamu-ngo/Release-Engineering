@@ -11,5 +11,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/Release.Cli.Tests/Release.Cli.Tests.csproj" />
     <Project Path="tests/TestChild/TestChild.csproj" />
+    <Project Path="tests/TrimProbe/TrimProbe.csproj" />
   </Folder>
 </Solution>

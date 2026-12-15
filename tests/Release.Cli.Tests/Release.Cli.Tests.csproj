@@ -40,5 +40,6 @@
     <Using Include="Release.Core.Collections" />
     <ProjectReference Include="..\..\eng\automation\Release.Build\Release.Build.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\TestChild\TestChild.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\TrimProbe\TrimProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
