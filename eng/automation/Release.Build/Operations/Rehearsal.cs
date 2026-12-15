@@ -81,23 +81,7 @@ internal static class Rehearsal
 
         using JsonDocument manifest = ReadDocument(directory, "release-packages.v1.json");
         JsonElement packages = manifest.RootElement.GetProperty("packages");
-        HashSet<string> expected = new(StringComparer.Ordinal) { "files" };
-        foreach (JsonElement package in packages.EnumerateArray())
-        {
-            if (package.TryGetProperty("sbomFileName", out JsonElement sbom) && sbom.ValueKind == JsonValueKind.String)
-            {
-                expected.Add(package.GetProperty("fileName").GetString() ?? throw new InvalidDataException("Missing package name."));
-            }
-        }
-
-        string[] subjects = JsonSerializer.Deserialize<string[]>(subjectsJson) ?? [];
-        if (packages.GetArrayLength() != 5 || expected.Count != 5 || subjects.Length != 5
-            || subjects[0] != "files" || !expected.SetEquals(subjects))
-        {
-            throw new InvalidDataException("Expected five packages, four paired SBOMs and five distinct signing subjects.");
-        }
-
-        return subjects;
+        return SigningSubjects.RequireMatch(SigningSubjects.FromCatalog(packages), subjectsJson);
     }
 
     private static JsonDocument ReadDocument(string directory, string name) =>

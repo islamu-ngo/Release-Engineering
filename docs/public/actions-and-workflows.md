@@ -53,6 +53,8 @@ Generates contract diffs, renders 3-persona release notes, produces binary SBOMs
 - **Required permissions:** `contents: read`
 
 ### `actions/sign-and-attest`
+
+For self-release, the signing matrix must contain `files` and exactly the four SBOM-backed package filenames from the sealed catalog. A substituted filename blocks both registry readiness and GitHub continuation, even if the matrix size is unchanged.
 Produces keyless OIDC signatures and SLSA Build provenance attestations directly under the caller repository's identity.
 
 Run one matrix leg per `subject` from preparation, passing the downloaded `directory` to each. `token` defaults to the caller token. Only `files` (default) returns `bundle`, the verified file outside the sealed directory. Upload it separately. The action requires the caller's `.github/workflows/release.yml` on the release tag. Authenticate to the target registry before an OCI leg.

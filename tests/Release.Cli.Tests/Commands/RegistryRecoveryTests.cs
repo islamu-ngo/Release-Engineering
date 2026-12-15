@@ -78,6 +78,7 @@ public sealed class RegistryRecoveryTests
     [Arguments("seal")]
     [Arguments("signing-failed")]
     [Arguments("missing-leg")]
+    [Arguments("substituted-leg")]
     [Arguments("seal-digest")]
     [Arguments("bundle-id")]
     [Arguments("wrong-run")]
@@ -106,7 +107,7 @@ public sealed class RegistryRecoveryTests
             };
             string original = await CandidateAsync("A", DigestA);
             JsonObject seal = new() { ["candidate"] = original, ["sealed"] = "101", ["seal-digest"] = SealDigest };
-            seal["subjects"] = """["files","linux-amd64","linux-arm64","osx-arm64","windows"]""";
+            seal["subjects"] = """["files","linux-x64.tar.gz","linux-arm64.tar.gz","osx-arm64.tar.gz","windows.zip"]""";
             JsonObject signing = new() { ["bundle"] = "102", ["bundle-digest"] = BundleDigest, ["signed-seal"] = "101" };
             needs["prepare-and-seal"] = Success(seal);
             needs["sign-and-attest"] = Success(signing);
@@ -137,6 +138,10 @@ public sealed class RegistryRecoveryTests
                 case "seal-digest": seal["seal-digest"] = new string('f', 64); break;
                 case "bundle-id": signing["bundle"] = "103"; break;
                 case "missing-leg": seal["subjects"] = """["files"]"""; break;
+                case "substituted-leg":
+                    seal["subjects"] = """["files","linux-x64.tar.gz","linux-arm64.tar.gz","osx-arm64.tar.gz","other.zip"]""";
+                    await Assert.That(await InvokeAsync("registry-ready", expectedExit: 1)).IsEqualTo(string.Empty);
+                    break;
                 case "signing-failed": needs["sign-and-attest"]!["result"] = "failure"; break;
                 case "wrong-run": environment["GITHUB_RUN_ID"] = "1235"; break;
                 case "retry-confirmed": break;
@@ -199,7 +204,13 @@ public sealed class RegistryRecoveryTests
     {
         await File.WriteAllTextAsync(Path.Combine(directory, Package), bytes);
         string package = $$"""{"fileName":"{{Package}}","sha256":"{{digest}}","sizeBytes":1}""";
-        string packages = $$"""{"schemaVersion":1,"version":"1.2.3","commitOid":"{{Commit}}","packages":[{{package}}]}""";
+        string packages = $$"""
+            {"schemaVersion":1,"version":"1.2.3","commitOid":"{{Commit}}","packages":[{{package}},
+            {"fileName":"linux-x64.tar.gz","sbomFileName":"linux-x64.tar.gz.cdx.json"},
+            {"fileName":"linux-arm64.tar.gz","sbomFileName":"linux-arm64.tar.gz.cdx.json"},
+            {"fileName":"osx-arm64.tar.gz","sbomFileName":"osx-arm64.tar.gz.cdx.json"},
+            {"fileName":"windows.zip","sbomFileName":"windows.zip.cdx.json"}]}
+            """;
         string packageHash = Hash(packages);
         string manifest = $$"""
             {"schemaVersion":1,"repositorySlug":"islamu-ngo/sample","version":"1.2.3","tagName":"v1.2.3","commitOid":"{{Commit}}",

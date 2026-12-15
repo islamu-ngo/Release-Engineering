@@ -17,7 +17,7 @@ internal static class RegistryRecovery
         string TagObject, string Commit, string Version);
 
     private sealed record Candidate(Producer Producer, string PackageId, long Length, string PackageSha256,
-        string ChecksumsSha256, string SealId, string SealDigest);
+        string ChecksumsSha256, string SealId, string SealDigest, string[] Subjects);
 
     private sealed record Receipt(Candidate Candidate, string SealId, string BundleId, string BundleDigest);
 
@@ -85,7 +85,8 @@ internal static class RegistryRecovery
         long length = stream.Length;
         string digest = Convert.ToHexStringLower(SHA256.HashData(stream));
         string catalogDigest = Hash(packages);
-        CheckMember(Field(catalog.RootElement, "packages"), package, length, digest);
+        JsonElement catalogEntries = Field(catalog.RootElement, "packages");
+        CheckMember(catalogEntries, package, length, digest);
         JsonElement artifacts = Field(seal.RootElement, "artifacts");
         CheckMember(artifacts, package, length, digest);
         CheckMember(artifacts, Packages, packages.Length, catalogDigest);
@@ -94,7 +95,8 @@ internal static class RegistryRecovery
         CheckSum(Packages, catalogDigest);
         CheckSum(Manifest, Hash(manifest));
         return new Candidate(producer, ExpectedPackageId, length, digest, Hash(sums),
-            SealId: PositiveId(Required("SEAL_ID")), SealDigest: Hex(Required("SEAL_DIGEST")));
+            SealId: PositiveId(Required("SEAL_ID")), SealDigest: Hex(Required("SEAL_DIGEST")),
+            Subjects: SigningSubjects.FromCatalog(catalogEntries));
 
         void CheckSum(string file, string sha256)
         {
@@ -119,15 +121,9 @@ internal static class RegistryRecovery
     {
         JsonElement preparation = SuccessfulOutputs(needs, "prepare-and-seal");
         JsonElement signing = SuccessfulOutputs(needs, "sign-and-attest");
-        string[] subjects = JsonSerializer.Deserialize<string[]>(Text(preparation, "subjects")) ?? [];
-        if (subjects.Length != 5 || subjects[0] != "files" || subjects.Any(string.IsNullOrWhiteSpace)
-            || subjects.Distinct(StringComparer.Ordinal).Count() != subjects.Length)
-        {
-            throw new InvalidDataException("Expected the checksum leg and all four package attestations.");
-        }
-
         Candidate candidate = JsonSerializer.Deserialize<Candidate>(Text(preparation, "candidate"), Wire)
             ?? throw new InvalidDataException("Missing package identity.");
+        SigningSubjects.RequireMatch(candidate.Subjects, Text(preparation, "subjects"));
         string seal = PositiveId(Text(preparation, "sealed"));
         string bundle = PositiveId(Text(signing, "bundle"));
         if (candidate.Producer != producer || candidate.PackageId != ExpectedPackageId || candidate.Length <= 0
