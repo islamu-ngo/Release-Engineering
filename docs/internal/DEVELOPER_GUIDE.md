@@ -67,6 +67,9 @@ dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release 
 ```bash
 # Pack NuGet .NET tool (ISLAMU.Release.*.nupkg)
 dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$TMPDIR/nupkg"
+dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+# Supply exactly one candidate from a fresh output directory.
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$TMPDIR"/nupkg/ISLAMU.Release.*.nupkg
 
 # Publish trimmed self-contained single-file linux-x64 binary (does not touch packages.lock.json)
 dotnet publish src/Release.Cli/Release.Cli.csproj --configuration Release -r linux-x64 --self-contained true \

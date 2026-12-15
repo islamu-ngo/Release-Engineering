@@ -6,6 +6,27 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-15 Europe/Brussels] — A successful restore is not a consumer check
+
+**Context**: Rehearsal and CI both exercise the tool outside this checkout.
+
+**Symptom / Observation**: At `6867b3d`, the checkout selected `10.0.404` and the external temporary parent selected `11.0.100`. The old rehearsal reported `Restore was successful.` then `Run "dotnet tool restore" to make the "islamu-release" command available.` and exited 1. Separately, `--add-source` with an empty candidate feed installed `0.0.0-alpha.0.16` from another configured local source and exited 0.
+
+**Root Cause**: Neither consumer controlled every input to resolution. The checkout SDK pin did not apply to the temporary directory, and an additive source left other candidates eligible. The SDK observation alone does not establish a universal SDK defect.
+
+**Resolution**: Pin the external SDK before invoking it, use a fresh manifest, CLI home, NuGet caches and sole local feed, compare package digests and invoke the tool. Run `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter "/*/*/*RehearsalConsumerTests/*"` after building.
+
+**Why This Matters for Future Work**: A version match alone cannot distinguish two builds of the same version.
+
+**References**:
+- `eng/automation/Release.Build/Operations/ConsumerSmoke.cs`
+- `docs/internal/RELEASE_RUNBOOK.md`
+
+**Promotion Consideration**:
+- [x] Stays in journal only; the verification procedure is in the runbook.
+
+---
+
 [2026-12-15 Europe/Brussels] — Verify archived bytes from the Git index
 
 **Context**: An operator needs to verify the complete countersigned bundle from a different checkout.

@@ -1,0 +1,115 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Release.Build.Operations;
+
+namespace Release.Build;
+
+internal static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            string root = Directory.GetCurrentDirectory();
+            if (!File.Exists(Path.Combine(root, "Release.slnx")))
+            {
+                throw new InvalidOperationException("Run Release.Build from the repository root.");
+            }
+
+            using BuildWorkspace workspace = new();
+            switch (args)
+            {
+                case ["rehearse", var version]:
+                    await Rehearsal.RunAsync(root, workspace.Path, version);
+                    break;
+                case ["consumer-smoke", var package]:
+                    await ConsumerSmoke.RunAsync(root, workspace.Path, Path.GetFullPath(package));
+                    break;
+                default:
+                    await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE");
+                    return 64;
+            }
+
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or InvalidDataException or Win32Exception or JsonException or TimeoutException)
+        {
+            await Console.Error.WriteLineAsync($"Release.Build: {ex.Message}");
+            return 1;
+        }
+    }
+}
+
+internal sealed class BuildWorkspace : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("release-build-");
+    public string Path => _directory.FullName;
+    public void Dispose() => _directory.Delete(recursive: true);
+}
+
+internal sealed class BuildProcess(string directory, IReadOnlyDictionary<string, string?> environment)
+{
+    public async Task<string> RunAsync(string executable, string[] arguments, int expectedExit = 0)
+    {
+        ProcessStartInfo start = new(executable)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+        };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        foreach ((string name, string? value) in environment)
+        {
+            start.Environment[name] = value;
+        }
+
+        using Process child = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {executable}.");
+        using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(15));
+        StringBuilder output = new();
+        try
+        {
+            char[] buffer = new char[4096];
+            int count;
+            while ((count = await child.StandardOutput.ReadAsync(buffer, deadline.Token)) != 0)
+            {
+                if (output.Length + count > 1024 * 1024)
+                {
+                    throw new InvalidDataException($"{executable} exceeded the build output budget.");
+                }
+
+                output.Append(buffer, 0, count);
+            }
+
+            await child.WaitForExitAsync(deadline.Token);
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw new TimeoutException($"{executable} exceeded the build deadline.", ex);
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                child.Kill(entireProcessTree: true);
+                if (!child.WaitForExit(milliseconds: 5000))
+                {
+                    await Console.Error.WriteLineAsync($"Failed to confirm {executable} termination.");
+                }
+            }
+        }
+
+        if (child.ExitCode != expectedExit)
+        {
+            throw new InvalidOperationException($"{executable} {arguments[0]} exited {child.ExitCode}; expected {expectedExit}.");
+        }
+
+        return output.ToString().Trim();
+    }
+}

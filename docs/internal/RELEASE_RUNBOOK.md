@@ -36,10 +36,11 @@ src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
 for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
-bash eng/release/rehearse.sh 0.1.0
+dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- rehearse 0.1.0
 ```
 
-Substitute the intended version. The first run may need to restore runtime packs for all four RIDs. With warm caches, `unshare --user --map-root-user --net -- bash eng/release/rehearse.sh 0.1.0` proves offline operation on Linux hosts allowing user namespaces. The rehearsal overrides MinVer in that process only, validates signing subjects without requesting OIDC, removes temporary files, and never creates a tag or publishes.
+Substitute the intended version. The first run may need to restore runtime packs for all four RIDs. With warm caches, prefix the `dotnet run` command with `unshare --user --map-root-user --net --` to test offline operation on Linux hosts allowing user namespaces. The rehearsal confines the MinVer override to rehearsal subprocesses. It verifies the SDK and restored package digest in an isolated consumer, checks five packages and four paired SBOMs, validates all five signing subjects without requesting OIDC and removes its temporary workspace. It never tags or publishes.
 
 Check the Git archive budget during rehearsal and again when sealing the real candidate. Each member must fit **100 MiB (104,857,600 bytes)** or any smaller repository limit. The binary safety ceiling of 1 GiB is not an archive allowance. Stop before tagging or publishing on failure; reduce the candidate and rehearse again. Do not omit files, force-add ignored output or substitute LFS pointers.
 

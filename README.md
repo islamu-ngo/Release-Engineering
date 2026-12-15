@@ -142,7 +142,8 @@ src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
 for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
-bash eng/release/rehearse.sh 0.1.0
+dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- rehearse 0.1.0
 ```
 
 ### Contributor Onboarding Path
