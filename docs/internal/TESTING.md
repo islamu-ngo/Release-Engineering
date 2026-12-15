@@ -42,6 +42,7 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - Path traversal (`../escape.txt`) or symlink escaping staging directory → **rejected**.
    - Non-deterministic map/file ordering across platforms → **normalized & identical bytes**.
 3. **Binary Toolchain Verification (`Toolchain/`):**
+   - `ProcessLifetimeTests` starts the non-packable `tests/TestChild` peer. A named pipe reports the ready PID, including a descendant that inherits redirected streams. Check exit after cancellation and timeout, not just the runner diagnostic. Exercise independent stdout and stderr budgets. No shell is required.
    - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
    - Missing lockfile entry for requested platform/architecture → **fails closed**.
 4. **Release Notes & Privacy (`Policy/`):**

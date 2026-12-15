@@ -3,12 +3,12 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Release.Cli.Abstractions;
-using Release.Cli.Toolchain.Models;
 
 namespace Release.Cli.Toolchain;
 
 internal sealed class ProcessRunner : IProcessRunner
 {
+    private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
     private const int ReadBufferBytes = 16 * 1024;
 
@@ -16,6 +16,13 @@ internal sealed class ProcessRunner : IProcessRunner
         ProcessExecutionRequest request,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.MaximumStandardOutputBytes < 0 || request.MaximumStandardErrorBytes < 0
+            || request.Timeout is { } timeout && (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1))
+        {
+            return OperationResult<ProcessExecutionResult>.Fail("process_invalid_request", "Invalid process timeout or output budget.");
+        }
+
         if (string.IsNullOrWhiteSpace(request.FileName))
         {
             return OperationResult<ProcessExecutionResult>.Fail("process_invalid_request", "Process executable filename must be non-empty.");
@@ -77,134 +84,55 @@ internal sealed class ProcessRunner : IProcessRunner
                 ExitCodeCategory.NotConfigured);
         }
 
-        TimeSpan timeout = request.Timeout ?? DefaultTimeout;
-        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
+        using CancellationTokenSource deadline = new(request.Timeout ?? DefaultTimeout);
+        using CancellationTokenSource cleanup = new();
+        TaskCompletionSource<StopReason> stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var callerRegistration = cancellationToken.Register(() => stop.TrySetResult(StopReason.Canceled));
+        using var timeoutRegistration = deadline.Token.Register(() => stop.TrySetResult(StopReason.Timeout));
 
-        using CancellationTokenSource overflowCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token);
-
-        Task<StreamCaptureResult> stdoutTask = CaptureStreamBoundedAsync(
-            process.StandardOutput.BaseStream,
-            request.MaximumOutputBytes,
-            overflowCts,
-            process);
-
-        Task<StreamCaptureResult> stderrTask = CaptureStreamBoundedAsync(
-            process.StandardError.BaseStream,
-            request.MaximumOutputBytes,
-            overflowCts,
-            process);
-
-        if (request.StandardInput is not null)
+        Task<string> stdout = CaptureAsync(process.StandardOutput.BaseStream, request.MaximumStandardOutputBytes,
+            StopReason.StandardOutputLimit, stop, cleanup.Token);
+        Task<string> stderr = CaptureAsync(process.StandardError.BaseStream, request.MaximumStandardErrorBytes,
+            StopReason.StandardErrorLimit, stop, cleanup.Token);
+        Task input = WriteInputAsync(process, request.StandardInput, cleanup.Token);
+        Task exit = process.WaitForExitAsync(cleanup.Token);
+        Task completed = Task.WhenAll(exit, input, stdout, stderr);
+        await Task.WhenAny(completed, stop.Task);
+        if (!stop.Task.IsCompleted)
         {
-            try
-            {
-                byte[] stdinBytes = Encoding.UTF8.GetBytes(request.StandardInput);
-                await process.StandardInput.BaseStream.WriteAsync(stdinBytes, overflowCts.Token);
-                await process.StandardInput.BaseStream.FlushAsync(overflowCts.Token);
-                process.StandardInput.Close();
-            }
-            catch (IOException)
-            {
-                // Process exited early before consuming stdin; inspect exit code and streams below.
-            }
-            catch (OperationCanceledException)
-            {
-                TryKillTree(process);
-            }
+            await completed;
+            return OperationResult<ProcessExecutionResult>.Ok(new ProcessExecutionResult(
+                ExitCode: process.ExitCode, StandardOut: await stdout, StandardError: await stderr));
         }
 
-        bool timedOut = false;
-        try
+        StopReason cause = await stop.Task;
+        bool joined = await TerminateAndJoinAsync(process, completed, cleanup);
+        if (cause == StopReason.Canceled && joined)
         {
-            await process.WaitForExitAsync(overflowCts.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            TryKillTree(process);
-            timedOut = timeoutCts.IsCancellationRequested;
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
-        StreamCaptureResult stdout = await stdoutTask;
-        StreamCaptureResult stderr = await stderrTask;
-
-        if (stdout.LimitExceeded || stderr.LimitExceeded)
-        {
-            TryKillTree(process);
-            return OperationResult<ProcessExecutionResult>.Fail(
-                "process_output_limit_exceeded",
-                $"Process '{request.FileName}' exceeded maximum output ceiling of {request.MaximumOutputBytes} bytes.");
-        }
-
-        if (timedOut)
-        {
-            return OperationResult<ProcessExecutionResult>.Fail(
-                "process_timed_out",
-                $"Process '{request.FileName}' exceeded timeout of {timeout.TotalSeconds:F1}s.");
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        return OperationResult<ProcessExecutionResult>.Ok(new ProcessExecutionResult(
-            process.ExitCode,
-            stdout.Text,
-            stderr.Text,
-            TimedOut: false,
-            OutputLimitExceeded: false));
+        return Failure(request, cause, joined);
     }
 
-    private static async Task<StreamCaptureResult> CaptureStreamBoundedAsync(
-        Stream stream,
-        int maxBytes,
-        CancellationTokenSource abortCts,
-        Process process)
+    private static OperationResult<ProcessExecutionResult> Failure(ProcessExecutionRequest request, StopReason cause, bool joined)
     {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
-        using MemoryStream accumulator = new();
-        bool exceeded = false;
-
-        try
+        (string code, string message) = cause switch
         {
-            int totalRead = 0;
-            while (true)
-            {
-                int read = await stream.ReadAsync(buffer.AsMemory(0, ReadBufferBytes), abortCts.Token);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                if (totalRead + read > maxBytes)
-                {
-                    exceeded = true;
-                    TryKillTree(process);
-                    await abortCts.CancelAsync();
-                    break;
-                }
-
-                await accumulator.WriteAsync(buffer.AsMemory(0, read), abortCts.Token);
-                totalRead += read;
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Stream read aborted due to timeout or output-limit kill.
-        }
-        catch (IOException)
-        {
-            // Pipe closed when process terminated.
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        string text = Encoding.UTF8.GetString(accumulator.GetBuffer(), 0, (int)accumulator.Length);
-        return new StreamCaptureResult(text, exceeded);
+            StopReason.Timeout => ("process_timed_out", $"exceeded its deadline of {request.Timeout ?? DefaultTimeout}"),
+            StopReason.StandardOutputLimit => ("process_output_limit_exceeded", $"exceeded stdout limit of {request.MaximumStandardOutputBytes} bytes"),
+            StopReason.StandardErrorLimit => ("process_output_limit_exceeded", $"exceeded stderr limit of {request.MaximumStandardErrorBytes} bytes"),
+            StopReason.Canceled => ("process_canceled", "was canceled"),
+            _ => ("process_read_failed", "could not read a redirected pipe"),
+        };
+        string cleanup = joined ? string.Empty : " [process_cleanup_incomplete] Exit or pipe completion could not be confirmed.";
+        return OperationResult<ProcessExecutionResult>.Fail(code, $"Process '{request.FileName}' {message}.{cleanup}");
     }
 
-    private static void TryKillTree(Process process)
+    private static async Task<bool> TerminateAndJoinAsync(Process process, Task completed, CancellationTokenSource cleanup)
     {
+        cleanup.CancelAfter(CleanupTimeout);
+        bool terminated = true;
         try
         {
             if (!process.HasExited)
@@ -212,13 +140,84 @@ internal sealed class ProcessRunner : IProcessRunner
                 process.Kill(entireProcessTree: true);
             }
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException) when (process.HasExited)
         {
-            // Process already exited.
+            // Exit raced the termination request; the join below still owns the drains.
         }
-        catch (Win32Exception)
+        catch (Exception ex) when (ex is Win32Exception or AggregateException or InvalidOperationException)
         {
-            // Process terminating or inaccessible.
+            terminated = false;
         }
+
+        try
+        {
+            await completed.WaitAsync(cleanup.Token);
+            return terminated && process.HasExited;
+        }
+        catch (OperationCanceledException) when (cleanup.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private static async Task WriteInputAsync(Process process, string? text, CancellationToken cleanup)
+    {
+        if (text is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await using Stream input = process.StandardInput.BaseStream;
+            await input.WriteAsync(Encoding.UTF8.GetBytes(text), cleanup);
+            await input.FlushAsync(cleanup);
+        }
+        catch (IOException)
+        {
+            // A child can close stdin early; its exit code and diagnostics are authoritative.
+        }
+    }
+
+    private static async Task<string> CaptureAsync(
+        Stream stream, int maximumBytes, StopReason overflow,
+        TaskCompletionSource<StopReason> stop, CancellationToken cleanup)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
+        using MemoryStream capture = new();
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, ReadBufferBytes), cleanup)) != 0)
+            {
+                if (read > maximumBytes - capture.Length)
+                {
+                    stop.TrySetResult(overflow);
+                    return string.Empty;
+                }
+
+                await capture.WriteAsync(buffer.AsMemory(0, read), cleanup);
+            }
+
+            return Encoding.UTF8.GetString(capture.GetBuffer(), 0, (int)capture.Length);
+        }
+        catch (IOException)
+        {
+            stop.TrySetResult(StopReason.ReadFailed);
+            return string.Empty;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private enum StopReason
+    {
+        Canceled,
+        Timeout,
+        StandardOutputLimit,
+        StandardErrorLimit,
+        ReadFailed,
     }
 }

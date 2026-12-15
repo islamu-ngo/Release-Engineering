@@ -68,7 +68,7 @@ public sealed class ToolchainStoreTests
         string tempRoot = CreateTempDirectory();
         try
         {
-            byte[] validBytes = Encoding.UTF8.GetBytes("#!/bin/sh\necho ok\n");
+            byte[] validBytes = "verified tool bytes"u8.ToArray();
             byte[] tamperedBytes = [.. validBytes];
             tamperedBytes[^1] = (byte)'!';
 
@@ -180,7 +180,7 @@ public sealed class ToolchainStoreTests
         string tempRoot = CreateTempDirectory();
         try
         {
-            byte[] exeBytes = Encoding.UTF8.GetBytes("#!/bin/sh\necho verified-tool\n");
+            byte[] exeBytes = "verified archive member"u8.ToArray();
             byte[] tarGzBytes = CreateValidTarGz("nested/demo-tool", exeBytes);
 
             string lockPath = WriteSyntheticLockfile(tempRoot, "demo-tool", "1.0.0", "linux-x64", "demo-tool", exeBytes, tarGzBytes, "demo.tar.gz");
@@ -208,10 +208,10 @@ public sealed class ToolchainStoreTests
     {
         ProcessRunner runner = new();
         OperationResult<ProcessExecutionResult> result = await runner.RunAsync(new ProcessExecutionRequest(
-            FileName: "/bin/sh",
-            Arguments: ["-c", "yes 0123456789abcdef | head -n 4096"],
+            FileName: "dotnet",
+            Arguments: [Path.Combine(AppContext.BaseDirectory, "../../../../TestChild/bin/Release/net10.0/TestChild.dll"), "stdout"],
             Timeout: TimeSpan.FromSeconds(10),
-            MaximumOutputBytes: 256));
+            MaximumStandardOutputBytes: 256));
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.DiagnosticCode).IsEqualTo("process_output_limit_exceeded");

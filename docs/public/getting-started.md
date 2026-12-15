@@ -51,6 +51,8 @@ dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configu
 
 Both `consumer-smoke` and `binary-smoke /absolute/path/to/Release.Cli` run in a temporary Git repository, verify cached tools against embedded pins, render release notes with the bundled template and check that an invalid option returns 64. Neither publishes anything.
 
+External commands have independent stdout and stderr limits (8 MiB each by default). A timeout or overflow stops the command; cleanup has its own five-second deadline. If the diagnostic includes `process_cleanup_incomplete`, check for remaining processes before retrying. The original failure is still reported.
+
 ### Option B: Non-`.NET` ISLAMU Repositories (Docs, Static Sites, or Future Non-`.NET` Tools)
 
 The release workflow packages self-contained binaries for Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`). [Verify the archive](verification-and-trust.md) before extracting it. For Linux CI, pin the extracted executable's SHA-256 independently and pass `cli-mode: standalone`, `cli-path` and `cli-sha256` to preflight and preparation. The actions never fall back to an arbitrary executable on `PATH`.

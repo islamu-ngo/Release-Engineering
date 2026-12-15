@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Release.Cli.Tests/Release.Cli.Tests.csproj" />
+    <Project Path="tests/TestChild/TestChild.csproj" />
   </Folder>
 </Solution>

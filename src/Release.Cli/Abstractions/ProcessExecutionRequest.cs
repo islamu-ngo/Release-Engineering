@@ -7,4 +7,5 @@ internal sealed record ProcessExecutionRequest(
     IReadOnlyDictionary<string, string?>? EnvironmentVariables = null,
     string? StandardInput = null,
     TimeSpan? Timeout = null,
-    int MaximumOutputBytes = 8 * 1024 * 1024);
+    int MaximumStandardOutputBytes = 8 * 1024 * 1024,
+    int MaximumStandardErrorBytes = 8 * 1024 * 1024);
