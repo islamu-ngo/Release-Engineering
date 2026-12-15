@@ -7,6 +7,8 @@ namespace Release.Cli.Tests.Infrastructure;
 
 internal static class AssemblyIlInspector
 {
+    private static readonly Guid TypeDefinitionDocument = new("932e74bc-dba9-4478-8d46-0f32a7bab3d3");
+
     public static AssemblyInspectionResult Inspect(string assemblyPath)
     {
         using FileStream stream = File.OpenRead(assemblyPath);
@@ -22,7 +24,16 @@ internal static class AssemblyIlInspector
         List<string> userStrings = ReadUserStrings(reader);
         Dictionary<string, IReadOnlySet<string>> fileToTypes = ReadEmbeddedPdbSourceTypeMap(peReader, reader);
 
-        return new AssemblyInspectionResult(references, userStrings, fileToTypes);
+        string[] declared = reader.TypeDefinitions
+            .Where(handle => !reader.GetTypeDefinition(handle).IsNested)
+            .Select(handle => ResolveEnclosingType(reader, handle).RootFullTypeName)
+            .Where(name => !name.StartsWith('<'))
+            .Order(StringComparer.Ordinal).ToArray();
+        string[] dependencies = reader.AssemblyReferences
+            .Select(handle => reader.GetString(reader.GetAssemblyReference(handle).Name))
+            .Order(StringComparer.Ordinal).ToArray();
+        return new AssemblyInspectionResult(reader.GetString(reader.GetAssemblyDefinition().Name),
+            dependencies, declared, references, userStrings, fileToTypes);
     }
 
     internal static (string RootNamespace, string RootFullTypeName) ResolveEnclosingType(
@@ -179,28 +190,15 @@ internal static class AssemblyIlInspector
         foreach (TypeDefinitionHandle typeHandle in metadataReader.TypeDefinitions)
         {
             TypeDefinition typeDef = metadataReader.GetTypeDefinition(typeHandle);
-            if (typeDef.IsNested)
+            (_, string fullTypeName) = ResolveEnclosingType(metadataReader, typeHandle);
+            if (string.IsNullOrEmpty(fullTypeName) || fullTypeName.StartsWith('<'))
             {
                 continue;
             }
 
-            string ns = metadataReader.GetString(typeDef.Namespace);
-            string name = metadataReader.GetString(typeDef.Name);
-            if (string.IsNullOrEmpty(name) || name.StartsWith('<'))
+            foreach (DocumentHandle handle in DeclarationDocuments(pdbReader, typeHandle, typeDef))
             {
-                continue;
-            }
-
-            string fullTypeName = string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}";
-            foreach (MethodDefinitionHandle methodHandle in typeDef.GetMethods())
-            {
-                MethodDebugInformation debugInfo = pdbReader.GetMethodDebugInformation(methodHandle);
-                if (debugInfo.Document.IsNil)
-                {
-                    continue;
-                }
-
-                Document doc = pdbReader.GetDocument(debugInfo.Document);
+                Document doc = pdbReader.GetDocument(handle);
                 string docPath = pdbReader.GetString(doc.Name);
                 if (string.IsNullOrWhiteSpace(docPath) || docPath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
                 {
@@ -221,6 +219,34 @@ internal static class AssemblyIlInspector
             kvp => kvp.Key,
             kvp => (IReadOnlySet<string>)kvp.Value,
             StringComparer.Ordinal);
+    }
+
+    private static IEnumerable<DocumentHandle> DeclarationDocuments(
+        MetadataReader pdb, TypeDefinitionHandle handle, TypeDefinition type)
+    {
+        foreach (var method in type.GetMethods())
+        {
+            var document = pdb.GetMethodDebugInformation(method).Document;
+            if (!document.IsNil)
+            {
+                yield return document;
+            }
+        }
+
+        foreach (var debugHandle in pdb.GetCustomDebugInformation(handle))
+        {
+            var info = pdb.GetCustomDebugInformation(debugHandle);
+            if (pdb.GetGuid(info.Kind) != TypeDefinitionDocument)
+            {
+                continue;
+            }
+
+            BlobReader blob = pdb.GetBlobReader(info.Value);
+            while (blob.RemainingBytes > 0)
+            {
+                yield return MetadataTokens.DocumentHandle(blob.ReadCompressedInteger());
+            }
+        }
     }
 
     private static void RecordSignatureTypes(

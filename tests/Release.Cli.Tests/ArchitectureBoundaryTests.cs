@@ -7,8 +7,36 @@ namespace Release.Cli.Tests;
 
 public sealed class ArchitectureBoundaryTests
 {
+    [Test]
+    [NotInParallel]
+    public async Task Distribution_AccountsForEveryProjectAssemblyAndCompileInput() =>
+        await DependencyGraph.VerifyAsync();
+
+    [Test]
+    public async Task Census_RejectsMissingDuplicateAndUnclassifiedSubjects()
+    {
+        await Assert.That(() => DependencyGraph.RequireSame("packed", ["Release.Cli"], []))
+            .Throws<InvalidDataException>().WithMessageContaining("Release.Cli");
+        await Assert.That(() => DependencyGraph.RequireSame("packed", ["Release.Cli"], ["Release.Cli", "Release.Cli"]))
+            .Throws<InvalidDataException>().WithMessageContaining("packed");
+        await Assert.That(() => DependencyGraph.RequireClassified("Release.Cli.Unknown.Adapter"))
+            .Throws<InvalidDataException>().WithMessageContaining("Unknown.Adapter");
+    }
+
+    [Test]
+    public async Task Inspector_IdentifiesReferencesWithoutMethodBodies()
+    {
+        var inspection = AssemblyIlInspector.Inspect(typeof(IArchitectureFixture).Assembly.Location);
+        var references = inspection.TypeReferences.Where(entry => entry.SourceFullTypeName == typeof(IArchitectureFixture).FullName)
+            .Select(entry => $"{entry.SourceMethodName}:{entry.TargetTypeFullName}").ToArray();
+        await Assert.That(references).Contains("ForbiddenSignature:Release.Cli.Configuration.Models.ContractDifferConfig");
+        await Assert.That(references).Contains("PermittedSignature:System.String");
+    }
+
     private static readonly string[] CoreNamespaces =
     [
+        "Release.Application",
+        "Release.Cli.Infrastructure",
         "Release.Cli.Abstractions",
         "Release.Cli.Primitives",
         "Release.Cli.Serialization",
@@ -34,6 +62,16 @@ public sealed class ArchitectureBoundaryTests
     private static readonly IReadOnlyDictionary<string, string[]> ForbiddenLayerDependencies =
         new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
+            ["Release.Cli.Abstractions"] =
+            [
+                "Release.Cli.Configuration",
+                "Release.Cli.Differs",
+                "Release.Cli.Policy",
+                "Release.Cli.Toolchain",
+                "Release.Cli.Sealing",
+                "Release.Cli.Trust",
+                "Release.Cli.Commands",
+            ],
             ["Release.Cli.Primitives"] =
             [
                 "Release.Cli.Yaml",
@@ -73,6 +111,16 @@ public sealed class ArchitectureBoundaryTests
                 "Release.Cli.Commands",
             ],
         };
+
+    [Test]
+    public async Task Inspector_MapsMethodlessEnumToItsSource()
+    {
+        var inspection = AssemblyIlInspector.Inspect(typeof(Program).Assembly.Location);
+        var declarations = inspection.SourceFileToTopLevelTypes
+            .Where(item => Path.GetFileName(item.Key) == "ContractDiffSeverity.cs")
+            .SelectMany(item => item.Value);
+        await Assert.That(declarations).Contains("Release.Cli.Abstractions.ContractDiffSeverity");
+    }
 
     [Test]
     public async Task IlInspector_WhenScanningEntryPoint_DetectsSystemConsoleReferenceAsync()

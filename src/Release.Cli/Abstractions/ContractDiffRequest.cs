@@ -1,7 +1,7 @@
 using Release.Cli.Configuration.Models;
 using Release.Cli.Primitives;
 
-namespace Release.Cli.Abstractions;
+namespace Release.Application.Inputs;
 
 internal sealed record ContractDiffRequest(
     string RepositoryRoot,

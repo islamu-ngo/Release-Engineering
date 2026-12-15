@@ -59,7 +59,9 @@ The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src
 
 ### Structural Architecture Gates (Enforced via IL & Embedded PDB Tests)
 
-`tests/Release.Cli.Tests/ArchitectureBoundaryTests.cs` inspects the compiled `Release.Cli.dll` IL and embedded PDBs on every test run to enforce:
+`ArchitectureBoundaryTests` reconciles the solution, project files, evaluated Release compile inputs, project references, assembly metadata and first-party DLLs in a locally packed tool. Build and test-only executables have distinct roles and must not ship. Within the CLI assembly, `Release.Application.Inputs.ContractDiffRequest` and `Release.Application.Ports.IContractDiffer` belong to application orchestration, not the lower-level primitives or abstractions.
+
+The inspector uses IL, signatures and embedded PDB declaration records to check:
 
 1. **Zero Hardcoded Consumer Strings (`REL-INV-001`):** No consumer repository names, image names, or foreign namespaces (`islamu.event.*`, `islamu.configurator.*`) appear in `Release.Cli.dll` UserString metadata.
 2. **Strict Layer Boundaries:** `Console`, `System.CommandLine`, and `Environment.Exit` are confined exclusively to `Release.Cli.Program` and `Release.Cli.Commands.*`; `HttpClient` is confined exclusively to `Release.Cli.Toolchain.ToolchainDownloader`.

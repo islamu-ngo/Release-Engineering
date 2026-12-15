@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using Release.Application.Inputs;
+using Release.Application.Ports;
 using Release.Cli.Abstractions;
 using Release.Cli.Differs.Models;
 using Release.Cli.Primitives;

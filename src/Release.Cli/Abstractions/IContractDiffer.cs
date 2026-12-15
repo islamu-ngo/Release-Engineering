@@ -1,4 +1,7 @@
-namespace Release.Cli.Abstractions;
+using Release.Application.Inputs;
+using Release.Cli.Abstractions;
+
+namespace Release.Application.Ports;
 
 internal interface IContractDiffer
 {

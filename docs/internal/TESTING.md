@@ -26,6 +26,10 @@ Testing in **`islamu-ngo/Release-Engineering`** prioritizes **adversarial invari
 
 ## 3. Mandatory Adversarial Invariant-Breaker Matrix
 
+Run `ArchitectureBoundaryTests` from the Release test build. Its serial distribution check evaluates each project and packs the CLI with `--no-build`. A successful run writes `architecture-census.txt` next to the test assembly with UTC time, checkout HEAD, roles, compile counts, declarations, assembly references and packed subjects. HEAD identifies the checkout, not a digest of uncommitted changes. Inspect the census again after merging.
+
+The gate compares first-party project and assembly identities, not arbitrary reflection targets, runtime plugin behavior or third-party dependency safety. The embedded PDB check includes methodless types, but does not attribute generated `.g.cs` code to authored files. Inspect the actual published and trimmed executables separately.
+
 The pinned zizmor action forwards its token input to `GH_TOKEN`, even with online audits disabled. An empty value fails argument parsing. Reproduce the credential-free invocation with `GH_TOKEN=offline ZIZMOR_OFFLINE=true zizmor --strict-collection --no-online-audits -- .github/workflows actions` in addition to the pedantic scan. The literal `offline` is not a credential.
 
 `RehearsalConsumerTests` runs the built host with a conflicting parent SDK, a stale developer package and an exact candidate from `dotnet pack --no-build`. A missing candidate must fail even when another build of that version is present. `Verify packed consumer` and the trimmed Linux smoke use an external synthetic repository with no custom lock or template. Both must verify the embedded tool pins, render the fixture's notes and return 64 for an invalid option. Provision `git-cliff` and `oasdiff` first.
