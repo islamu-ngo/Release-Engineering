@@ -15,8 +15,8 @@ internal sealed class EnsureToolsCommand(
     public Command Build()
     {
         Option<string?> toolsOption = new("--tools") { Description = "Comma-separated tool names (defaults to all 4 pinned tools)." };
-        Option<string?> cacheDirOption = new("--cache-dir") { Description = "Override toolchain cache directory." };
-        Option<string?> platformOption = new("--platform") { Description = "Override target platform RID." };
+        Option<string?> cacheDirOption = ToolSelection.CacheDirectoryOption();
+        Option<string?> platformOption = ToolSelection.PlatformOption();
         Option<bool> printPathsOption = new("--print-paths") { Description = "Print KEY=PATH lines suitable for CI GITHUB_OUTPUT/env." };
 
         Command command = new("ensure-tools", "Download and SHA-256-verify pinned external OSS binaries from toolchain.lock.json v2.")

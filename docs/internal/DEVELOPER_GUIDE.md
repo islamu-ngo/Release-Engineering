@@ -63,7 +63,7 @@ dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
 ```
 
-Omit `--tools` on both commands to provision and verify the full four-tool release set. An empty selection is not a default. Explicit configuration and lock errors must be fixed, not bypassed by retrying with bundled pins.
+Omit `--tools` on both commands to provision and verify the full four-tool release set. Empty `--tools`, `--platform` and `--cache-dir` values fail with exit 64. Explicit configuration and lock errors must be fixed, not bypassed by retrying with bundled pins.
 
 ### Dual Packaging Verification (NuGet Tool + Trimmed Single-File Binary)
 

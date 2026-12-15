@@ -260,6 +260,8 @@ The range excludes the base commit and includes the commit at `HEAD`. A missing 
 
 ## 4. `eng/release/toolchain.lock.json` (Schema v2)
 
+Omit `--platform` and `--cache-dir` to use host defaults. Passing an empty or whitespace-only override is a usage error (64) and produces no executable paths.
+
 Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft`) across `linux-x64`, `linux-arm64`, `osx-arm64`, and `windows-x64` with immutable HTTPS download URLs, exact archive SHA-256 digests, and exact extracted executable SHA-256 digests. Use `--platform windows-x64` for Windows tools, not the `win-x64` .NET publishing RID. The bundled lock is embedded directly from Release Engineering's `eng/release/toolchain.lock.json` at build time.
 
 - `islamu-release ensure-tools --tools git-cliff,oasdiff` downloads archives over TLS, verifies archive SHA-256 before extraction, prevents Zip Slip / symlink archive escapes, verifies the extracted executable's SHA-256 before promoting it atomically into the tool cache, and fails closed on any mismatch.

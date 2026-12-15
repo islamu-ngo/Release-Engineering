@@ -15,8 +15,8 @@ internal sealed class VerifyToolsCommand(
     public Command Build()
     {
         Option<string?> toolsOption = new("--tools") { Description = "Comma-separated tool names to verify offline (defaults to all 4 pinned tools)." };
-        Option<string?> cacheDirOption = new("--cache-dir") { Description = "Override toolchain cache directory." };
-        Option<string?> platformOption = new("--platform") { Description = "Override target platform RID." };
+        Option<string?> cacheDirOption = ToolSelection.CacheDirectoryOption();
+        Option<string?> platformOption = ToolSelection.PlatformOption();
 
         Command command = new("verify-tools", "Verify cached external tool binaries offline against toolchain.lock.json v2 SHA-256 digests.")
         {

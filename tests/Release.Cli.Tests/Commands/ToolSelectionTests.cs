@@ -57,6 +57,16 @@ public sealed class ToolSelectionTests
         }
 
         await RejectAsync(["--repo", repo, "--config", " ", command, "--tools", "git-cliff"], exit: 64, code: "config_path_invalid");
+        foreach (string option in new[] { "--platform", "--cache-dir" })
+        {
+            foreach (string blank in new[] { "", "  " })
+            {
+                string[] paths = command == "ensure-tools" ? ["--print-paths"] : [];
+                await RejectAsync(["--repo", repo, command, "--tools", "git-cliff", option, blank, .. paths],
+                    exit: 64, code: "tool_override_empty");
+            }
+        }
+
         var standalone = await InvokeAsync(["--repo", repo, command, "--tools", "git-cliff, git-cliff"]);
         await Assert.That(standalone.Exit).IsEqualTo(0);
         await Assert.That(standalone.Output.Trim().Split('\n').Length).IsEqualTo(1);
