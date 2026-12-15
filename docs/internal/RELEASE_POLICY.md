@@ -8,6 +8,10 @@ Governs how **`islamu-ngo/Release-Engineering`** versions, publishes, and rolls 
 
 Compare numeric prerelease identifiers by digit count and then ordinal digits, without integer conversion. Numeric identifiers cannot contain leading zeros. Build metadata never changes precedence, but the version and tag must identify exactly the same build.
 
+The release identity is not a normalized NuGet package version. Keep major, minor and patch in `0..2147483647`. Compare nonnumeric identifiers using ordinal case-sensitive ordering. The release parser itself imposes no 1,024-character limit; filesystem and registry limits are separate.
+
+The .NET 10.0.404 SDK's NuGet version comparer treated `RC` and `rc` as equal and reversed the order of 256 nines and a one followed by 256 zeroes. Strict Semver 3.0.0 preserved that ordering but its defaults rejected a 1,025-digit prerelease and accepted `2147483648.0.0`. Its configurable length limit and a wrapper could address those differences, but would add two runtime packages and arbitrary-precision parsing. Retain the bounded core-number checks and ordinal comparator. Revisit before extending the grammar; MinVer remains responsible for build versioning.
+
 A breaking comparison is sufficient to trigger version and required-impact checks, even with no breaking commit. For example, narrowing a string to `enum: ["prod"]` after `v1.1.0` excludes `"dev"`: `1.1.1` fails. Propose `2.0.0` and provide every category configured in `requiredBreakingImpacts`. A widening alone does not require that bump. The release context reports breaking findings without inventing breaking commits.
 
 - Versions are derived deterministically from offline-signed annotated Git tags (`vMAJOR.MINOR.PATCH`, optional `-rc.N` / `-alpha.N`) via **`MinVer`** (`MinVerTagPrefix=v`).

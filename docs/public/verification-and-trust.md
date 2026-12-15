@@ -13,6 +13,8 @@ Because the maintainer's private SSH key never touches GitHub Actions, even a co
 
 ## Step 1: Establish an Independent Trust Root
 
+Use the exact release version and its lowercase `v` tag. For example, `1.2.3+one` must match `v1.2.3+one`, not `v1.2.3+two`, even though both have equal version precedence. Do not normalize these values through a package manager. Prerelease text is case-sensitive, and each of the three core numbers must fit in the range `0..2147483647`.
+
 Never blindly trust an `allowed-signers` file bundled inside the same untrusted download you are verifying. Fetch `eng/release/trust/allowed-signers` from a known-good checkout or pinned commit of the target repository and compare the key fingerprint against `eng/release/trust/rotation-history.md`:
 
 ```bash

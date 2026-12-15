@@ -72,6 +72,19 @@ public sealed class PrimitivesTests
     }
 
     [Test]
+    public async Task Version_OrdersPrereleaseTextByCaseAndKeepsLongNumericIdentifiers()
+    {
+        var upper = SemVerVersion.Parse("1.0.0-RC").Value;
+        var lower = SemVerVersion.Parse("1.0.0-rc").Value;
+        await Assert.That(upper < lower).IsTrue();
+
+        string identifier = new('9', 1025);
+        var version = SemVerVersion.ParseTag($"v1.2.3-{identifier}");
+        await Assert.That(version.IsSuccess).IsTrue();
+        await Assert.That(version.Value.Value).IsEqualTo($"1.2.3-{identifier}");
+    }
+
+    [Test]
     public async Task SemVerVersion_WhenValidTagAndOrdering_ParsesAndComparesCorrectlyAsync()
     {
         OperationResult<SemVerVersion> alpha = SemVerVersion.ParseTag("v0.1.0-alpha.1");
@@ -99,6 +112,11 @@ public sealed class PrimitivesTests
     [Arguments("0.1.0")]
     [Arguments("v01.0.0")]
     [Arguments("v1.0")]
+    [Arguments("v1.2.3.0")]
+    [Arguments("V1.2.3")]
+    [Arguments("v2147483648.0.0")]
+    [Arguments("v0.2147483648.0")]
+    [Arguments("v0.0.2147483648")]
     [Arguments(" v0.1.0")]
     [Arguments("")]
     public async Task SemVerVersion_WhenTagIsMalformedOrHasTrailingNewline_FailsClosedAsync(string rawTag)

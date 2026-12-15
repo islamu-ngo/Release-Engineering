@@ -35,5 +35,6 @@ Use permissively licensed specialists for commodity mechanisms. Pin downloaded t
 
 ## Consequences
 
-- **Positive:** ~60–70% smaller custom C# footprint; instant OpenAPI 3.1 support via `oasdiff`; multi-distro Linux packages built cleanly on `ubuntu-24.04` via `nFPM`; full SBOM parity across containers and native binaries; 100% permissive MIT/Apache-2.0 license stack.
+- **Positive:** Maintainers can change release policy without maintaining the OpenAPI comparison algorithm, Linux package formats, IL decoder or SBOM generator. Compare the maintenance cost of each replacement, not line counts across unrelated repositories.
+- **Release identity:** Keep the [strict version and tag contract](../RELEASE_POLICY.md) distinct from package-manager ordering. Reconsider a library when it preserves case, numeric width and exact build identity without a second grammar or disproportionate distribution cost.
 - **Trade-off:** External binaries must be pinned and verified strictly via `toolchain.lock.json` SHA-256 hashes and tested with real-binary parity suites.
