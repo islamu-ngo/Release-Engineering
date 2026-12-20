@@ -26,8 +26,8 @@
     {
       "fileName": "release-packages.v1.json",
       "tier": "metadata",
-      "sha256": "e283e6477f75d88c352b68ea28aee6712ad11814050d12e2c11c6e086c2ff950",
-      "sizeBytes": 626
+      "sha256": "f603fd3893fa8d6680254bf3d081c87958016bc067a2e3ad335007b654d6749d",
+      "sizeBytes": 627
     },
     {
       "fileName": "release-rendering-context.v1.json",
@@ -44,8 +44,8 @@
     {
       "fileName": "sample-cli-0.1.0-linux-x64.tar.gz.cdx.json",
       "tier": "metadata",
-      "sha256": "e3a851f1fa2cdc51abe1e2b9403fe108efeb7547bd9c1878fcbf4750ace837ed",
-      "sizeBytes": 26
+      "sha256": "c34b0521995721379680436a0a0c7d26476090dd6a469c3ae2bc32efe77feb71",
+      "sizeBytes": 214
     }
   ]
 }

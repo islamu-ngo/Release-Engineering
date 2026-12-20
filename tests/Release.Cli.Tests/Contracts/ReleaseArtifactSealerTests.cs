@@ -153,7 +153,7 @@ public sealed class ReleaseArtifactSealerTests
             ReleaseConfig config = CreateHybridConfig();
             string largePkgPath = Path.Combine(stageDir, "sample-desktop-0.1.0-linux-x64.tar.gz");
             await WriteDeterministicLargeFileAsync(largePkgPath, LargeBinaryBytes);
-            await File.WriteAllTextAsync(Path.Combine(stageDir, "sample-desktop-0.1.0-linux-x64.tar.gz.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}");
+            await WritePredicateAsync(largePkgPath);
 
             ReleasePackageManifestBuilder pkgBuilder = new(config.Deliverables);
             OperationResult<ReleasePackageManifestDocument> pkgManifest = await pkgBuilder.BuildAsync(
@@ -213,7 +213,7 @@ public sealed class ReleaseArtifactSealerTests
             ReleaseConfig config = CreatePackageOnlyConfig();
             string pkgPath = Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz");
             await File.WriteAllBytesAsync(pkgPath, Encoding.UTF8.GetBytes("original-binary-payload"));
-            await File.WriteAllTextAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}");
+            await WritePredicateAsync(pkgPath);
 
             ReleasePackageManifestBuilder pkgBuilder = new(config.Deliverables);
             OperationResult<ReleasePackageManifestDocument> pkgManifest = await pkgBuilder.BuildAsync(
@@ -276,7 +276,7 @@ public sealed class ReleaseArtifactSealerTests
         {
             ReleaseConfig config = CreatePackageOnlyConfig();
             await File.WriteAllBytesAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz"), Encoding.UTF8.GetBytes("hello"));
-            await File.WriteAllTextAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}\n");
+            await WritePredicateAsync(Path.Combine(stageDir, "sample-cli-0.1.0-linux-x64.tar.gz"));
 
             ReleasePackageManifestBuilder pkgBuilder = new(config.Deliverables);
             OperationResult<ReleasePackageManifestDocument> pkgManifest = await pkgBuilder.BuildAsync(
@@ -296,17 +296,19 @@ public sealed class ReleaseArtifactSealerTests
 
             await Assert.That(sealedOutcome.IsSuccess).IsTrue();
             string manifestJson = JsonSerializer.Serialize(sealedOutcome.Value!.Manifest, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
-            await Verify(manifestJson, extension: "json");
+            string stagedJson = await File.ReadAllTextAsync(Path.Combine(outDir, "release-artifact-manifest.v1.json"));
+            await Assert.That(stagedJson).IsEqualTo(manifestJson + "\n");
+            await Verify(stagedJson, extension: "json");
 
             const string expected = """
                 80f3d90666804a9335821cdb40782458835ffedaef33088bd1dc5eb3ef85ce61  contract-diff.v1.json
-                0d8499f09b0f70be22c661703fcd87993872825bfe9dc5669c61c9d977f87a3d  release-artifact-manifest.v1.json
+                cbb27abd44b862635db8c89d28ad64c2701b5c363fe2d9b0bb9904ba33ee2889  release-artifact-manifest.v1.json
                 80f3d90666804a9335821cdb40782458835ffedaef33088bd1dc5eb3ef85ce61  release-context.v1.json
                 536806a440f39a5b858706083400c274d8b79e7b4854ec30c955daf9166457c5  release-notes.md
-                e283e6477f75d88c352b68ea28aee6712ad11814050d12e2c11c6e086c2ff950  release-packages.v1.json
+                f603fd3893fa8d6680254bf3d081c87958016bc067a2e3ad335007b654d6749d  release-packages.v1.json
                 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570  release-rendering-context.v1.json
                 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  sample-cli-0.1.0-linux-x64.tar.gz
-                e3a851f1fa2cdc51abe1e2b9403fe108efeb7547bd9c1878fcbf4750ace837ed  sample-cli-0.1.0-linux-x64.tar.gz.cdx.json
+                c34b0521995721379680436a0a0c7d26476090dd6a469c3ae2bc32efe77feb71  sample-cli-0.1.0-linux-x64.tar.gz.cdx.json
                 """;
             byte[] sums = await File.ReadAllBytesAsync(Path.Combine(outDir, "SHA256SUMS"));
             await Assert.That(sums.SequenceEqual(Encoding.UTF8.GetBytes(expected + "\n"))).IsTrue();
@@ -322,6 +324,50 @@ public sealed class ReleaseArtifactSealerTests
         {
             Directory.Delete(tempRoot, recursive: true);
         }
+    }
+
+    [Test]
+    [Arguments("name")]
+    [Arguments("digest")]
+    [Arguments("missing")]
+    [Arguments("duplicate")]
+    public async Task Seal_RefusesMisdirectedPredicatesEvenWithMatchingCatalogHashes(string change)
+    {
+        using var work = new Actions.ActionWorkspace();
+        string stage = Directory.CreateDirectory(Path.Combine(work.Path, "stage")).FullName;
+        string package = Path.Combine(stage, "sample-cli-0.1.0-linux-x64.tar.gz");
+        await File.WriteAllTextAsync(package, "hello");
+        await WritePredicateAsync(package);
+        string report = await File.ReadAllTextAsync(package + ".cdx.json");
+        string altered = change switch
+        {
+            "name" => report.Replace("linux-x64", "linux-arm64", StringComparison.Ordinal),
+            "digest" => report.Replace("sha256:2c", "sha256:3c", StringComparison.Ordinal),
+            "missing" => """{"bomFormat":"CycloneDX","specVersion":"1.6"}""",
+            "duplicate" => report.Replace("\"type\":", "\"type\":\"other\",\"type\":", StringComparison.Ordinal),
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        await File.WriteAllTextAsync(package + ".cdx.json", altered);
+        var config = CreatePackageOnlyConfig();
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var commit = new GitOid(SampleCommit);
+        var catalog = await new ReleasePackageManifestBuilder(config.Deliverables).BuildAsync(stage, version, commit);
+        await Assert.That(catalog.IsSuccess).IsTrue();
+        await WriteRequiredMetadataFilesAsync(stage, catalog.Value!, includeImages: false);
+        string output = Path.Combine(work.Path, "seal");
+        var result = await new ReleaseArtifactSealer(config).SealAsync(stage, version, commit, output);
+        await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.PackageManifestInvalid);
+        await Assert.That(Directory.Exists(output)).IsFalse();
+    }
+
+    private static async Task WritePredicateAsync(string package)
+    {
+        await using var input = File.OpenRead(package);
+        string digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(input));
+        await File.WriteAllTextAsync(package + ".cdx.json", $$$$"""
+            {"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"{{{{Path.GetFileName(package)}}}}","version":"sha256:{{{{digest}}}}"}}}
+
+            """);
     }
 
     private static ReleaseConfig CreateHybridConfig()

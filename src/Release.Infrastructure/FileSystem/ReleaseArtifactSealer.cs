@@ -336,10 +336,12 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         declared.Add(PackageManifestFileName, new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
-        foreach (ArtifactFile claim in validated.Value!.Claims)
+        var inventory = validated.Value!;
+        foreach (ArtifactFile claim in inventory.Claims)
         {
+            ArtifactClaim? owner = claim.IsSbom ? inventory.Packages.Single(package => package.SbomFileName == claim.FileName) : null;
             declared.Add(claim.FileName, new DeclaredArtifactDescriptor(claim.FileName,
-                claim.IsSbom ? ArtifactTier.Metadata : ArtifactTier.Binary, claim.Digest, claim.SizeBytes));
+                claim.IsSbom ? ArtifactTier.Metadata : ArtifactTier.Binary, claim.Digest, claim.SizeBytes, PredicateOwner: owner));
         }
 
         return OperationResult.Ok();
@@ -359,7 +361,30 @@ internal sealed class ReleaseArtifactSealer(
 
         string sourcePath = Path.Combine(fullStaging, descriptor.FileName);
         string destPath = Path.Combine(fullOutput, descriptor.FileName);
-        if (descriptor.Capture is { } capture)
+        var capture = descriptor.Capture;
+        if (descriptor.PredicateOwner is { } owner)
+        {
+            var report = await CapturedMetadata.ReadAsync(sourcePath, fullStaging, _maximumMetadataFileBytes, cancellationToken);
+            if (!report.IsSuccess)
+            {
+                return OperationResult.FailFrom<SealedArtifactEntry>(report);
+            }
+
+            capture = report.Value!;
+            if (capture.SizeBytes != owner.SbomSizeBytes || capture.Digest.Value != owner.SbomSha256)
+            {
+                return OperationResult.Fail<SealedArtifactEntry>(DiagnosticCodes.ArtifactDigestMismatch,
+                    $"Predicate '{descriptor.FileName}' changed after catalog creation.");
+            }
+
+            if (!CycloneDxSubject.Matches(capture.Text, owner))
+            {
+                return OperationResult.Fail<SealedArtifactEntry>(DiagnosticCodes.PackageManifestInvalid,
+                    $"CycloneDX subject does not match package '{owner.Id}'.");
+            }
+        }
+
+        if (capture is not null)
         {
             if (capture.SizeBytes > MaximumArchiveMemberBytes)
             {
