@@ -10,7 +10,6 @@ internal sealed record RenderingCommit(
     [property: JsonPropertyName("group")] string? Group,
     [property: JsonPropertyName("scope")] string? Scope,
     [property: JsonPropertyName("breaking")] bool Breaking,
-    [property: JsonPropertyName("breaking_description")] string? BreakingDescription,
     [property: JsonPropertyName("conventional")] bool Conventional,
     [property: JsonPropertyName("merge_commit")] bool MergeCommit,
     [property: JsonPropertyName("extra")] RenderingCommitExtra Extra,

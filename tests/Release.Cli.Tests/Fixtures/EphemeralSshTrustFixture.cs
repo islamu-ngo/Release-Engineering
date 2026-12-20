@@ -23,8 +23,7 @@ internal sealed class EphemeralSshTrustFixture : IDisposable
 
     public static async Task<EphemeralSshTrustFixture> CreateAsync(string principal = "steward@openislamu.invalid")
     {
-        string rootDir = Path.Combine(Path.GetTempPath(), $"islamu-ssh-trust-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(rootDir);
+        string rootDir = Directory.CreateTempSubdirectory("islamu-ssh-trust-").FullName;
         string keyPath = Path.Combine(rootDir, "id_ed25519");
 
         ProcessRunner runner = new();
@@ -35,6 +34,7 @@ internal sealed class EphemeralSshTrustFixture : IDisposable
 
         if (!keygen.IsSuccess || keygen.Value!.ExitCode != 0)
         {
+            Directory.Delete(rootDir, recursive: true);
             throw new InvalidOperationException($"ssh-keygen failed: {keygen.Message} {keygen.Value?.StandardError}");
         }
 
@@ -77,18 +77,5 @@ internal sealed class EphemeralSshTrustFixture : IDisposable
         return result.Value.StandardOut.Trim();
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            if (Directory.Exists(RootDirectory))
-            {
-                Directory.Delete(RootDirectory, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup.
-        }
-    }
+    public void Dispose() => Directory.Delete(RootDirectory, recursive: true);
 }
