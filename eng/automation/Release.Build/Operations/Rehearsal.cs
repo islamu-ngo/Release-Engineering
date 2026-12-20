@@ -4,7 +4,8 @@ namespace Release.Build.Operations;
 
 internal static class Rehearsal
 {
-    public static async Task RunAsync(string root, string scratch, string version)
+    public static async Task<(string Seal, CliPackages Packages)> RunAsync(
+        string root, string scratch, string version, bool sourceBootstrap = false)
     {
         string stage = Path.Combine(scratch, "stage");
         string outputs = Path.Combine(scratch, "outputs");
@@ -38,9 +39,21 @@ internal static class Rehearsal
         environment["CLI_ACTION_REF"] = commit;
         environment["CLI_ARCHIVE"] = archive;
         environment["CLI_ARCHIVE_SHA256"] = (await process.RunAsync("sha256sum", [archive])).Split(' ')[0];
-        environment["CLI_SHA256"] = packages.ExecutableDigest;
+        environment["CLI_SHA256"] = packages.MemberDigests["linux-x64"];
         environment["SBOM_FILES"] = "";
-        await process.RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+        if (sourceBootstrap)
+        {
+            string checkout = Path.Combine(scratch, "pristine");
+            await process.RunAsync("git", ["clone", "--no-local", "--quiet", root, checkout]);
+            environment["CLI_MODE"] = "source";
+            environment["CLI_ACTION_REPOSITORY"] = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY");
+            environment["MinVerVersionOverride"] = null;
+            await new BuildProcess(checkout, environment).RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+        }
+        else
+        {
+            await process.RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+        }
 
         Dictionary<string, string> result = File.ReadLines(outputs)
             .Select(line => line.Split('=', 2))
@@ -72,6 +85,7 @@ internal static class Rehearsal
         }
 
         Console.WriteLine($"rehearsal_ok version={version} packages=5 sboms=4 subjects={subjects.Length}");
+        return (directory, packages);
     }
 
     private static string[] ValidateSubjects(string directory, string subjectsJson, string version)

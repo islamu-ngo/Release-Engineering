@@ -59,6 +59,8 @@ External commands have independent stdout and stderr limits (8 MiB each by defau
 
 The release workflow packages all four targets on Linux. Native CI builds and runs its own executable on each matching host. To qualify a transferred archive, verify its digest, single member, mode where applicable and executable digest against independent expectations before running that member unprivileged on its target. For Linux CI use the intact archive and [approved pins](actions-and-workflows.md#1-composite-actions-actions).
 
+The producer's optional CI transfer drill uses rehearsal packages and a synthetic witness, not a signed release. Never use a rehearsal artifact as a download source or transfer its result to a later build with different bytes.
+
 ## Step 2: Wire the Local Commit-Message Hook
 
 First check `git config --show-origin --get core.hooksPath` and the existing `commit-msg` in the active hooks directory (normally `.git/hooks`). **Do not overwrite or bypass user hooks.** If hooks are already managed, have their owner add the preflight call to the existing chain and preserve its failures. Otherwise create `.githooks/commit-msg` (mode `0755`):

@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 
 namespace Release.Build.Operations;
 
-internal sealed partial record CliPackages(string ExecutableDigest)
+internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> MemberDigests)
 {
     public static async Task PackageReleaseAsync(string root, string scratch)
     {
@@ -47,7 +47,7 @@ internal sealed partial record CliPackages(string ExecutableDigest)
         }
 
         BuildProcess scanner = new(scratch, new Dictionary<string, string?> { ["SYFT_CHECK_FOR_APP_UPDATE"] = "false" });
-        string? executableDigest = null;
+        Dictionary<string, string> members = new(StringComparer.Ordinal);
         foreach (string rid in RuntimeClosure.Rids)
         {
             string directory = Path.Combine(scratch, rid);
@@ -57,7 +57,7 @@ internal sealed partial record CliPackages(string ExecutableDigest)
                 $"-p:PublishDepsFilePath={deps}", "--output", directory]);
             bool windows = rid == "win-x64";
             string binary = Path.Combine(directory, windows ? "Release.Cli.exe" : "Release.Cli");
-            string name = $"islamu-release-cli-{version}-{rid}." + (windows ? "zip" : "tar.gz");
+            string name = ArchiveName(version, rid);
             string destination = Path.Combine(stage, name);
             byte[] bytes = await File.ReadAllBytesAsync(binary);
             string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -78,13 +78,13 @@ internal sealed partial record CliPackages(string ExecutableDigest)
                 await WriteTarAsync(destination, bytes, mode);
                 if (rid == "linux-x64")
                 {
-                    executableDigest = digest;
                     await process.RunAsync(binary, ["--version"]);
                 }
             }
 
             var inventory = new PublishInventory(revision, attempt, version, rid, digest);
             await inventory.WriteAsync(scanner, path[prefix.Length..], destination, deps);
+            members.Add(rid, digest);
         }
 
         if (revision != await process.RunAsync("git", ["rev-parse", "HEAD"]))
@@ -92,8 +92,11 @@ internal sealed partial record CliPackages(string ExecutableDigest)
             throw new InvalidDataException("Producer checkout changed during packaging.");
         }
 
-        return new(executableDigest ?? throw new InvalidDataException("No Linux x64 CLI."));
+        return new(members);
     }
+
+    internal static string ArchiveName(string version, string rid) =>
+        $"islamu-release-cli-{version}-{rid}." + (rid == "win-x64" ? "zip" : "tar.gz");
 
     private static async Task WriteTarAsync(string destination, byte[] bytes, UnixFileMode mode)
     {

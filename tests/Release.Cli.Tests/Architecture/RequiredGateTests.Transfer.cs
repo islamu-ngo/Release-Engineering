@@ -1,0 +1,129 @@
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+using YamlDotNet.RepresentationModel;
+
+namespace Release.Cli.Tests.Architecture;
+
+public sealed partial class RequiredGateTests
+{
+    [Test]
+    [Arguments("intact", true)]
+    [Arguments("automatic", false)]
+    [Arguments("omit-native", false)]
+    [Arguments("replace-leg", false)]
+    [Arguments("redirect-leg", false)]
+    [Arguments("wrong-runner", false)]
+    [Arguments("replace-record", false)]
+    [Arguments("extra-writer", false)]
+    [Arguments("select-by-name", false)]
+    [Arguments("tolerate-mismatch", false)]
+    [Arguments("bypass-record", false)]
+    [Arguments("publish-rights", false)]
+    public async Task Ci_DrillRequiresUnprivilegedOriginalTransfersAndAllLegs(string change, bool accepted)
+    {
+        var jobs = (YamlMappingNode)ReadWorkflow()["jobs"];
+        var candidate = (YamlMappingNode)jobs["candidate"];
+        var transfer = (YamlMappingNode)jobs["transfer"];
+        var continuation = (YamlMappingNode)jobs["continuation"];
+        var download = Steps(transfer).Single(IsDownload);
+        switch (change)
+        {
+            case "intact":
+                break;
+            case "automatic":
+                candidate.Children.Remove("if");
+                break;
+            case "omit-native":
+                ((YamlSequenceNode)candidate["needs"]).Children.RemoveAt(1);
+                break;
+            case "replace-leg":
+                ((YamlMappingNode)transfer["strategy"]["matrix"]).Children["leg"] = "files";
+                break;
+            case "redirect-leg":
+                ((YamlMappingNode)Steps(transfer).Single(step => step.Children.ContainsKey("env"))["env"]).Children["DRILL_LEG"] = "files";
+                break;
+            case "wrong-runner":
+                transfer.Children["runs-on"] = "ubuntu-24.04";
+                break;
+            case "replace-record":
+                ((YamlMappingNode)Steps(continuation).Last()["env"]).Children["ORIGINAL_RECORD"] = "other";
+                break;
+            case "extra-writer":
+                Steps(transfer).Single(IsUpload).Children.Remove("if");
+                break;
+            case "select-by-name":
+                ((YamlMappingNode)download["with"]).Add("name", "rehearsal-seal");
+                break;
+            case "tolerate-mismatch":
+                ((YamlMappingNode)download["with"]).Children["digest-mismatch"] = "warn";
+                break;
+            case "bypass-record":
+                ((YamlSequenceNode)continuation["needs"]).Children.RemoveAt(2);
+                break;
+            case "publish-rights":
+                ((YamlMappingNode)continuation["permissions"]).Children["contents"] = "write";
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(change));
+        }
+
+        await Assert.That(ValidDrill(jobs)).IsEqualTo(accepted);
+    }
+
+    private static bool ValidDrill(YamlMappingNode jobs)
+    {
+        var candidate = (YamlMappingNode)jobs["candidate"];
+        var transfer = (YamlMappingNode)jobs["transfer"];
+        var record = (YamlMappingNode)jobs["record"];
+        var continuation = (YamlMappingNode)jobs["continuation"];
+        if (!candidate.Children.TryGetValue("if", out var trigger)
+            || trigger.ToString() != "github.event_name == 'workflow_dispatch' && inputs.drill != 'disabled'"
+            || !Needs(candidate, "build-and-test", "native") || transfer["needs"].ToString() != "candidate"
+            || !Needs(record, "candidate", "transfer") || !Needs(continuation, "candidate", "transfer", "record")
+            || !IsRequired(transfer) || !IsRequired(record) || !IsRequired(continuation)
+            || transfer["strategy"]["max-parallel"].ToString() != "1"
+            || transfer["strategy"]["matrix"]["leg"].ToString() != "${{ fromJSON(needs.candidate.outputs.proof).Legs }}"
+            || transfer["runs-on"].ToString() != "${{ matrix.leg == 'osx-arm64' && 'macos-15' || matrix.leg == 'win-x64' && 'windows-2025' || matrix.leg == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
+            || !Steps(transfer).Single(IsUpload).Children.TryGetValue("if", out var owner)
+            || owner.ToString() != "matrix.leg == 'files'")
+        {
+            return false;
+        }
+
+        const string seal = "${{ needs.candidate.outputs.seal || '0' }}";
+        const string bundle = "${{ needs.transfer.outputs.bundle || '0' }}";
+        return HasStep(candidate, "pack") && HasStep(transfer, "leg") && HasStep(record, "record")
+            && HasStep(continuation, "resume") && Downloads(transfer, seal) && Downloads(record, bundle)
+            && Downloads(continuation, bundle, seal);
+
+        static bool Needs(YamlMappingNode job, params string[] expected) =>
+            ((YamlSequenceNode)job["needs"]).Children.Select(item => item.ToString()).SequenceEqual(expected);
+
+        static bool HasStep(YamlMappingNode job, string step) =>
+            job["permissions"] is YamlMappingNode { Children.Count: 1 } grants && grants["contents"].ToString() == "read"
+            && !job.Children.ContainsKey("environment") && !job.Children.ContainsKey("continue-on-error")
+            && Steps(job).Any(item => IsRequired(item) && item.Children.TryGetValue("run", out var run)
+                && run.ToString() == $"dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll drill-{step}"
+                && item["env"]["APPROVED_REVISION"].ToString() == "${{ inputs.revision }}"
+                && (step != "leg" || item["env"]["DRILL_LEG"].ToString() == "${{ matrix.leg }}")
+                && (step != "resume" || item["env"]["ORIGINAL_RECORD"].ToString() == "${{ needs.record.outputs.record }}"));
+
+        static bool Downloads(YamlMappingNode job, params string[] expected)
+        {
+            var downloads = Steps(job).Where(IsDownload).ToArray();
+            return downloads.Length == expected.Length && downloads.Zip(expected).All(pair =>
+                IsRequired(pair.First) && pair.First["with"] is YamlMappingNode { Children.Count: 3 } settings
+                && settings["artifact-ids"].ToString() == pair.Second && settings["digest-mismatch"].ToString() == "error");
+        }
+    }
+
+    private static IEnumerable<YamlMappingNode> Steps(YamlMappingNode job) =>
+        ((YamlSequenceNode)job["steps"]).Children.Cast<YamlMappingNode>();
+
+    private static bool IsDownload(YamlMappingNode step) => step.Children.TryGetValue("uses", out var action)
+        && action.ToString().StartsWith("actions/download-artifact@", StringComparison.Ordinal);
+
+    private static bool IsUpload(YamlMappingNode step) => step.Children.TryGetValue("uses", out var action)
+        && action.ToString().StartsWith("actions/upload-artifact@", StringComparison.Ordinal);
+}

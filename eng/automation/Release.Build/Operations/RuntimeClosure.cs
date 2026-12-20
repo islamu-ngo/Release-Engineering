@@ -53,7 +53,7 @@ internal static class RuntimeClosure
         Console.WriteLine("trim_probe_ok");
     }
 
-    public static async Task RunNativeAsync(string root, string scratch, string rid)
+    internal static void RequireHost(string rid)
     {
         string host = OperatingSystem.IsLinux()
             ? $"linux-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}"
@@ -62,7 +62,11 @@ internal static class RuntimeClosure
         {
             throw new InvalidOperationException("Native runner does not match the requested RID.");
         }
+    }
 
+    public static async Task RunNativeAsync(string root, string scratch, string rid)
+    {
+        RequireHost(rid);
         string publish = Path.Combine(scratch, "native");
         BuildProcess process = new(root, new Dictionary<string, string?>());
         string[] locks = ReadLocks(root);

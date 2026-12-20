@@ -40,6 +40,9 @@ internal static class Program
                 case ["rehearse", var version]:
                     await Rehearsal.RunAsync(root, workspace.Path, version);
                     break;
+                case ["drill-pack" or "drill-leg" or "drill-record" or "drill-resume"]:
+                    await TransferDrill.RunAsync(args[0], root, workspace.Path);
+                    break;
                 case ["consumer-smoke", var package]:
                     await ConsumerSmoke.RunAsync(root, workspace.Path, Path.GetFullPath(package));
                     break;
@@ -50,7 +53,7 @@ internal static class Program
                     await RegistryRecovery.RunAsync(args[0]);
                     break;
                 default:
-                    await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update BASELINE_ROOT CANDIDATE_ROOT VERSION COMMIT CLI HISTORY_SIGNERS CURRENT_SIGNERS [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
+                    await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update BASELINE_ROOT CANDIDATE_ROOT VERSION COMMIT CLI HISTORY_SIGNERS CURRENT_SIGNERS [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | drill-pack | drill-leg | drill-record | drill-resume | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
                     return 64;
             }
 
