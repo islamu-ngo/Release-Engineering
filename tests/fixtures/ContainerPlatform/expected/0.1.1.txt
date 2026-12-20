@@ -1,0 +1,4 @@
+api e
+blazor f
+migration 1
+standalone 2

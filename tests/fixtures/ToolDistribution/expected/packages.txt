@@ -1,0 +1,5 @@
+cli-linux-arm64 cli linux-arm64 tar.gz islamu-release-cli-{version}-linux-arm64.tar.gz
+cli-linux-x64 cli linux-x64 tar.gz islamu-release-cli-{version}-linux-x64.tar.gz
+cli-osx-arm64 cli osx-arm64 tar.gz islamu-release-cli-{version}-osx-arm64.tar.gz
+cli-win-x64 cli win-x64 zip islamu-release-cli-{version}-win-x64.zip
+nuget-tool nuget any nupkg ISLAMU.Release.{version}.nupkg

@@ -1,6 +1,6 @@
-using TUnit.Assertions;
-using TUnit.Assertions.Extensions;
-using TUnit.Core;
+using System.IO.Compression;
+using System.Text.Json.Nodes;
+using Release.Cli.Tests.Actions;
 
 namespace Release.Cli.Tests.Architecture;
 
@@ -59,6 +59,54 @@ public sealed class ArchitectureBoundaryTests
     [NotInParallel]
     public async Task Distribution_AccountsForEveryProjectAssemblyAndCompileInput() =>
         await DependencyGraph.VerifyAsync();
+
+    [Test]
+    [NotInParallel]
+    public async Task Distribution_RejectsUnreviewedEntriesAndManifestOnlyChanges()
+    {
+        using ActionWorkspace work = new();
+        await work.RunAsync("dotnet", ["pack", "src/Release.Cli/Release.Cli.csproj", "--no-build",
+            "--configuration", "Release", "-m:1", "-nr:false", "--output", work.Path]);
+        byte[] packed = await File.ReadAllBytesAsync(Directory.GetFiles(work.Path, "*.nupkg").Single());
+        using MemoryStream data = new(packed, writable: false);
+        await using ZipArchive control = new(data, ZipArchiveMode.Read);
+        await using Stream manifest = await control.GetEntry(PackageCensus.Manifest)!.OpenAsync();
+        JsonNode deps = (await JsonNode.ParseAsync(manifest))!;
+        string version = deps["libraries"]!.AsObject().Single(item => item.Key.StartsWith("Release.Cli/", StringComparison.Ordinal))
+            .Key["Release.Cli/".Length..];
+        PackageCensus.Verify(control, version);
+        await Assert.That(control.GetEntry("tools/net10.0/any/zh-Hant/System.CommandLine.resources.dll")).IsNotNull();
+
+        foreach (string entry in new[]
+        {
+            "nested/AsmResolver.PE.dll", "Mono.Cecil.Rocks.dll", "tools/net10.0/any/foreign.DlL",
+            "testhost.dll", "coverage.dll", "tools/net10.0/any/Release.Core.dll", PackageCensus.Manifest,
+        })
+        {
+            await RejectAsync(archive => archive.CreateEntry(entry), entry);
+        }
+
+        await RejectAsync(archive => archive.GetEntry(PackageCensus.Manifest)!.Delete(), PackageCensus.Manifest);
+        await RejectAsync(archive =>
+        {
+            deps["libraries"]!["Mono.Cecil/0.11.6"] = new JsonObject { ["type"] = "package" };
+            archive.GetEntry(PackageCensus.Manifest)!.Delete();
+            using Stream output = archive.CreateEntry(PackageCensus.Manifest).Open();
+            using System.Text.Json.Utf8JsonWriter writer = new(output);
+            deps.WriteTo(writer);
+        }, "Mono.Cecil/0.11.6");
+
+        async Task RejectAsync(Action<ZipArchive> mutate, string offending)
+        {
+            using MemoryStream copy = new();
+            await copy.WriteAsync(packed);
+            copy.Position = 0;
+            await using ZipArchive archive = new(copy, ZipArchiveMode.Update);
+            mutate(archive);
+            await Assert.That(() => PackageCensus.Verify(archive, version))
+                .Throws<InvalidDataException>().WithMessageContaining(offending);
+        }
+    }
 
     [Test]
     public async Task Census_RejectsMissingDuplicateAndUnclassifiedSubjects()

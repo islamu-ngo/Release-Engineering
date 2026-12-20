@@ -29,7 +29,8 @@ jq -es 'select(length==1 and (.[0]|length)==1) | .[0][0] |
     "$context" > "$work/context"
 jq -r '.ids[]' "$work/context" > "$work/ids"
 while read -r oid; do
-    request "$api/commits/$oid" | jq -r --arg oid "$oid" '
+    request "$api/commits/$oid" | jq -rs --arg oid "$oid" '
+      select(length==1) | .[0] |
       select(.sha==$oid and .author.type=="User") | .author.login | strings |
       select(length<=39 and test("\\A[A-Za-z0-9]+(-[A-Za-z0-9]+)*\\z"))' >> "$work/logins"
 done < "$work/ids"
@@ -37,8 +38,10 @@ done < "$work/ids"
 
 # Fetch the mutable body last. Preserve edits and skip reruns rather than
 # rebuilding the body from the immutable notes.
-request "$release" | jq -c --slurpfile ctx "$work/context" --rawfile handles "$work/logins" '
+request "$release" | jq -cs --slurpfile ctx "$work/context" --rawfile handles "$work/logins" '
+    select(length==1) | .[0] |
     select(.draft==false and (.id|tostring)==env.RELEASE_ID and .tag_name==$ctx[0].tag) |
+    select(has("body") and (.body==null or (.body|type=="string"))) |
     (.body // "") | select(contains("<!-- islamu:contributors -->")|not) |
     {body:(. + "\n\n<!-- islamu:contributors -->\n## Contributors\n\n" +
       ($handles | split("\n") | map(select(length>0)) | unique_by(ascii_downcase) |

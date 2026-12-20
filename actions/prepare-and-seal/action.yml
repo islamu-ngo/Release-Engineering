@@ -14,10 +14,16 @@ inputs:
     description: Author inputs directory. Defaults to eng/release/inputs/<version>, separate from the signed archive.
     default: ''
   cli-mode:
-    description: tool, source or standalone.
-    default: tool
-  cli-path:
-    description: Local executable for standalone mode.
+    description: standalone or source (self-release only).
+    default: standalone
+  cli-revision:
+    description: Independently reviewed full CLI commit SHA.
+    required: true
+  cli-archive:
+    description: Local path to the standalone Linux tar.gz.
+    default: ''
+  cli-archive-sha256:
+    description: Trusted standalone archive digest.
     default: ''
   cli-sha256:
     description: Trusted standalone executable digest.
@@ -45,7 +51,11 @@ runs:
       shell: bash
       env:
         CLI_MODE: ${{ inputs.cli-mode }}
-        CLI_PATH: ${{ inputs.cli-path }}
+        CLI_REVISION: ${{ inputs.cli-revision }}
+        CLI_ACTION_REF: ${{ github.action_ref }}
+        CLI_ACTION_REPOSITORY: ${{ github.action_repository }}
+        CLI_ARCHIVE: ${{ inputs.cli-archive }}
+        CLI_ARCHIVE_SHA256: ${{ inputs.cli-archive-sha256 }}
         CLI_SHA256: ${{ inputs.cli-sha256 }}
         STAGE: ${{ inputs.directory }}
         RELEASE_DIR: ${{ inputs.release-dir }}

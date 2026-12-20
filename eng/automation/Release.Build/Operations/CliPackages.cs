@@ -1,0 +1,109 @@
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Security.Cryptography;
+
+namespace Release.Build.Operations;
+
+internal sealed partial record CliPackages(string ExecutableDigest)
+{
+    public static async Task PackageReleaseAsync(string root, string scratch)
+    {
+        string version = Required("RELEASE_VERSION");
+        string tag = Required("GITHUB_REF");
+        BuildProcess process = new(root, new Dictionary<string, string?> { ["MinVerVersionOverride"] = null });
+        if (tag != $"refs/tags/v{version}" || await process.RunAsync("git", ["rev-parse", "--verify", tag]) != Required("TAG_OBJECT")
+            || await process.RunAsync("git", ["rev-parse", $"{tag}^{{commit}}"]) != await process.RunAsync("git", ["rev-parse", "HEAD"]))
+        {
+            throw new InvalidDataException("Release tag differs from preflight.");
+        }
+
+        await CreateAsync(process, scratch, version);
+        Directory.Move(Path.Combine(scratch, "stage"), Required("STAGE"));
+    }
+
+    public static async Task<CliPackages> CreateAsync(BuildProcess process, string scratch, string version)
+    {
+        if (!OperatingSystem.IsLinux() || !ConsumerSmoke.PackageVersion().IsMatch(version))
+        {
+            throw new InvalidDataException("Packaging requires Linux and a version without build metadata.");
+        }
+
+        string stage = Path.Combine(scratch, "stage");
+        string[] options = [RuntimeClosure.Project, "-c", "Release", "-m:1", "-nr:false", "--verbosity", "minimal"];
+        await process.RunAsync("dotnet", ["pack", .. options, "--output", stage]);
+        if (!File.Exists(Path.Combine(stage, $"ISLAMU.Release.{version}.nupkg")))
+        {
+            throw new InvalidDataException("MinVer package version does not match the release.");
+        }
+
+        string revision = await process.RunAsync("git", ["rev-parse", "HEAD"]);
+        string attempt = Guid.NewGuid().ToString("N");
+        string path = await process.RunAsync("dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll",
+            "ensure-tools", "--tools", "syft", "--print-paths"]);
+        const string prefix = "SYFT_PATH=";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal) || !Path.IsPathFullyQualified(path[prefix.Length..]))
+        {
+            throw new InvalidDataException("Missing verified Syft.");
+        }
+
+        BuildProcess scanner = new(scratch, new Dictionary<string, string?> { ["SYFT_CHECK_FOR_APP_UPDATE"] = "false" });
+        string? executableDigest = null;
+        foreach (string rid in RuntimeClosure.Rids)
+        {
+            string directory = Path.Combine(scratch, rid);
+            // Ask the SDK for the deps file it bundles, never the ordinary build's bin manifest.
+            string deps = Path.Combine(Directory.CreateDirectory(Path.Combine(scratch, attempt, rid)).FullName, "Release.Cli.deps.json");
+            await process.RunAsync("dotnet", ["publish", .. options, .. RuntimeClosure.StandaloneProperties(rid),
+                $"-p:PublishDepsFilePath={deps}", "--output", directory]);
+            bool windows = rid == "win-x64";
+            string binary = Path.Combine(directory, windows ? "Release.Cli.exe" : "Release.Cli");
+            string name = $"islamu-release-cli-{version}-{rid}." + (windows ? "zip" : "tar.gz");
+            string destination = Path.Combine(stage, name);
+            byte[] bytes = await File.ReadAllBytesAsync(binary);
+            string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            if (windows)
+            {
+                await using var archive = await ZipFile.OpenAsync(destination, ZipArchiveMode.Create);
+                await using var entry = await archive.CreateEntry("islamu-release.exe").OpenAsync();
+                await entry.WriteAsync(bytes);
+            }
+            else
+            {
+                var mode = File.GetUnixFileMode(binary);
+                if (!mode.HasFlag(UnixFileMode.UserExecute))
+                {
+                    throw new InvalidDataException($"Missing executable mode: {rid}.");
+                }
+
+                await WriteTarAsync(destination, bytes, mode);
+                if (rid == "linux-x64")
+                {
+                    executableDigest = digest;
+                    await process.RunAsync(binary, ["--version"]);
+                }
+            }
+
+            var inventory = new PublishInventory(revision, attempt, version, rid, digest);
+            await inventory.WriteAsync(scanner, path[prefix.Length..], destination, deps);
+        }
+
+        if (revision != await process.RunAsync("git", ["rev-parse", "HEAD"]))
+        {
+            throw new InvalidDataException("Producer checkout changed during packaging.");
+        }
+
+        return new(executableDigest ?? throw new InvalidDataException("No Linux x64 CLI."));
+    }
+
+    private static async Task WriteTarAsync(string destination, byte[] bytes, UnixFileMode mode)
+    {
+        using MemoryStream payload = new(bytes, writable: false);
+        await using FileStream file = File.Create(destination);
+        await using GZipStream gzip = new(file, CompressionLevel.Optimal, leaveOpen: true);
+        await using TarWriter writer = new(gzip, TarEntryFormat.Ustar, leaveOpen: true);
+        await writer.WriteEntryAsync(new UstarTarEntry(TarEntryType.RegularFile, "islamu-release") { DataStream = payload, Mode = mode });
+    }
+
+    private static string Required(string name) =>
+        Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : throw new InvalidDataException($"Missing {name}.");
+}

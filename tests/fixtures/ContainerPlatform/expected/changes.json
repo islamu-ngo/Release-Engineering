@@ -1,0 +1,5 @@
+[
+  {"family":"configuration","severity":"info","kind":"config-key-added","target":"HEALTHCHECK","summary":"Added configuration key 'HEALTHCHECK' in '.env.example'.","path":".env.example"},
+  {"family":"migrations","severity":"info","kind":"migration-added","target":"20261215000000_Index","summary":"Added EF Core migration 'src/Migrations/20261215000000_Index.cs'.","path":"src/Migrations/20261215000000_Index.cs"},
+  {"family":"openapi","severity":"info","kind":"paths","target":"GET /health","summary":"endpoint added","ruleId":"endpoint-added","path":"docs/openapi/v1.json"}
+]

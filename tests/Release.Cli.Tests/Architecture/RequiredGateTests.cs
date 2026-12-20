@@ -1,11 +1,8 @@
-using TUnit.Assertions;
-using TUnit.Assertions.Extensions;
-using TUnit.Core;
 using YamlDotNet.RepresentationModel;
 
 namespace Release.Cli.Tests.Architecture;
 
-public sealed class RequiredGateTests
+public sealed partial class RequiredGateTests
 {
     private const string Job = "build-and-test";
     private const string Suite = "Run full TUnit test suite";
@@ -18,8 +15,9 @@ public sealed class RequiredGateTests
     private const string HostCommand = "dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal";
     private const string ConsumerCommand =
         "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke \"$RUNNER_TEMP\"/nupkg/ISLAMU.Release.*.nupkg";
-    private const string TestCommand =
-        "set -euo pipefail\ndotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build";
+    private const string FailFast = "set -euo pipefail";
+    private const string TestCommand = FailFast +
+        "\ndotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build";
     private const string CheckCommand =
         "dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check";
 
@@ -36,6 +34,7 @@ public sealed class RequiredGateTests
         await Assert.That(audit["env"]["ZIZMOR_OFFLINE"].ToString()).IsEqualTo("true");
         await Assert.That(audit["with"]["online-audits"].ToString()).IsEqualTo("false");
         await Assert.That(audit["with"]["strict-collection"].ToString()).IsEqualTo("true");
+        await Assert.That(audit["with"]["inputs"].ToString()).IsEqualTo("source/.github/workflows source/actions source/.github/actions");
         await Assert.That(audit["with"]["token"].ToString()).IsEqualTo("offline");
     }
 
@@ -67,6 +66,26 @@ public sealed class RequiredGateTests
     }
 
     [Test]
+    [Arguments("")]
+    [Arguments("PreflightTests")]
+    [Arguments("PublicationTests")]
+    public async Task Ci_RequiresCompiledActionSuitesEvenWhenOtherTestsStillRun(string removed)
+    {
+        var suites = typeof(RequiredGateTests).Assembly.GetTypes()
+            .Where(type => type.Namespace == "Release.Cli.Tests.Actions"
+                && type.GetMethods().Any(method => method.IsDefined(typeof(TestAttribute), inherit: false)))
+            .Select(type => type.Name).ToHashSet(StringComparer.Ordinal);
+        if (removed.Length != 0)
+        {
+            await Assert.That(suites.Remove(removed)).IsTrue();
+        }
+
+        string[] required = ["ActionSyntaxTests", "CommitHookTests", "PreflightTests", "PublicationTests",
+            "PublicationRegistryTests", "SigningSubjectTests", "WorkflowPolicyTests"];
+        await Assert.That(required.FirstOrDefault(name => !suites.Contains(name)) ?? "").IsEqualTo(removed);
+    }
+
+    [Test]
     [Arguments("remove-pr", "pull_request")]
     [Arguments("restrict-push", "push")]
     [Arguments("restrict-pr", "pull_request")]
@@ -79,6 +98,7 @@ public sealed class RequiredGateTests
     [Arguments("wrong-project", Suite)]
     [Arguments("remove-consumer", Consumer)]
     [Arguments("remove-closure", RuntimeClosure)]
+    [Arguments("remove-suite", Suite)]
     [Arguments("remove-native", "native")]
     [Arguments("remove-platform", "native")]
     public async Task Ci_WhenGateIsWeakened_IdentifiesLostObligationAsync(string mutation, string expected)
@@ -126,6 +146,9 @@ public sealed class RequiredGateTests
             case "remove-closure":
                 steps.Children.Remove(FindStep(steps, RuntimeClosure));
                 break;
+            case "remove-suite":
+                steps.Children.Remove(FindStep(steps, Suite));
+                break;
             case "remove-native":
                 ((YamlMappingNode)workflow["jobs"]).Children.Remove("native");
                 break;
@@ -139,7 +162,7 @@ public sealed class RequiredGateTests
         await Assert.That(MissingGate(workflow)).IsEqualTo(expected);
     }
 
-    private static string? MissingGate(YamlMappingNode workflow)
+    private static string? MissingTrigger(YamlMappingNode workflow)
     {
         foreach (string trigger in new[] { "pull_request", "push" })
         {
@@ -153,6 +176,16 @@ public sealed class RequiredGateTests
             }
         }
 
+        return null;
+    }
+
+    private static string? MissingGate(YamlMappingNode workflow)
+    {
+        if (MissingTrigger(workflow) is { } trigger)
+        {
+            return trigger;
+        }
+
         if (workflow["jobs"] is not YamlMappingNode jobs
             || !jobs.Children.TryGetValue(Job, out YamlNode? candidate)
             || candidate is not YamlMappingNode job || !IsRequired(job)
@@ -162,19 +195,9 @@ public sealed class RequiredGateTests
             return Job;
         }
 
-        foreach ((string name, string command) in new[]
+        if (MissingBuildStep(steps) is { } missing)
         {
-            (Suite, TestCommand), (Ledger, CheckCommand), (BuildHost, HostCommand), (Consumer, ConsumerCommand),
-                     (RuntimeClosure, RuntimeCommand),
-        })
-        {
-            if (!steps.Children.OfType<YamlMappingNode>().Any(step =>
-                    Named(step, name) && IsRequired(step)
-                    && step.Children.TryGetValue("run", out YamlNode? body)
-                    && body is YamlScalarNode script && script.Value?.Trim() == command))
-            {
-                return name;
-            }
+            return missing;
         }
 
         if (!jobs.Children.TryGetValue("native", out var native) || native is not YamlMappingNode matrixJob || !IsRequired(matrixJob)
@@ -202,7 +225,7 @@ public sealed class RequiredGateTests
     private static YamlMappingNode FindStep(YamlSequenceNode steps, string name) =>
         steps.Children.OfType<YamlMappingNode>().Single(step => Named(step, name));
 
-    private static YamlMappingNode ReadWorkflow(string file = "ci.yml")
+    private static string RepositoryRoot()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Release.slnx")))
@@ -210,8 +233,12 @@ public sealed class RequiredGateTests
             root = root.Parent;
         }
 
-        string repository = root?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
-        using StreamReader reader = File.OpenText(Path.Combine(repository, ".github", "workflows", file));
+        return root?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
+    }
+
+    private static YamlMappingNode ReadWorkflow(string file = "ci.yml")
+    {
+        using StreamReader reader = File.OpenText(Path.Combine(RepositoryRoot(), ".github", "workflows", file));
         YamlStream stream = new();
         stream.Load(reader);
         return (YamlMappingNode)stream.Documents.Single().RootNode;

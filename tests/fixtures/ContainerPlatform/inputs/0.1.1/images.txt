@@ -1,0 +1,4 @@
+api e ghcr.io registry.example.invalid
+blazor f ghcr.io registry.example.invalid
+migration 1 ghcr.io registry.example.invalid
+standalone 2 ghcr.io registry.example.invalid

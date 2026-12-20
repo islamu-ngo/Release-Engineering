@@ -37,12 +37,44 @@ done
 cd "$work"
 cmp -- SHA256SUMS actual || fail 'Noncanonical checksums, changed bytes or unexpected files'
 
-jq -se --rawfile inventory inventory '
+# A matrix leg sees only one subject. Check both complete catalogs before
+# exposing any outputs, including on the files leg. Catalogs may be absent.
+catalogs=()
+for catalog in packages images; do
+    if [[ -f ${!catalog} ]]; then
+        catalogs+=(--slurpfile "$catalog" "${!catalog}")
+    else
+        catalogs+=(--argjson "$catalog" null)
+    fi
+done
+digest=$(jq -ser --rawfile inventory inventory "${catalogs[@]}" '
     def semver:
         "(0|[1-9][0-9]*)" as $n |
         "(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)" as $p |
         test("\\A\($n)\\.\($n)\\.\($n)(?:-\($p)(?:\\.\($p))*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?\\z");
-    length == 1 and (.[0] |
+    def catalog($docs; $key):
+        if $docs == null then []
+        elif ($docs | length) == 1 and ($docs[0] |
+            .schemaVersion == 1 and .commitOid == env.GITHUB_SHA and
+            ("v" + .version) == env.GITHUB_REF_NAME and (.[$key] | type == "array"))
+        then $docs[0][$key]
+        else error("Invalid release catalog") end;
+    def claims:
+        [.fileName,"binary",.sha256,.sizeBytes],
+        (if .sbomFileName == null and .sbomSha256 == null and .sbomSizeBytes == null then empty
+         elif .sbomFileName == (.fileName + ".cdx.json") then
+            [.sbomFileName,"metadata",.sbomSha256,.sbomSizeBytes]
+         else error("Invalid SBOM pair") end);
+    def references:
+        .digest as $digest |
+        if (.canonicalReferences | type == "array" and length > 0) then
+            .canonicalReferences[] |
+            if test("\\A[a-z0-9][a-z0-9.-]*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+@sha256:[a-f0-9]{64}\\z")
+                and (split("@")[1] == $digest)
+            then . else error("Invalid immutable image reference") end
+        else error("Missing image references") end;
+    select(length == 1) | .[0] |
+    select(
         .schemaVersion == 1 and .repositorySlug == env.GITHUB_REPOSITORY and
         .commitOid == env.GITHUB_SHA and .tagName == env.GITHUB_REF_NAME and
         .tagName == ("v" + .version) and (.version | semver) and
@@ -50,10 +82,23 @@ jq -se --rawfile inventory inventory '
         all(.artifacts[]; (.tier == "metadata" or .tier == "binary") and
             (.fileName | type == "string") and (.sha256 | type == "string") and
             (.sizeBytes | type == "number")) and
-        ([.artifacts[] | [.fileName,.sha256,.sizeBytes] | @tsv] == ($inventory | split("\n")[:-1])) and
-        ([.artifacts[] | select(.tier == "metadata").fileName] as $metadata |
-            (["contract-diff.v1.json","release-context.v1.json","release-notes.md","release-rendering-context.v1.json"] - $metadata) == [])
-    )' "$manifest" >/dev/null || fail 'Release identity or artifact inventory mismatch'
+        ([.artifacts[] | [.fileName,.sha256,.sizeBytes] | @tsv] == ($inventory | split("\n")[:-1]))
+    ) |
+    catalog($packages; "packages") as $pkgs |
+    catalog($images; "images") as $imgs |
+    ["contract-diff.v1.json","release-context.v1.json","release-notes.md","release-rendering-context.v1.json",
+        ($packagePath | select($packages != null)), ($imagePath | select($images != null))] as $metadata |
+    [.artifacts[] | select(.tier == "metadata").fileName] as $names |
+    select(($metadata - $names) == []) |
+    [.artifacts[] | select(.fileName as $name | $metadata | index($name) == null) |
+        [.fileName,.tier,.sha256,.sizeBytes]] as $sealed |
+    select($sealed == ([$pkgs[] | claims] | sort)) |
+    [$imgs[] | references] as $refs |
+    select(($refs | unique | length) == ($refs | length)) |
+    if env.SUBJECT == "files" or ($refs | index(env.SUBJECT) != null) then "verified"
+    else $pkgs[] | select(.fileName == env.SUBJECT and .sbomFileName != null) | .sha256 end
+    ' --arg packagePath "$packages" --arg imagePath "$images" "$manifest") ||
+    fail 'Release identity, inventory or signing subject mismatch'
 
 case "$SUBJECT" in
     files)
@@ -62,30 +107,9 @@ case "$SUBJECT" in
         printf 'mode=files\nchecksums=%s/actual\n' "$work"
         ;;
     *@*)
-        jq -se --arg ref "$SUBJECT" '
-            length == 1 and (.[0] |
-                .schemaVersion == 1 and .commitOid == env.GITHUB_SHA and
-                ("v" + .version) == env.GITHUB_REF_NAME and
-                ($ref | test("\\A[a-z0-9][a-z0-9.-]*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+@sha256:[a-f0-9]{64}\\z")) and
-                (.images | type == "array") and
-                all(.images[]; .canonicalReferences | type == "array") and
-                ([.images[] | .digest as $digest | .canonicalReferences[] |
-                    select(. == $ref) | $digest] == [($ref | split("@")[1])])
-            )' "$images" >/dev/null || fail 'Expected a declared immutable image reference'
         printf 'mode=image\nname=%s\ndigest=%s\n' "${SUBJECT%@*}" "${SUBJECT#*@}"
         ;;
     *)
-        digest=$(jq -ser --arg name "$SUBJECT" --slurpfile seal "$manifest" '
-            select(length == 1) | .[0] |
-            select(.schemaVersion == 1 and .commitOid == env.GITHUB_SHA and
-                ("v" + .version) == env.GITHUB_REF_NAME and (.packages | type == "array")) |
-            [.packages[] | select(.fileName == $name)] | select(length == 1) | .[0] as $pkg |
-            select($pkg.sbomFileName == ($name + ".cdx.json")) |
-            select(any($seal[0].artifacts[]; .tier == "binary" and .fileName == $name and
-                .sha256 == $pkg.sha256 and .sizeBytes == $pkg.sizeBytes)) |
-            select(any($seal[0].artifacts[]; .tier == "metadata" and .fileName == $pkg.sbomFileName and
-                .sha256 == $pkg.sbomSha256 and .sizeBytes == $pkg.sbomSizeBytes)) |
-            $pkg.sha256' "$packages") || fail 'Expected a sealed package and its paired SBOM'
         jq -se 'length == 1 and .[0].bomFormat == "CycloneDX"' "$SUBJECT.cdx.json" >/dev/null ||
             fail 'Expected a CycloneDX predicate'
         printf 'mode=package\nname=%s\ndigest=sha256:%s\nsbom=%s/%s.cdx.json\n' "$SUBJECT" "$digest" "$work" "$SUBJECT"

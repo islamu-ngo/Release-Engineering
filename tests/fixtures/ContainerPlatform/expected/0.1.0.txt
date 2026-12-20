@@ -1,0 +1,4 @@
+api a
+blazor b
+migration c
+standalone d

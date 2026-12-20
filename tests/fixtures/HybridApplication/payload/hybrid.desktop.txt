@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Hybrid delay
+Exec=xdg-open /usr/share/hybrid/index.html
+Terminal=false

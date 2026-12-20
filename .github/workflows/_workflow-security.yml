@@ -18,8 +18,24 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: policy
-          sparse-checkout: eng/ci
+          sparse-checkout: eng/automation/Release.Build
           persist-credentials: false
+
+      - name: Select policy SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: policy/global.json
+
+      - name: Build trusted validators
+        shell: bash
+        working-directory: policy
+        env:
+          POLICY_REPO: ${{ job.workflow_repository }}
+          POLICY_SHA: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ -n "$POLICY_REPO" && "$POLICY_SHA" == "$(git rev-parse HEAD)" ]]
+          dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
 
       - name: Checkout caller separately
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,17 +45,11 @@ jobs:
 
       - name: Validate pins and workflow permissions
         shell: bash
-        working-directory: source
-        env:
-          POLICY_REPO: ${{ job.workflow_repository }}
-          POLICY_SHA: ${{ job.workflow_sha }}
+        working-directory: policy
         run: |
           set -euo pipefail
-          [[ -n "$POLICY_REPO" && "$POLICY_SHA" == "$(git -C ../policy rev-parse HEAD)" ]]
-          ../policy/eng/ci/validate-action-pins.sh
-          ../policy/eng/ci/validate-dockerfile-pins.sh
-          ../policy/eng/ci/validate-workflow-permissions.sh
-          mkdir -p actions
+          dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll validate ../source
+          mkdir -p ../source/actions ../source/.github/actions
 
       - name: Verify and run actionlint
         shell: bash
@@ -60,7 +70,7 @@ jobs:
           ZIZMOR_OFFLINE: "true"
         with:
           version: "1.33.1"
-          inputs: source/.github/workflows source/actions
+          inputs: source/.github/workflows source/actions source/.github/actions
           strict-collection: true
           advanced-security: false
           online-audits: false

@@ -6,12 +6,12 @@ namespace Release.Build.Operations;
 
 internal static class RuntimeClosure
 {
-    private const string Project = "src/Release.Cli/Release.Cli.csproj";
-    private static readonly string[] Rids = ["linux-x64", "linux-arm64", "osx-arm64", "win-x64"];
+    internal const string Project = "src/Release.Cli/Release.Cli.csproj";
+    internal static IReadOnlyList<string> Rids { get; } = ["linux-x64", "linux-arm64", "osx-arm64", "win-x64"];
 
     public static async Task VerifyAsync(string root, string scratch)
     {
-        if (RuntimeInformation.RuntimeIdentifier != "linux-x64")
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
         {
             throw new InvalidOperationException("The reference cross-restore host is linux-x64.");
         }
@@ -55,7 +55,10 @@ internal static class RuntimeClosure
 
     public static async Task RunNativeAsync(string root, string scratch, string rid)
     {
-        if (!Rids.Contains(rid, StringComparer.Ordinal) || rid != RuntimeInformation.RuntimeIdentifier)
+        string host = OperatingSystem.IsLinux()
+            ? $"linux-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}"
+            : RuntimeInformation.RuntimeIdentifier;
+        if (!Rids.Contains(rid, StringComparer.Ordinal) || rid != host)
         {
             throw new InvalidOperationException("Native runner does not match the requested RID.");
         }
@@ -74,7 +77,7 @@ internal static class RuntimeClosure
         Console.WriteLine($"native_smoke_ok rid={rid}");
     }
 
-    private static string[] StandaloneProperties(string rid) =>
+    internal static string[] StandaloneProperties(string rid) =>
     [
         $"-p:RuntimeIdentifier={rid}", "-p:PackAsTool=false", "-p:SelfContained=true",
         "-p:PublishTrimmed=true", "-p:PublishSingleFile=true", "-p:ILLinkTreatWarningsAsErrors=true",

@@ -22,6 +22,15 @@ internal static class Program
             using BuildWorkspace workspace = new();
             switch (args)
             {
+                case ["ledger-update", _, _, _, _, _, _, _] or ["ledger-update", _, _, _, _, _, _, _, "--bootstrap"]:
+                    await LedgerUpdate.CheckAsync(args);
+                    break;
+                case ["validate", var caller]:
+                    WorkflowPolicy.Validate(caller);
+                    break;
+                case ["package"]:
+                    await CliPackages.PackageReleaseAsync(root, workspace.Path);
+                    break;
                 case ["runtime-closure"]:
                     await RuntimeClosure.VerifyAsync(root, workspace.Path);
                     break;
@@ -41,7 +50,7 @@ internal static class Program
                     await RegistryRecovery.RunAsync(args[0]);
                     break;
                 default:
-                    await Console.Error.WriteLineAsync("Usage: Release.Build rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID");
+                    await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update BASELINE_ROOT CANDIDATE_ROOT VERSION COMMIT CLI HISTORY_SIGNERS CURRENT_SIGNERS [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
                     return 64;
             }
 
@@ -91,7 +100,7 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
     [GeneratedRegex(@"\berror (?<code>[A-Z]{2,12}[0-9]{3,6})\b", RegexOptions.CultureInvariant, 100)]
     private static partial Regex BuildError();
 
-    public async Task<string> RunAsync(string executable, string[] arguments, int expectedExit = 0)
+    public async Task<string> RunAsync(string executable, string[] arguments, int expectedExit = 0, bool trimOutput = true)
     {
         ProcessStartInfo start = new(executable)
         {
@@ -152,6 +161,6 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
             throw new InvalidOperationException($"{executable} {arguments[0]} exited {child.ExitCode}; expected {expectedExit}.{diagnostic}");
         }
 
-        return output.ToString().Trim();
+        return trimOutput ? output.ToString().Trim() : output.ToString();
     }
 }

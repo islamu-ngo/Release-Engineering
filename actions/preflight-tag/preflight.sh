@@ -7,24 +7,26 @@ source "$GITHUB_ACTION_PATH/../lib/cli.sh"
 tag=${GITHUB_REF#refs/tags/}
 commit=$(git rev-parse --verify 'HEAD^{commit}')
 [[ $commit == "$GITHUB_SHA" ]] || { echo 'Checkout does not match the event commit.' >&2; exit 1; }
+object=$(git rev-parse --verify "$GITHUB_REF")
 (
   unset GH_TOKEN
   resolve_cli
-  release verify-release-tag --tag "$tag" --event-sha "$commit"
+  release verify-release-tag --tag "$tag" --event-sha "$commit" >/dev/null
 )
-object=$(git rev-parse --verify "$GITHUB_REF")
-[[ $(git for-each-ref --format='%(tag)' "$GITHUB_REF") == "$tag" ]] ||
+[[ $(git rev-parse --verify "$GITHUB_REF") == "$object" &&
+   $(git for-each-ref --format='%(tag)' "$GITHUB_REF") == "$tag" ]] ||
   { echo 'Signed tag name differs from the pushed ref.' >&2; exit 1; }
 api="repos/$GITHUB_REPOSITORY"
 gh api "$api/git/ref/tags/$tag" |
-  jq -e --arg sha "$object" '.object.type == "tag" and .object.sha == $sha' >/dev/null ||
+  jq -es --arg sha "$object" 'length == 1 and .[0].object.type == "tag" and .[0].object.sha == $sha' >/dev/null ||
   { echo 'Could not confirm the remote tag object.' >&2; exit 1; }
 
 version=${tag#v}
 prerelease=false
 if [[ ${version%%+*} == *-* ]]; then prerelease=true; fi
 gh api --paginate --slurp "$api/releases?per_page=100" |
-  jq -e --arg tag "$tag" --argjson pre "$prerelease" '
+  jq -es --arg tag "$tag" --argjson pre "$prerelease" '
+    select(length == 1) | .[0] |
     type == "array" and length > 0 and all(.[]; type == "array") and
     all(.[][]; (.tag_name | type) == "string") and
     ([.[][] | select(.tag_name == $tag)] |
