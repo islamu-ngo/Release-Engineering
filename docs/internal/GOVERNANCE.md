@@ -15,7 +15,9 @@ Operational governance standards for **`islamu-ngo/Release-Engineering`**.
 
 ## 2. Coding & Scripting Standards
 
-### C# / `.NET 10` (`src/`, `tests/`)
+Prefer a direct SDK command or pinned Action over a script. When automation needs logic, use C# in the existing project that owns the operation. This includes build tasks, validation, fixtures and test drivers. Do not introduce a second implementation for CI.
+
+### C# / `.NET 10` (`src/`, `tests/`, `eng/automation/`)
 - Solution format: [`Release.slnx`](../../Release.slnx) with file-scoped namespaces (`namespace Release.Infrastructure.FileSystem;`).
 - **One top-level type per file:** Every `.cs` file declares exactly one top-level class, record, interface, struct, or enum (mechanically enforced via Embedded-PDB inspection in `ArchitectureBoundaryTests`).
 - **Strict layer direction & isolation:** Keep console access, `System.CommandLine`, and exit mapping inside the CLI. `HttpClient` belongs only to `Release.Infrastructure.Tools.ToolchainDownloader`. Core references no project; Application references only Core. Local adapters depend inward and do not reference the host. See [ADR-004](adr/ADR-004-offline-project-boundaries.md). No consumer identifiers in any shipped assembly.
@@ -25,7 +27,9 @@ Operational governance standards for **`islamu-ngo/Release-Engineering`**.
 - Immutable strongly typed domain primitives and data contracts (`readonly record struct`, `sealed record`, `IReadOnlyList<T>`, `IReadOnlyDictionary<TKey, TValue>`) instead of stringly typed APIs.
 - Zero `#pragma warning disable`, zero `[SuppressMessage]` workarounds, and zero `ABOUTME:` headers.
 
-### POSIX Bash & GitHub Actions (`actions/`, `.github/workflows/`, `eng/`)
+### Shell exceptions (`actions/`, `.github/workflows/`, `.githooks/`)
+- Keep only the runner adapter that a technical constraint requires. Git needs an executable hook; it dispatches to the built CLI. The Linux composite Actions must also run without an SDK. `actions/lib/cli.sh` establishes trust **before** the CLI can run. Preflight and preparation bind caller context and invoke the CLI and pinned tools.
+- Signing, release upload and optional credits execute without a checkout in privileged caller jobs. Do not compile code there, ship a second unreviewed host, execute the release payload, or give the offline CLI a GitHub client. Retain the independent subject check and the streaming, no-replacement transport controls at that boundary. Reconsider them only with an independently approved SDK-free replacement and equivalent failure evidence.
 - Strict mode (`set -euo pipefail` in bash steps; `set -eu` in POSIX `sh` hooks).
 - All inputs passed via `env:` and double-quoted (`"$VAR"`).
 - No ad-hoc Python or Node.js scripts anywhere in the repository; persistent logic is C# (`.NET 10`) or POSIX Bash.

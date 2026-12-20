@@ -184,7 +184,7 @@ changelog:
 
 ## 2. `eng/release/policy/scope-registry.yaml`
 
-Controls which Conventional Commit scopes are accepted by `.githooks/commit-msg` (`preflight-commit` / `preflight-range`) and how `GitCliffConfigSynthesizer` routes entries across User, Operator, and Developer release note sections:
+The registry controls which scopes preflight accepts and which nonbreaking commits preparation omits. It does not assign scopes to audiences.
 
 ```yaml
 schemaVersion: 1
@@ -208,7 +208,21 @@ engineeringScopes:
 
 - Commits with a scope outside both lists fail `preflight-commit` and `preflight-range` immediately.
 - `publicScopes` and `engineeringScopes` must be disjoint.
-- `publicScopes` surface in Operator and User notes (for release-visible commit types); `engineeringScopes` route to Developer notes.
+- A nonbreaking commit needs a visible type, a public scope and no explicit skip to become a public entry. Breaking changes remain visible in either scope.
+
+### Preview visibility
+
+These are expected results with the policies shown here and the bundled template. Check each message with `islamu-release preflight-commit <message-file>`. Put trailers on separate lines after a blank line. For a committed range containing just these three messages, use a valid initial `0.1.0` input with an explicit base immediately before them, no fragments and no enabled differs.
+
+| Message and trailers | Preflight | `release-rendering-context.v1.json` → `[0].commits` | `release-notes.md` |
+|---|---|---|---|
+| `fix(ci): repair cache` | `visibility=Omitted` | No entry | No subject in any audience |
+| `fix(ci)!: remove legacy runner` with `BREAKING CHANGE: Switch to the new runner.` | `visibility=Breaking` | `scope: "ci"`, `breaking: true`, `group: "Breaking Changes"` | Community Admin lists the change. Operator and Developer breaking sections include the migration instruction. |
+| `fix(cli): correct example` with `Changelog: skip` and `Changelog-Reason: Duplicate of earlier guidance` | `visibility=Omitted` | No entry or reason | Neither subject nor reason |
+
+Run `islamu-release prepare --version 0.1.0 --dry-run --output-dir preview` with `preview` absent. The console reports the range and coverage, not the notes. In `preview/release-context.v1.json` expect `publicCommitCount: 0`, `breakingCommitCount: 1` and `omittedCommitCount: 2`. All three short IDs still belong in `rangeDisplayIds` and Markdown's **Complete Commit Range**. Omission hides prose, not membership. Without `--output-dir` the preview files are discarded.
+
+Custom templates must read `commit.extra.breakingDescription` for the sanitized migration instruction. The public `raw_message` is a header, not a copy of the contributor's body and footers. Do not reconstruct guidance from that header.
 
 ---
 
@@ -264,7 +278,16 @@ When an object schema does not declare a property, its value is unrestricted, ev
 
 In `contract-diff.v1.json` and the rendering context's `extra.contractDiff`, `baselineStatus` is `explicit-oids` for direct comparison, `tag-anchored` for a resolved previous release tag, or `initial-release`. `baseCommitOid` is absent only for a direct `diff-contracts --initial-release` without a base. `headCommitOid` is always present.
 
-`coverage` replaces `enabledDiffers`. Each row reports `family`, `state` and `targetCount`. A disabled family is `disabled:0`. An enabled family without a permitted baseline is `no-baseline:0`. A successful comparison reports `compared` and the number of distinct targets across the two commits. For example, `configuration=compared:1` with no configuration findings means the selected file had no reported changes.
+Read `coverage` (`family`, `state`, `targetCount`) together with `changes` for that family. The count measures distinct targets across the selected commits, not findings.
+
+| Result | Meaning |
+|---|---|
+| `disabled:0` | Not configured. No comparison. |
+| `no-baseline:0` | Enabled, but direct initial comparison has no base. Not a clean result. Initial `prepare` with an explicit base does compare. |
+| `compared:1`, no findings | One target compared, no supported changes reported. Only this kind of result earns “unchanged” in the bundled template. |
+| `compared:1`, findings present | One target compared and changes found. Inspect severity and guidance even when the command succeeded. |
+| Unsupported constraint | For example, an unsupported schema composition stops comparison. No successful coverage row. |
+| Failed operation | Missing targets, unreadable revisions or a failed tool stop the command. Do not reuse stale output. |
 
 Comparisons read committed Git objects, not generated staging files or an archived baseline. Do not mix `path`, `paths` and `root`. A required target must exist in at least one selected revision; an empty required root, unreadable revision or unsupported setting stops preparation.
 
@@ -276,7 +299,7 @@ On `change_allocation_busy`, wait for the other local writer to finish before re
 
 `--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, set `previousPublishedTag` to the previous release tag, for example `v0.1.0`. The CLI uses that local tag's target commit. If you also supply `baseCommitOid`, it must match the target.
 
-The range excludes the base commit and includes the commit at `HEAD`. A missing tag, conflicting base, or mismatched version stops preparation before it writes artifacts.
+The range excludes the base commit and includes the commit at `HEAD`. A missing tag, conflicting base, or mismatched version stops preparation before it writes artifacts. Verify the predecessor's signature and selection independently. Resolving a tag does not establish that it is the right baseline. A range starting at an RC does not include earlier changes since the prior stable release.
 
 ---
 
@@ -294,7 +317,7 @@ Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft
 
 ## 5. Linux Native Packaging via `nFPM` (`eng/packaging/nfpm.yaml`)
 
-For repositories shipping Linux native binaries (such as `ISLAMU Configurator` Desktop or CLI), define one declarative `nfpm.yaml` instead of maintaining distro-specific `PKGBUILD` or `dpkg-deb` shell scripts. Running SHA-256-verified `nFPM` on standard `ubuntu-24.04` runners outputs Arch Linux `.pkg.tar.zst`, Debian/Ubuntu `.deb`, Fedora `.rpm`, and Alpine `.apk` packages deterministically:
+For Linux native packages, supply a declarative `nfpm.yaml` and the requested formats. The preparation Action accepts `archlinux`, `deb`, `rpm` and `apk`. Example descriptor:
 
 ```yaml
 name: "islamu-configurator"

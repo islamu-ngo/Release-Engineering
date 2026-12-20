@@ -8,7 +8,7 @@
 
 Shared, cryptographically verifiable, offline-first release engineering platform built as **internal open-source infrastructure for all ISLAMU (`islamu-ngo/*`) repositories**.
 
-ISLAMU Release Engineering powers release automation, contract diffing, multi-audience release notes, artifact sealing, keyless OIDC attestation, and offline SSH trust verification across ISLAMU Event, ISLAMU Configurator, and the wider ISLAMU ecosystem.
+ISLAMU Release Engineering provides release automation, contract comparison, release notes, artifact sealing, keyless attestation and offline SSH verification. Event and Configurator are examples of intended consumers, not qualified deployments.
 
 > 🏛️ **Scope — Open-Source for Trust, Strictly ISLAMU-Internal:** This repository is public and **MIT-licensed** so self-hosters, adopters, and security auditors can inspect every line of ISLAMU's release supply chain (and fork freely under MIT). However, **it is designed, scoped, and maintained exclusively for ISLAMU's own repositories** — we do not build general-purpose CI adapters or unbounded features outside what ISLAMU projects actually need.
 
@@ -29,11 +29,9 @@ ISLAMU Release Engineering powers release automation, contract diffing, multi-au
 
 ## About ISLAMU Release Engineering
 
-The CLI ships as one tool containing the host, application, infrastructure and core assemblies. CI checks the [standalone dependency manifest](eng/release/standalone-dependencies.json), publishes a separate rooted trim probe and runs the normal executable on each supported native target. See the [verification guide](docs/internal/TESTING.md) for what each check proves.
+The CLI packages the host, application, infrastructure and core assemblies as one tool. CI checks the [standalone dependency manifest](eng/release/standalone-dependencies.json), publishes a separate rooted trim probe and runs a native rebuild on each target. That does not test the members of the release archives produced on Linux. See the [verification guide](docs/internal/TESTING.md).
 
-**ISLAMU Release Engineering** is an **open-source (MIT), three-layer internal release platform for ISLAMU (`islamu-ngo/*`)** designed so every ISLAMU repository — whether a multi-container `.NET` platform (`ISLAMU Event`), a cross-platform native CLI/TUI/Desktop/WASM utility (`ISLAMU Configurator`), a NuGet library (`SecretKit`), or a future ISLAMU documentation/web repository — ships with **identical cryptographic rigor** and **zero copy-pasted release code**.
-
-Instead of duplicating tens of thousands of lines of custom C# and GitHub Actions YAML into every ISLAMU repository, this repository owns the release engine once and exposes clean, SHA-pinned building blocks that ISLAMU repositories adopt in under an hour. Keeping this internal tooling public ensures complete transparency for anyone verifying ISLAMU software releases.
+The shared engine owns policy evaluation and evidence checks. Each repository still owns its build, release inputs, signing authority, protected settings and approval of every upgrade.
 
 ### Explicit Scope Boundary
 
@@ -44,23 +42,22 @@ Instead of duplicating tens of thousands of lines of custom C# and GitHub Action
 
 ### Repository Maintainers & Release Operators
 
-- **🔐 Split-Trust Release Authority:** Human maintainers authorize every release offline with a dedicated Ed25519 or hardware-backed FIDO2 SSH key (`git tag -s` and `SHA256SUMS.sig`), while CI handles ephemeral keyless Sigstore Cosign signing and GitHub SLSA provenance — **zero long-lived signing secrets in CI**.
+- **🔐 Split-Trust Release Authority:** An offline signed tag authorizes a commit. Caller CI signs checksums and attests subjects. After publication and independent verification, the operator countersigns `SHA256SUMS` offline. The verified ledger follows in a separate archive PR.
 - **🧩 One Release Engine, Any Artifact Shape:** Supports OCI multi-arch container images (`release-images.v1.json`), native desktop/CLI/WASM binary archives and Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk` via `release-packages.v1.json`), and NuGet packages from one declarative `eng/release/release.config.yaml`.
-- **📰 Three-Persona Release Notes from Clean History:** Generates Operator, User, and Developer release views plus a chronological `docs/public/changelog/README.md` directly from Conventional Commits via verified offline **`git-cliff`**, with optional `CHG-*.yaml` fragments reserved strictly for high-impact upgrades.
+- **📰 Release notes:** Offline `git-cliff` renders the public projection of commits, linked guidance and contract findings. `sync-public-changelog` builds the ledger from countersigned archives, not raw history.
 - **🔍 Automated Contract-Drift Detection:** Detects OpenAPI 3.0/3.1 breaking changes via **`oasdiff`**, plus `.NET`/repo-specific diffs for `.env.example`, JSON Schemas, EF Core migration ledgers, and Configurator definition stores.
-- **🛡️ Hardened, Idempotent Publishing:** Non-clobber existing-release guards, single-read `TOCTOU`-free SHA-256 sealing, draft-asset identity & round-trip byte verification, and safe retry semantics built once and shared everywhere.
+- **🛡️ Publication controls:** Verify a complete draft by downloading its assets before promotion. Registry and GitHub writes are separate. [Stop and reconcile](docs/internal/RELEASE_RUNBOOK.md#if-publication-stops) on an uncertain response.
 
 ### Self-Hosters & Downstream Adopters
 
-- **✅ Verifiable Offline and Online:** Verify any ISLAMU release online using keyless **`cosign verify-blob`** + **`gh attestation verify`** with exact per-repository OIDC identities, or completely offline in air-gapped environments using the repository's enrolled OpenSSH `allowed-signers` trust root and domain-separated `islamu.<repo>.release-checksums` signatures.
-- **📦 Complete Supply-Chain Transparency:** Every container image and binary archive ships with deterministic `SHA256SUMS`, CycloneDX/SPDX SBOMs (Buildx + **`Syft`**), vulnerability scan gates (**`Trivy`**), and SLSA provenance attestations.
+- **✅ Verification:** Check the [issuer, caller workflow, tag, digest and predicate](docs/public/verification-and-trust.md) online. Offline asset authorization requires the later `SHA256SUMS.sig`, complete archive and independently trusted `allowed-signers`.
+- **📦 Inventory:** Syft produces requested package SBOMs. A matching digest does not prove component coverage. The container workflow pushes by digest before Trivy checks both GHCR platforms, not the optional mirror.
 - **🌐 Zero Vendor Lock-In:** Local release preparation, contract diffing, manifest sealing, changelog sync, and signature verification all work **100% offline** with no GitHub API dependency, and container publishing defaults to GHCR with optional variable-driven mirroring to Docker Hub or private registries.
 
 ### Security Auditors & ISLAMU Contributors
 
-- **🔍 Radical Supply-Chain Transparency:** Every build step, signing action, manifest schema, and trust rule governing ISLAMU releases is 100% public, SHA-pinned, and independently auditable.
-- **⚡ Under-One-Hour ISLAMU Repo Onboarding:** New `islamu-ngo/*` repositories adopt the full platform with 5 small configuration files (`.config/dotnet-tools.json`, a 3-line `.githooks/commit-msg`, `eng/release/release.config.yaml`, policy/trust files, and a ~120–180-line `.github/workflows/release.yml`).
-- **🔄 Fix Once, Roll Out Safely Across ISLAMU:** Upgrades to `ISLAMU.Release`, Composite Actions, or pinned OSS tools (`git-cliff`, `oasdiff`, `nFPM`, `Syft`) roll out across all ISLAMU repositories via reviewed Dependabot PRs — never unpinned `@main` drift.
+- **🔍 Reviewable controls:** Inspect the workflow, Action pins and trust rules in source. Verify live permissions, reviewer settings and actual signing identity separately.
+- **🔄 Per-repository upgrades:** Dependency PRs can propose pins. They cannot approve protected settings or establish that a new CLI and its Actions work together.
 - **🆓 Permissive MIT License:** Built exclusively on permissively licensed (MIT / Apache-2.0) off-the-shelf tools and clean-room C# / POSIX Bash so both AGPLv3 (`ISLAMU Event`) and MIT (`ISLAMU Configurator`, `SecretKit`) ISLAMU repositories consume it without licensing friction.
 
 ---
@@ -71,9 +68,9 @@ ISLAMU Release Engineering separates shared machinery from repository-specific b
 
 | Layer | Owner | What Lives Here |
 |---|---|---|
-| **Layer 1: `ISLAMU.Release` CLI (`islamu-release`)** | `islamu-ngo/Release-Engineering` | Lean `.NET 10` governance CLI (~4,000–5,000 LOC) published to **NuGet.org** via **NuGet Trusted Publishing (OIDC)** and as self-contained single-file binaries on GitHub Releases. Owns SHA-256 verified binary resolution (`toolchain.lock.json`), commit/policy/embargo checks, `.NET`/repo-specific contract differs, deterministic artifact sealing, tag/signature verification, and offline changelog sync. |
+| **Layer 1: `ISLAMU.Release` CLI (`islamu-release`)** | `islamu-ngo/Release-Engineering` | .NET 10 tool and standalone archive candidates. Owns pinned tools, commit policy, contract comparisons, sealing, signature verification and offline changelog sync. NuGet qualification uses a local folder only. |
 | **Layer 2: SHA-Pinned Composite Actions & Reusable Workflows** | `islamu-ngo/Release-Engineering` | Five **Composite Actions** (`actions/preflight-tag`, `actions/prepare-and-seal`, `actions/sign-and-attest`, `actions/publish-release`, `actions/append-contributors`) that run inside the caller repo's own job — preserving exact per-repository Sigstore Fulcio OIDC identities — plus two **Reusable Workflows** (`_container-build.yml` and `_workflow-security.yml`). |
-| **Layer 3: Thin Consumer Repo Config** | Each ISLAMU repository (`Event`, `Configurator`, etc.) | `.config/dotnet-tools.json`, 3-line `.githooks/commit-msg`, declarative `eng/release/release.config.yaml`, `eng/release/policy/{release-policy,scope-registry}.yaml`, `eng/release/trust/allowed-signers`, and a thin `.github/workflows/release.yml` (~120–180 lines) containing only that product's own build steps. |
+| **Layer 3: Consumer configuration** | Each ISLAMU repository | Local tool and hook, `eng/release/` configuration, policy, trust and inputs, caller workflow, product builds and protected approvals. |
 
 See [`docs/internal/ARCHITECTURE.md`](docs/internal/ARCHITECTURE.md) and [`ADR-001`](docs/internal/adr/ADR-001-three-layer-shared-release-platform.md) for the complete technical architecture.
 
@@ -85,13 +82,13 @@ Rather than maintaining tens of thousands of lines of custom parsers and package
 
 | Capability | Adopted Tool | License | Role |
 |---|---|---|---|
-| **Changelog & 3-Persona Rendering** | [**`git-cliff`**](https://git-cliff.org/) (`2.14.2`) | MIT / Apache-2.0 | Offline git history traversal, SemVer bump cross-check, Tera templates, Model 2 email-free contributors. |
+| **Changelog & 3-Persona Rendering** | [**`git-cliff`**](https://git-cliff.org/) (`2.14.2`) | MIT / Apache-2.0 | Offline rendering of filtered JSON with `--no-exec`. |
 | **OpenAPI 3.0 / 3.1 Diffing** | [**`oasdiff`**](https://github.com/oasdiff/oasdiff) | Apache-2.0 | Native OpenAPI 3.1 + JSON Schema 2020-12 breaking-change detection (`--format json`). |
 | **Linux Native Packaging** | [**`nFPM`**](https://nfpm.goreleaser.com/) | MIT | Builds Arch `.pkg.tar.zst`, Debian/Ubuntu `.deb`, Fedora `.rpm`, and Alpine `.apk` natively on `ubuntu-24.04` runners. |
 | **`.NET` Tag Versioning** | [**`MinVer`**](https://github.com/adamralph/minver) | Apache-2.0 | Zero-config MSBuild versioning directly from signed `v*` Git tags. |
 | **Binary / Directory SBOMs** | [**`Syft`**](https://github.com/anchore/syft) | Apache-2.0 | Offline CycloneDX / SPDX SBOM generation for CLI, TUI, Desktop, WASM, and library archives. |
-| **Vulnerability Scanning** | [**`Trivy`**](https://trivy.dev/) | Apache-2.0 | OCI container image and SBOM CVE gating. |
-| **Keyless Signing & Provenance** | [**`cosign`**](https://github.com/sigstore/cosign) & **`actions/attest`** | Apache-2.0 / MIT | Ephemeral OIDC keyless signing and GitHub SLSA Build Level 3 attestations. |
+| **Vulnerability Scanning** | [**`Trivy`**](https://trivy.dev/) | Apache-2.0 | Remote GHCR image scans for HIGH and CRITICAL vulnerabilities. |
+| **Keyless Signing & Provenance** | [**`cosign`**](https://github.com/sigstore/cosign) & **`actions/attest`** | Apache-2.0 / MIT | Caller signatures and provenance attestations. No claim of reproducibility or a SLSA build level. |
 | **Workflow Security Linting** | [**`actionlint`**](https://github.com/rhysd/actionlint) & [**`zizmor`**](https://github.com/zizmorcore/zizmor) | MIT | Static GitHub Actions validation, script-injection detection, and SHA-pin enforcement. |
 
 See [`ADR-002: Build-vs-Buy OSS Tooling Stack`](docs/internal/adr/ADR-002-build-vs-buy-oss-tooling-stack.md) for why these tools were selected and why alternatives such as GoReleaser OSS, Cocogitto, `release-please`, and `GitVersion` were intentionally skipped.
@@ -104,9 +101,9 @@ Security fails closed across every release boundary:
 
 - **🔐 Offline Human Signing Root:** Dedicated Ed25519 or hardware-backed FIDO2 SSH key (`eng/release/trust/allowed-signers`) with hierarchical per-repo namespaces (`islamu.<repo>.release-checksums`).
 - **🪪 Per-Repo Fulcio OIDC Isolation:** Signing executes in Composite Actions inside the caller's job so every repository's Sigstore certificate binds directly to `https://github.com/islamu-ngo/<REPO>/.github/workflows/release.yml@refs/tags/v<version>` — see [`ADR-003`](docs/internal/adr/ADR-003-composite-actions-oidc-identity-isolation.md).
-- **🔒 Zero Long-Lived CI Secrets:** Keyless Cosign OIDC, GitHub `GITHUB_TOKEN`, and NuGet Trusted Publishing (`NuGet/login`) eliminate static signing keys and API tokens.
+- **🔒 Signing credentials:** Keep human SSH keys out of CI. Use OIDC for signing and NuGet login, `GITHUB_TOKEN` for GHCR and separately approved credentials for an optional mirror.
 - **📦 Single-Read Sealing & Round-Trip Verification:** `TOCTOU`-free single-pass SHA-256 hashing, verified binary downloads (`toolchain.lock.json`), and non-clobber draft verification before release publication.
-- **🙈 Zero-PII Release Context:** Strict allowlisted JSON projection guarantees contributor emails, internal tokens, and embargoed security drafts never enter published release notes.
+- **🙈 Public release context:** Render only selected fields, reject detected emails, tokens and embargo markers, and review the final notes before release.
 
 See [`docs/internal/SECURITY_MODEL.md`](docs/internal/SECURITY_MODEL.md) and [`docs/public/verification-and-trust.md`](docs/public/verification-and-trust.md) for full details.
 
@@ -116,13 +113,13 @@ See [`docs/internal/SECURITY_MODEL.md`](docs/internal/SECURITY_MODEL.md) and [`d
 
 ### For ISLAMU Repositories (Adopting ISLAMU Release Engineering)
 
-Once `v0.1.0` is published, onboard an `islamu-ngo/*` repository in five small steps:
+For an approved consumer trial:
 
 1. Pin `islamu.release` in `.config/dotnet-tools.json` (or use the SHA-256-verified standalone binary for non-`.NET` ISLAMU repositories).
-2. Add the 3-line `.githooks/commit-msg` hook calling `dotnet tool run islamu-release -- preflight-commit "$1"`.
+2. Delegate commit checks to `dotnet tool run islamu-release -- preflight-commit "$1"` without displacing existing hooks.
 3. Create `eng/release/release.config.yaml`, `eng/release/policy/{release-policy,scope-registry}.yaml`, and `eng/release/trust/allowed-signers`.
-4. Add a thin `.github/workflows/release.yml` (~120–180 lines) calling the SHA-pinned Composite Actions and your repo's own build job.
-5. Configure `.github/dependabot.yml` so new `Release-Engineering` releases open automated SHA-pin and tool-version bump PRs.
+4. Pin the Composite Actions and independently approve the matching Linux CLI revision, HTTPS URL, archive digest and executable digest in your [caller workflow and settings](docs/public/getting-started.md). Keep signing in that workflow.
+5. Rehearse the full pin set before adoption and repeat for each upgrade.
 
 Follow the step-by-step **[Consumer Quick Start Guide](docs/public/getting-started.md)** and **[Configuration Reference](docs/public/configuration-reference.md)**.
 
@@ -142,9 +139,9 @@ mkdir -p "$TMPDIR"
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
-dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
-for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
 dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
+dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll validate .
 dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- rehearse 0.1.0
 ```
 
@@ -181,8 +178,8 @@ ISLAMU Release Engineering maintains a deliberate separation between **Public Ad
 ### 🌐 1. Public Consumer & Adopter Documentation (`docs/public/`)
 
 * **[Public Documentation Overview](docs/public/README.md)** — Entry point for repository maintainers and self-hosters.
-* **[End-to-End Release Lifecycle](docs/public/release-lifecycle.md)** — How ISLAMU repositories use `ISLAMU.Release` day-to-day vs. signed tag releases, the 6-job pipeline, and Dependabot fleet upgrades.
-* **[Getting Started (ISLAMU Repo Onboarding)](docs/public/getting-started.md)** — Onboard an `islamu-ngo/*` repository in under an hour.
+* **[End-to-End Release Lifecycle](docs/public/release-lifecycle.md)**: Everyday checks, signed releases and upgrade reviews.
+* **[Getting Started (ISLAMU Repo Onboarding)](docs/public/getting-started.md)**: Local installation, hosted bootstrap and protected settings.
 * **[Configuration Reference](docs/public/configuration-reference.md)** — Complete `release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and `nfpm.yaml` reference with side-by-side Event & Configurator examples.
 * **[Composite Actions & Reusable Workflows](docs/public/actions-and-workflows.md)** — Inputs, outputs, permissions, SHA pinning, and variable-driven container registry configuration.
 * **[Verification & Trust Guide](docs/public/verification-and-trust.md)** — Online Cosign/SLSA verification and air-gapped offline OpenSSH `SHA256SUMS.sig` verification.
@@ -196,7 +193,7 @@ For contributors, security reviewers, and AI coding agents, use the authoritativ
 
 | Engineering Concern | Authoritative In-Repository Markdown File | What You Will Learn |
 |---|---|---|
-| **Developer Mental Model** | [`docs/internal/DEVELOPER_GUIDE.md`](docs/internal/DEVELOPER_GUIDE.md) | 5-minute onboarding, repository layout, local loop, and self-dogfooding. |
+| **Developer Mental Model** | [`docs/internal/DEVELOPER_GUIDE.md`](docs/internal/DEVELOPER_GUIDE.md) | Repository layout, local loop and self-release checks. |
 | **Global Project Invariants** | [`docs/internal/QUICK_REFERENCE.md`](docs/internal/QUICK_REFERENCE.md) | Non-negotiable supply-chain, build, style, and verification constraints. |
 | **Platform Architecture** | [`docs/internal/ARCHITECTURE.md`](docs/internal/ARCHITECTURE.md) | 3-layer design, CLI module seams, manifest schemas, and OSS tool contracts. |
 | **Security & Threat Model** | [`docs/internal/SECURITY_MODEL.md`](docs/internal/SECURITY_MODEL.md) | OIDC Fulcio SAN isolation, offline SSH namespaces, TOCTOU sealing, and workflow hardening. |
