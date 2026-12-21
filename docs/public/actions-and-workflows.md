@@ -15,6 +15,10 @@ Reusable workflows are used strictly for build and security-lint jobs (`_contain
 
 Before adoption, follow the [acceptance checklist](../internal/HOSTED_ACCEPTANCE.md). Release Engineering owns [synthetic consumer qualification](../internal/TESTING.md#consumer-conformance) and native CI. An isolated caller must demonstrate cross-repository Action consumption, effective permissions and its own signing identity. Production applications need not host the test suite or supply test credentials.
 
+For the ISLAMU acceptance caller, one human steward makes the final review, merge, approval and offline signing decisions. Three independent AI assessments cover architecture, security and operational reliability. They and the required CI checks supply evidence, not GitHub approvals. The `release` environment must require the steward's explicit approval even when they initiated the run. Allow self-review, disable administrator bypass and restrict access to the authorized tags.
+
+Keep the organization-wide Codecov integration separate from release automation. Do not reference or forward `CODECOV_TOKEN` in release or audit jobs, export the secrets context or use `secrets: inherit`. Protect workflow changes and review the pinned call chain. Declare each job's permissions explicitly. In the file-only sandbox, audit and preparation need only `contents: read`; only the protected caller signing job may request OIDC and attestation writes. Never grant the sandbox production deployment or signing credentials.
+
 During qualification, test the `.nupkg` from a local folder only, with an isolated cache and the exact reviewed digest. Do not commit the package or publish it to NuGet. That installation checks the developer tool, **not** hosted trust. Downstream Actions start from the separately pinned standalone archive below. Remote registry acknowledgement remains a separate operational check.
 
 ---

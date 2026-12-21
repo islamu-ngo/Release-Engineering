@@ -4,11 +4,28 @@
 
 Use the least expensive environment that can prove the claim. Local tests observe files and attempted writes. Release Engineering's CI observes native execution, artifact transfers and runner behavior. Only a **different caller** can expose a signature incorrectly issued to the provider: in a self-release the two identities coincide.
 
+## Who decides
+
+`amirakrari` is the sole human release steward. The steward reviews the final change, decides whether to merge, explicitly authorizes each consequential operation and signs offline with the dedicated key. The implementation agent supplies the change and verification evidence. Three other AI reviewers assess the same revisions independently:
+
+1. Architecture, maintainability and .NET conventions.
+2. Security, supply chain and trust boundaries.
+3. Tests, regression risk and operational reliability.
+
+Record each scope, reviewed revisions, findings and their resolution alongside deterministic CI results. Recheck affected evidence after changes. AI reviews are technical assessments, not separate GitHub approvers. CI checks the candidate; it does not authorize release. The initiating and approving human may be the same person.
+
+## Caller controls before activation
+
+- Inspect the effective `release` environment. Require `amirakrari` as the only reviewer, **Prevent self-review disabled** and **administrator bypass disabled**. Allow only explicitly authorized tag names, not branches or a wildcard. Self-review permits the steward to approve a run they initiated; it does not waive approval. Record the human decision and the exact run, attempt and tag before accepting signing evidence.
+- Keep the organization-wide Codecov integration. `CODECOV_TOKEN` availability alone is not a failure. Never pass it to audit or release jobs. Inspect the exact workflows and pinned dependencies for direct or indirect secret references, context exports, inputs and environment bindings. Prohibit `secrets: inherit`. Review effective permissions separately: a read-only token does not demonstrate secret isolation.
+- Protect workflow changes because a new trusted workflow could request an available secret. Inspect who can change workflows, pins, rules and environment settings. Verify the approved caller revision and required CI checks before tagging. Recheck after changes. Do not fetch a secret value or print secret contexts as evidence.
+- Require no production deployment or signing credentials and no production cloud access. Check external trust policies as well as repository settings. Missing evidence is a hold. Keep private keys offline and out of Git and Actions.
+
 ## What to authorize, in order
 
 1. **Local evidence.** Require the three tracked shapes at both versions, independently authored expectations, local installation, signed archive replay and negative controls. Historical temporary exercises alone are insufficient.
 2. **Producer review.** Record the reviewed full SHA, exact-head CI and security results, four native executions and independently verified Linux archive and executable SHA-256 values. Rehearse transfers and interruption without a publishing path. Do not push a producer release tag for testing.
-3. **Persistent caller.** Reuse the same isolated caller across candidates. Confirm its actual visibility, workflow access, reviewer controls, artifact retention, runner budget and support for attestations before enabling runs. Stop if unavailable rather than weakening a protection. Verify absence of inherited production credentials, cloud grants, webhooks and deployments. Use only disclosure-safe inputs: identities, digests and transparency records may be public and permanent.
+3. **Persistent caller.** Reuse the same isolated caller across candidates. Confirm its actual visibility, workflow access, reviewer controls, artifact retention, runner budget and support for attestations before enabling runs. Stop if unavailable rather than weakening a protection. Verify absence of production credentials, production cloud grants, webhooks and deployments. Use only disclosure-safe inputs: identities, digests and transparency records may be public and permanent.
 4. **Protected run.** Separately approve the caller revision, sandbox-only signed test tag, allowed writes and spend limit. Use a dedicated offline signing identity enrolled only for the sandbox. Never transfer a private key, production publishing policy or application history. No NuGet login or push, production tag or downstream product change.
 
 ## Nonpublishing producer drill
@@ -24,7 +41,7 @@ This is an opt-in path in [CI](../../.github/workflows/ci.yml), **not** the tag-
 
 - Keep the candidate SHA and the **sandbox** workflow SHA separate. Pin Release Engineering Actions to the candidate commit and third-party Actions to their own reviewed commits. The sandbox uses `standalone`, not self-build mode. Supply its approved hashes separately from the transfer. Keep the Git tag's **object ID** distinct from its peeled commit.
 - Use the [consumer contract](../public/actions-and-workflows.md). Keep only two small workflows (`workflow-security.yml` and `release.yml`), the necessary configuration, policy inputs, author inputs, public trust records and README alongside repository housekeeping. Confirm required `eng/release/` sources survive a clean clone. No copied laboratory, independent policy library, build host, release engine, publisher or test scripts.
-- Audit and prepare with read-only permissions. No signing rights in build, audit or reusable jobs. The caller's protected signing job alone gets identity and attestation writes. Start with a file subject. Add a real image and package write permission only for an explicitly authorized registry-identity test. Verify effective grants, not just YAML. No application deployments.
+- Declare permissions on each caller job. Audit and prepare with `contents: read` only. No signing rights in build, audit or reusable jobs. Only the sandbox's protected signing job gets `id-token: write` and `attestations: write` alongside `contents: read`. Start with a file subject. Add a real image and package write permission only for an explicitly authorized registry-identity test. Verify effective grants, not just YAML. No application deployments.
 - A developer may test a local `.nupkg` copy under ignored `artifacts/local-feed/<producer-sha>/<version>/` after producer conformance. Use a fresh cache, explicit folder-only source and reviewed digest. Never commit the package, persist credentials or let a local install serve as proof of hosted bootstrap. No remote NuGet service is required for this step.
 
 ## Evidence from separate environments
@@ -33,7 +50,7 @@ This is an opt-in path in [CI](../../.github/workflows/ci.yml), **not** the tag-
 2. **Caller identity.** Run the pinned audit first. Verify Action resolution and relative paths, the caller's independent checkout, standalone first launch without relying on an installed CLI or SDK, preflight outputs, seal and exact subject list. Require caller-owned [Composite Action signing](adr/ADR-003-composite-actions-oidc-identity-isolation.md), verify the resulting certificate and provenance, and reject provider and wrong-tag identities. This caller does not rehearse the producer's NuGet publication.
 3. **External acknowledgement, deferred.** The producer's [receipt verifier](../../eng/automation/Release.Build/Operations/RegistryRecovery.cs) expects `ISLAMU.Release.<version>.nupkg`, [five packages and four SBOM pairs](../../eng/automation/Release.Build/Operations/SigningSubjects.cs). When the steward schedules this separate exercise, evaluate isolated destinations and authorize the precise registry and GitHub writes first. Do not build a permanent service or expose production repositories to a trial package. Until then, keep this proof **not run**.
 
-Before any remote exercise the steward chooses a writer and qualifies the exact client in isolation. Evaluate stage-only automation with human promotion separately. Staging is a remote write, not a direct acceptance receipt. Stay local unless the contract, destination, credentials, dispatch count, retention and recovery controls have been independently approved. Count actual requests, not command invocations, including possible retries, redirects and symbol uploads.
+Before any remote registry exercise the steward chooses a writer and qualifies the exact client in isolation. Evaluate stage-only automation with human promotion separately. Staging is a remote write, not a direct acceptance receipt. Stay local unless the steward has explicitly approved the contract, destination, credentials, dispatch count, retention and recovery controls. Count actual requests, not command invocations, including possible retries, redirects and symbol uploads.
 
 For a future **direct** exercise only, record the `registry-ready` receipt **before** the push. Readiness is not acceptance. Only a successful first-attempt push may produce `publish-nuget.accepted`. Stop after that acknowledgement but before GitHub publication. Preserve the original outputs and rerun only the failed continuation and its dependents in the same run. Require `verify-acceptance` to reproduce the original receipt. If the acknowledgement is unavailable, **hold**. Do not retry the push or infer acceptance from a listing. Never use a simulated acknowledgement for a live write.
 
@@ -44,6 +61,9 @@ Copy this table into the review record for the exact candidate. Replace each **n
 | Check | Evidence to inspect | Pass only if | Result / evidence |
 |---|---|---|---|
 | Candidate | Reviewed SHA, CI run IDs, branch protections, native runner logs | Required gates ran on the reviewed head, including Linux x64/arm64, macOS arm64 and Windows x64. Cross-publishing alone does not count. | Not run |
+| Technical review | Three scoped AI assessments, revisions, dispositions and CI results | Evidence covers the proposed change; outstanding failures block acceptance. No automated result counts as human approval. | Not run |
+| Human approval | Environment settings, allowed tags and approval event | The single steward explicitly approved the matching run. Self-review allowed, administrator bypass forbidden, no branch access. | Not run |
+| Secret isolation | Redacted grant inventory, reviewed workflow chain, effective permissions and external trust policies | No Codecov token reaches release jobs, no unrestricted inheritance and no production signing or deployment access. | Not run |
 | Trusted audit | Effective permissions, checkout order, valid and malformed caller logs | The pinned validator builds before caller checkout. It rejects bad pins without executing caller build targets or using signing or publishing credentials. | Not run |
 | Bootstrap | Approval record, Action SHA, transfer ID and digest, archive and executable hashes, mode and CLI version | All identities match. Missing or substituted evidence stops before a privileged operation. | Not run |
 | Caller identity | Verified certificate, issuer, workflow ref, signed tag object and commit, job permissions | The issuer is `https://token.actions.githubusercontent.com`. Require `https://github.com/islamu-ngo/release-acceptance/.github/workflows/release.yml@refs/tags/<test-tag>`. The producer's identity or another tag must not verify. | Not run |
