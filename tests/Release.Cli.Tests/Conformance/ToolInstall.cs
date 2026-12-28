@@ -9,14 +9,14 @@ namespace Release.Cli.Tests.Conformance;
 
 internal static class ToolInstall
 {
-    internal static async Task VerifyAsync(string package, string version, string revision)
+    internal static async Task VerifyAsync(string package, string version, string revision, PackageCensus.Expectations expected)
     {
         using ActionWorkspace work = new();
         byte[] original = await File.ReadAllBytesAsync(package);
         using (MemoryStream data = new(original, writable: false))
         await using (ZipArchive archive = new(data, ZipArchiveMode.Read))
         {
-            PackageCensus.Verify(archive, version);
+            PackageCensus.Verify(archive, version, expected);
             await using var readme = await archive.GetEntry("README.md")!.OpenAsync();
             using StreamReader text = new(readme);
             var source = await work.RunAsync("git", ["show", $"{revision}:README.md"]);

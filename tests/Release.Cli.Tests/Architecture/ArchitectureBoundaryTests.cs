@@ -1,10 +1,6 @@
-using System.IO.Compression;
-using System.Text.Json.Nodes;
-using Release.Cli.Tests.Actions;
-
 namespace Release.Cli.Tests.Architecture;
 
-public sealed class ArchitectureBoundaryTests
+public sealed partial class ArchitectureBoundaryTests
 {
     [Test]
     public async Task Inspector_AttributesGenericCallInsideAsyncBodyToAuthoredType()
@@ -20,27 +16,32 @@ public sealed class ArchitectureBoundaryTests
     public async Task Host_OnlyCompositionMayReferenceInfrastructure()
     {
         var host = Distribution.Value.Single(assembly => assembly.AssemblyName == "Release.Cli");
-        var violations = host.TypeReferences.Where(entry =>
-                entry.TargetTypeFullName.StartsWith("Release.Infrastructure.", StringComparison.Ordinal)
-                && entry.SourceNamespace != "Release.Cli.Composition")
-            .Select(entry => $"{entry.SourceFullTypeName} -> {entry.TargetTypeFullName}")
-            .Distinct(StringComparer.Ordinal).ToArray();
+        var violations = host.TypeReferences.Where(OutsideComposition).Select(entry => entry.ToString()).ToArray();
         await Assert.That(violations).IsEmpty();
     }
 
     [Test]
-    public async Task Distribution_EmbedsEachOfflineResourceOnlyInInfrastructure()
+    public async Task Diagnostics_ExcludeDocumentPathsAndParserPayloads()
     {
-        string[] required = ["Release.Cli.Resources.toolchain.lock.json", "Release.Cli.Resources.cliff.base.toml"];
-        foreach (string resource in required)
+        var image = Distribution.Value[0] with
         {
-            string[] owners = Distribution.Value
-                .Where(subject => System.Reflection.Assembly.Load(subject.AssemblyName).GetManifestResourceNames()
-                    .Contains(resource, StringComparer.Ordinal))
-                .Select(subject => subject.AssemblyName).ToArray();
-            await Assert.That(owners.Length).IsEqualTo(1);
-            await Assert.That(owners.Single()).IsEqualTo("Release.Infrastructure");
+            SourceFileToTopLevelTypes = new Dictionary<string, IReadOnlySet<string>>
+            {
+                ["/private/islamu.event/source.cs"] = new HashSet<string>(StringComparer.Ordinal) { "A", "B" },
+            },
+        };
+        await Assert.That(DocumentViolations(image).Single() == "multiple declarations in document #0").IsTrue();
+        try
+        {
+            AssemblyIlInspector.Inspect("/private/islamu.event/source.cs"u8.ToArray());
         }
+        catch (InvalidDataException error)
+        {
+            await Assert.That(error.InnerException is null && !error.ToString().Contains("islamu.event", StringComparison.Ordinal)).IsTrue();
+            return;
+        }
+
+        throw new InvalidOperationException("Expected an invalid image.");
     }
 
     [Test]
@@ -59,54 +60,6 @@ public sealed class ArchitectureBoundaryTests
     [NotInParallel]
     public async Task Distribution_AccountsForEveryProjectAssemblyAndCompileInput() =>
         await DependencyGraph.VerifyAsync();
-
-    [Test]
-    [NotInParallel]
-    public async Task Distribution_RejectsUnreviewedEntriesAndManifestOnlyChanges()
-    {
-        using ActionWorkspace work = new();
-        await work.RunAsync("dotnet", ["pack", "src/Release.Cli/Release.Cli.csproj", "--no-build",
-            "--configuration", "Release", "-m:1", "-nr:false", "--output", work.Path]);
-        byte[] packed = await File.ReadAllBytesAsync(Directory.GetFiles(work.Path, "*.nupkg").Single());
-        using MemoryStream data = new(packed, writable: false);
-        await using ZipArchive control = new(data, ZipArchiveMode.Read);
-        await using Stream manifest = await control.GetEntry(PackageCensus.Manifest)!.OpenAsync();
-        JsonNode deps = (await JsonNode.ParseAsync(manifest))!;
-        string version = deps["libraries"]!.AsObject().Single(item => item.Key.StartsWith("Release.Cli/", StringComparison.Ordinal))
-            .Key["Release.Cli/".Length..];
-        PackageCensus.Verify(control, version);
-        await Assert.That(control.GetEntry("tools/net10.0/any/zh-Hant/System.CommandLine.resources.dll")).IsNotNull();
-
-        foreach (string entry in new[]
-        {
-            "nested/AsmResolver.PE.dll", "Mono.Cecil.Rocks.dll", "tools/net10.0/any/foreign.DlL",
-            "testhost.dll", "coverage.dll", "tools/net10.0/any/Release.Core.dll", PackageCensus.Manifest,
-        })
-        {
-            await RejectAsync(archive => archive.CreateEntry(entry), entry);
-        }
-
-        await RejectAsync(archive => archive.GetEntry(PackageCensus.Manifest)!.Delete(), PackageCensus.Manifest);
-        await RejectAsync(archive =>
-        {
-            deps["libraries"]!["Mono.Cecil/0.11.6"] = new JsonObject { ["type"] = "package" };
-            archive.GetEntry(PackageCensus.Manifest)!.Delete();
-            using Stream output = archive.CreateEntry(PackageCensus.Manifest).Open();
-            using System.Text.Json.Utf8JsonWriter writer = new(output);
-            deps.WriteTo(writer);
-        }, "Mono.Cecil/0.11.6");
-
-        async Task RejectAsync(Action<ZipArchive> mutate, string offending)
-        {
-            using MemoryStream copy = new();
-            await copy.WriteAsync(packed);
-            copy.Position = 0;
-            await using ZipArchive archive = new(copy, ZipArchiveMode.Update);
-            mutate(archive);
-            await Assert.That(() => PackageCensus.Verify(archive, version))
-                .Throws<InvalidDataException>().WithMessageContaining(offending);
-        }
-    }
 
     [Test]
     public async Task Census_RejectsMissingDuplicateAndUnclassifiedSubjects()
@@ -133,16 +86,6 @@ public sealed class ArchitectureBoundaryTests
 
     private static readonly string[] CoreNamespaces =
         ["Release.Core", "Release.Application", "Release.Infrastructure"];
-
-    private static readonly string[] ForbiddenConsumerLiterals =
-    [
-        string.Concat("islamu", ".event"),
-        string.Concat("islamu", ".configurator"),
-        string.Concat("islamu-ngo/", "Event"),
-        string.Concat("islamu-ngo/", "Configurator"),
-        string.Concat("Explore.", "Persistence"),
-        string.Concat("ISLAMU.", "ReleaseEngineering"),
-    ];
 
     private static readonly IReadOnlyDictionary<string, string[]> ForbiddenLayerDependencies =
         new Dictionary<string, string[]>(StringComparer.Ordinal)
@@ -178,30 +121,8 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CoreNamespaces_WhenInspectingCompiledIl_NeverReferenceCliOrConsoleOrExitAsync()
     {
-        List<string> violations = [];
-
-        foreach (IlReference entry in Distribution.Value.SelectMany(assembly => assembly.TypeReferences))
-        {
-            if (!IsCoreNamespace(entry.SourceNamespace))
-            {
-                continue;
-            }
-
-            bool isForbidden =
-                entry.TargetTypeFullName.StartsWith("System.CommandLine", StringComparison.Ordinal)
-                || entry.TargetTypeFullName.StartsWith("Release.Cli.Commands", StringComparison.Ordinal)
-                || string.Equals(entry.TargetTypeFullName, "System.Console", StringComparison.Ordinal)
-                || (string.Equals(entry.TargetTypeFullName, "System.Environment", StringComparison.Ordinal)
-                    && (string.Equals(entry.TargetMemberName, "Exit", StringComparison.Ordinal)
-                        || string.Equals(entry.TargetMemberName, "FailFast", StringComparison.Ordinal)));
-
-            if (isForbidden)
-            {
-                violations.Add($"{entry.SourceFullTypeName}.{entry.SourceMethodName} -> {entry.TargetTypeFullName}::{entry.TargetMemberName}");
-            }
-        }
-
-        await Assert.That(violations).IsEmpty();
+        await Assert.That(Distribution.Value.SelectMany(assembly => assembly.TypeReferences)
+            .Where(ForbiddenHostUse).Select(entry => entry.ToString())).IsEmpty();
     }
 
     [Test]
@@ -223,7 +144,7 @@ public sealed class ArchitectureBoundaryTests
 
                 if (forbiddenHit)
                 {
-                    violations.Add($"{entry.SourceFullTypeName}.{entry.SourceMethodName} -> {entry.TargetTypeFullName}::{entry.TargetMemberName}");
+                    violations.Add($"{rule.Key}: {entry}");
                 }
             }
         }
@@ -234,22 +155,8 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CompiledAssembly_WhenInspectingHttpClientUsage_RestrictsToToolchainDownloaderAsync()
     {
-        List<string> violations = [];
-
-        foreach (IlReference entry in Distribution.Value.SelectMany(assembly => assembly.TypeReferences))
-        {
-            if (!string.Equals(entry.TargetTypeFullName, "System.Net.Http.HttpClient", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!string.Equals(entry.SourceFullTypeName, "Release.Infrastructure.Tools.ToolchainDownloader", StringComparison.Ordinal))
-            {
-                violations.Add($"{entry.SourceFullTypeName}.{entry.SourceMethodName} -> {entry.TargetTypeFullName}::{entry.TargetMemberName}");
-            }
-        }
-
-        await Assert.That(violations).IsEmpty();
+        await Assert.That(Distribution.Value.SelectMany(assembly => assembly.TypeReferences)
+            .Where(OutsideDownloader).Select(entry => entry.ToString())).IsEmpty();
     }
 
     [Test]
@@ -260,24 +167,68 @@ public sealed class ArchitectureBoundaryTests
             await Assert.That(inspection.SourceFileToTopLevelTypes.Count).IsGreaterThan(0);
         }
 
-        List<string> violations = Distribution.Value.SelectMany(assembly => assembly.SourceFileToTopLevelTypes)
-            .Where(kvp => kvp.Value.Count > 1)
-            .Select(kvp => $"{kvp.Key} declares multiple top-level types: {string.Join(", ", kvp.Value.OrderBy(t => t, StringComparer.Ordinal))}")
-            .ToList();
-
-        await Assert.That(violations).IsEmpty();
+        await Assert.That(Distribution.Value.SelectMany(DocumentViolations)).IsEmpty();
     }
 
     [Test]
     public async Task CompiledAssembly_WhenScanningUserStrings_ContainsZeroHardcodedConsumerIdentifiersAsync()
     {
-        List<string> violations = Distribution.Value.SelectMany(assembly => assembly.UserStrings)
-            .SelectMany(literal => ForbiddenConsumerLiterals
-                .Where(forbidden => literal.Contains(forbidden, StringComparison.OrdinalIgnoreCase))
-                .Select(forbidden => $"UserString '{literal}' contains forbidden consumer literal '{forbidden}'."))
-            .ToList();
+        foreach (var image in Distribution.Value)
+        {
+            ProductImagePolicy.VerifyLiterals(image);
+        }
 
-        await Assert.That(violations).IsEmpty();
+        await Assert.That(Distribution.Value.Sum(image => image.UserStrings.Count)).IsGreaterThan(0);
+    }
+
+    private static IEnumerable<string> DocumentViolations(AssemblyInspectionResult image) =>
+        image.SourceFileToTopLevelTypes.Values.Select((types, index) => (types.Count, index))
+            .Where(item => item.Count > 1).Select(item => $"multiple declarations in document #{item.index}");
+
+    internal static bool OutsideDownloader(IlReference edge) =>
+        edge.TargetTypeFullName == "System.Net.Http.HttpClient"
+        && edge.SourceFullTypeName != "Release.Infrastructure.Tools.ToolchainDownloader";
+
+    private static bool OutsideComposition(IlReference edge) =>
+        edge.TargetTypeFullName.StartsWith("Release.Infrastructure.", StringComparison.Ordinal)
+        && edge.SourceNamespace != "Release.Cli.Composition";
+
+    private static bool ForbiddenHostUse(IlReference edge) =>
+        IsCoreNamespace(edge.SourceNamespace) && (edge.TargetTypeFullName.StartsWith("System.CommandLine", StringComparison.Ordinal)
+            || edge.TargetTypeFullName.StartsWith("Release.Cli.Commands", StringComparison.Ordinal)
+            || edge.TargetTypeFullName == "System.Console"
+            || edge is { Kind: ReferenceKind.MethodUse, TargetTypeFullName: "System.Environment", TargetMemberName: "Exit" or "FailFast" });
+
+    [Test]
+    public async Task OwnerExceptions_AreLimitedToTheirActualSites()
+    {
+        var edges = Distribution.Value.SelectMany(image => image.TypeReferences).ToArray();
+        var http = edges.First(edge => edge.TargetTypeFullName == "System.Net.Http.HttpClient");
+        await Assert.That(OutsideDownloader(http)).IsFalse();
+        await Assert.That(OutsideDownloader(http with { SourceFullTypeName = "Release.Infrastructure.Tools.Other" })).IsTrue();
+        var host = Distribution.Value.Single(image => image.AssemblyName == "Release.Cli");
+        var adapter = host.TypeReferences.First(edge => edge.TargetTypeFullName.StartsWith("Release.Infrastructure.", StringComparison.Ordinal));
+        await Assert.That(OutsideComposition(adapter)).IsFalse();
+        await Assert.That(OutsideComposition(adapter with { SourceNamespace = "Release.Cli.Commands" })).IsTrue();
+        var console = host.TypeReferences.First(edge => edge.TargetTypeFullName == "System.Console");
+        await Assert.That(ForbiddenHostUse(console)).IsFalse();
+        await Assert.That(ForbiddenHostUse(console with { SourceNamespace = "Release.Core" })).IsTrue();
+        var uses = AssemblyIlInspector.Inspect(typeof(ArchitectureBoundaryTests).Assembly.Location).TypeReferences
+            .Where(edge => edge.SourceMethodName == nameof(ExitReferences) && edge.TargetTypeFullName == "System.Environment")
+            .Select(edge => edge with { SourceNamespace = "Release.Application" }).ToArray();
+        await Assert.That(string.Join(',', uses.Where(ForbiddenHostUse).Select(edge => edge.TargetMemberName))).IsEqualTo("Exit,FailFast");
+        await Assert.That(uses.Any(edge => edge.TargetMemberName == "get_ProcessorCount" && !ForbiddenHostUse(edge))).IsTrue();
+    }
+
+    // Inspected as metadata, never executed.
+    internal static void ExitReferences(int code)
+    {
+        if (code > Environment.ProcessorCount)
+        {
+            Environment.Exit(code);
+        }
+
+        Environment.FailFast("fixture");
     }
 
     private static bool IsCoreNamespace(string ns) =>

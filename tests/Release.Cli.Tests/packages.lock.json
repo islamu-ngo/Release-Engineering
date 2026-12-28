@@ -2,11 +2,14 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
-      "Mono.Cecil": {
+      "AsmResolver.DotNet": {
         "type": "Direct",
-        "requested": "[0.11.6, )",
-        "resolved": "0.11.6",
-        "contentHash": "f33RkDtZO8VlGXCtmQIviOtxgnUdym9xx/b1p9h91CRGOsJFxCFOFK1FDbVt1OCf1aWwYejUFa2MOQyFWTFjbA=="
+        "requested": "[6.1.0, )",
+        "resolved": "6.1.0",
+        "contentHash": "i73COkQU+X2S9pJB2fdTUGLEsVMDojGpt3dlh8rv0ruaEdjQr8Xa3IoIJBzEvZXkaD7m0/UQQYbZTh8ysA2fJQ==",
+        "dependencies": {
+          "AsmResolver.PE": "6.1.0"
+        }
       },
       "SonarAnalyzer.CSharp": {
         "type": "Direct",
@@ -56,6 +59,27 @@
         "type": "Transitive",
         "resolved": "0.35.2",
         "contentHash": "o0I9+qxk1r4EB8vqRaC49kHog8/UUuFPSqpUwi5husDuqTBbbWIhLOwO2uhzA6pdM4UJoz+owN/c1p05YxAs3A=="
+      },
+      "AsmResolver": {
+        "type": "Transitive",
+        "resolved": "6.1.0",
+        "contentHash": "MUXmBswI0rpfIn1YgRddQ0GC345bjqKeF4ObWWJM69EWQdhCpRv04pU0TF+H696MeaVNMS58kCzrt8XbcDcUZw=="
+      },
+      "AsmResolver.PE": {
+        "type": "Transitive",
+        "resolved": "6.1.0",
+        "contentHash": "KPjMLDGW+yXrs9NMju4pPBAVZmpvsfp0IaLQeOfICNmmcDOzXZt8ji04IOC5p5jh8k759IGgGW24IRroUrEc1g==",
+        "dependencies": {
+          "AsmResolver.PE.File": "6.1.0"
+        }
+      },
+      "AsmResolver.PE.File": {
+        "type": "Transitive",
+        "resolved": "6.1.0",
+        "contentHash": "JUaKvtiExLbf5yDv8H2b5IOmMtyXExuwHEeD9mvdpWMLEjAMhwWPHeFpMx8P449SlUUVS6EjdTuZRza0wCrpYg==",
+        "dependencies": {
+          "AsmResolver": "6.1.0"
+        }
       },
       "DiffEngine": {
         "type": "Transitive",

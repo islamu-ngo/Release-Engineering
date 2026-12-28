@@ -42,10 +42,13 @@ Managed `.NET` NuGet dependencies are pinned centrally in [`Directory.Packages.p
 | **System.CommandLine** | `2.0.0` | MIT | Strongly typed CLI command tree, argument parsing, and deterministic exit codes |
 | **YamlDotNet** | `18.1.2` | MIT | Strict policy, scope registry, release config, fragment and build-time workflow YAML parsing |
 | **MinVer** | `8.0.0` | Apache-2.0 | Build-time (`PrivateAssets="all"`) Git-tag semantic versioning |
-| **Mono.Cecil** | `0.11.6` | MIT | Compiled reference inspection (test project only, `PrivateAssets="all"`) |
+| **AsmResolver.DotNet** | `6.1.0` | MIT | Compiled reference and artifact inspection (test project only, `PrivateAssets="all"`) |
+| **AsmResolver.PE**, **AsmResolver.PE.File**, **AsmResolver** | `6.1.0` | MIT | Transitive test-only dependencies of AsmResolver.DotNet |
 | **TUnit** / **TUnit.Core** | `1.63.0` | MIT | Automated test framework (`Microsoft.Testing.Platform`, test project only) |
 | **Verify.TUnit** | `31.28.0` | MIT | Snapshot verification for rendered release notes and manifests (test project only) |
 | **SonarAnalyzer.CSharp** | `10.31.0.145097` | LGPL-3.0-only (build-time static analyzer only, never redistributed) | Compile-time static code analysis (`PrivateAssets="all"`) |
+
+The coverage extension and ILLink tooling also carry their own MIT-licensed `Mono.Cecil.dll` files. These are not direct project references or CLI runtime dependencies.
 
 > **Policy Note:** Build-time-only static analyzers (`PrivateAssets="all"`) are never bundled into published CLI binaries or NuGet packages. Every redistributed runtime dependency must be permissively licensed (MIT, Apache-2.0, BSD, or ISC). See [`docs/internal/IP_GOVERNANCE.md`](docs/internal/IP_GOVERNANCE.md).
 

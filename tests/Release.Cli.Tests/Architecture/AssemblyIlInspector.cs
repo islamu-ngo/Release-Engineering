@@ -10,10 +10,57 @@ internal static class AssemblyIlInspector
 
     public static AssemblyInspectionResult Inspect(string assemblyPath)
     {
-        using FileStream stream = File.OpenRead(assemblyPath);
-        using PEReader peReader = new(stream);
-        MetadataReader reader = peReader.GetMetadataReader();
+        try
+        {
+            return Inspect(File.ReadAllBytes(assemblyPath));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Cannot capture managed image.");
+        }
+    }
 
+    public static AssemblyInspectionResult Inspect(byte[] image)
+    {
+        CompiledReferences? traversal = null;
+        string stage = "metadata";
+        try
+        {
+            using MemoryStream stream = new(image, writable: false);
+            using PEReader peReader = new(stream);
+            MetadataReader reader = peReader.GetMetadataReader();
+            if (!reader.IsAssembly || reader.AssemblyFiles.Any(handle => reader.GetAssemblyFile(handle).ContainsMetadata))
+            {
+                stage = "single-module manifest";
+                throw new BadImageFormatException();
+            }
+
+            var module = AsmResolver.DotNet.ModuleDefinition.FromBytes(image,
+                new AsmResolver.DotNet.Serialized.ModuleReaderParameters(AsmResolver.ThrowErrorListener.Instance),
+                createRuntimeContext: false);
+            traversal = new CompiledReferences(module);
+            var edges = traversal.Read();
+            traversal = null;
+            List<string> friends = [];
+            var literals = ReadConstants(reader);
+            SelectedAttributes.Read(reader, edges, literals, friends);
+            stage = "platform metadata";
+            return InspectMetadata(peReader, reader, edges.ToArray()) with
+            {
+                Resources = ReadResources(reader, module),
+                Literals = literals.ToArray(),
+                Friends = friends.ToArray(),
+            };
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Parser exceptions may contain inspected data. Do not retain them as inner exceptions.
+            throw new InvalidDataException($"Invalid managed image: {traversal?.Stage ?? stage}.");
+        }
+    }
+
+    private static AssemblyInspectionResult InspectMetadata(PEReader peReader, MetadataReader reader, IReadOnlyList<IlReference> edges)
+    {
         string[] declared = reader.TypeDefinitions
             .Where(handle => !reader.GetTypeDefinition(handle).IsNested)
             .Select(handle => RootName(reader, handle))
@@ -24,11 +71,93 @@ internal static class AssemblyIlInspector
             .Order(StringComparer.Ordinal).ToArray();
         return new AssemblyInspectionResult(
             AssemblyName: reader.GetString(reader.GetAssemblyDefinition().Name),
+            ModuleName: reader.GetString(reader.GetModuleDefinition().Name),
+            HasEntryPoint: HasEntryPoint(peReader, reader),
             ReferencedAssemblies: dependencies,
             DeclaredTypes: declared,
-            TypeReferences: CompiledReferences.Read(assemblyPath),
+            TypeReferences: edges,
             UserStrings: ReadUserStrings(reader),
             SourceFileToTopLevelTypes: ReadEmbeddedPdbSourceTypeMap(peReader, reader));
+    }
+
+    private static bool HasEntryPoint(PEReader pe, MetadataReader reader)
+    {
+        var header = pe.PEHeaders.CorHeader ?? throw new BadImageFormatException();
+        int token = header.EntryPointTokenOrRelativeVirtualAddress;
+        if (token == 0)
+        {
+            return false;
+        }
+
+        var handle = MetadataTokens.EntityHandle(token);
+        if (header.Flags.HasFlag(CorFlags.NativeEntryPoint) || handle.Kind != HandleKind.MethodDefinition
+            || reader.GetMethodDefinition((MethodDefinitionHandle)handle).RelativeVirtualAddress == 0)
+        {
+            throw new BadImageFormatException();
+        }
+
+        return true;
+    }
+
+    private static IReadOnlyList<AssemblyInspectionResult.Resource> ReadResources(
+        MetadataReader reader, AsmResolver.DotNet.ModuleDefinition module)
+    {
+        List<AssemblyInspectionResult.Resource> resources = [];
+        foreach (var handle in reader.ManifestResources)
+        {
+            var row = reader.GetManifestResource(handle);
+            string name = reader.GetString(row.Name);
+            if (name is not (ProductImagePolicy.Lock or ProductImagePolicy.Template))
+            {
+                continue;
+            }
+
+            if (!row.Implementation.IsNil)
+            {
+                resources.Add(new(name, null));
+                continue;
+            }
+
+            var resource = module.Resources[MetadataTokens.GetRowNumber(handle) - 1];
+            if (!resource.IsEmbedded || resource.Name?.ToString() != name || resource.GetData() is not { } data)
+            {
+                throw new BadImageFormatException();
+            }
+
+            resources.Add(new(name, data));
+        }
+
+        return resources.ToArray();
+    }
+
+    private static List<AssemblyInspectionResult.Literal> ReadConstants(MetadataReader reader)
+    {
+        List<AssemblyInspectionResult.Literal> values = [];
+        for (int row = 1; row <= reader.GetTableRowCount(TableIndex.Constant); row++)
+        {
+            var constant = reader.GetConstant(MetadataTokens.ConstantHandle(row));
+            if (constant.TypeCode != ConstantTypeCode.String)
+            {
+                continue;
+            }
+
+            string category = constant.Parent.Kind switch
+            {
+                HandleKind.FieldDefinition => "field",
+                HandleKind.PropertyDefinition => "property",
+                HandleKind.Parameter => "parameter",
+                _ => throw new BadImageFormatException(),
+            };
+            var blob = reader.GetBlobReader(constant.Value);
+            if ((blob.Length & 1) != 0)
+            {
+                throw new BadImageFormatException();
+            }
+
+            values.Add(new(category, MetadataTokens.GetToken(constant.Parent), blob.ReadUTF16(blob.Length)));
+        }
+
+        return values;
     }
 
     private static string RootName(MetadataReader reader, TypeDefinitionHandle handle)

@@ -5,4 +5,10 @@ internal sealed record IlReference(
     string SourceFullTypeName,
     string SourceMethodName,
     string TargetTypeFullName,
-    string TargetMemberName);
+    string TargetMemberName,
+    ReferenceKind Kind,
+    int Token,
+    int? Offset)
+{
+    public override string ToString() => $"{Kind} at 0x{Token:X8} IL={Offset}";
+}

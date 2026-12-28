@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 
 namespace Release.Cli.Tests.Architecture;
@@ -10,18 +12,123 @@ internal static class PackageCensus
     private static readonly string[] Locales =
         ["cs", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "zh-Hans", "zh-Hant"];
 
-    internal static void Verify(ZipArchive package, string version)
+    private static readonly string[] Products = ["Release.Cli", "Release.Application", "Release.Core", "Release.Infrastructure"];
+    private static readonly string[] Neutral = [.. Products, "System.CommandLine", "YamlDotNet"];
+
+    internal sealed record Expectations(ProductImagePolicy.Inputs Inputs, string PublishVersion, IReadOnlyDictionary<string, byte[]> Images)
+    {
+        internal static Expectations Read(string root, ProductImagePolicy.Inputs inputs)
+        {
+            // Both packs publish here. The subsequent standalone publishes use separate RID directories.
+            string directory = Path.Combine(root, "src/Release.Cli/bin/Release/net10.0/publish");
+            try
+            {
+                // A no-build publish can differ from the MinVer nuspec.
+                using var publish = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "Release.Cli.deps.json")),
+                    new JsonDocumentOptions { AllowDuplicateProperties = false });
+                const string prefix = "Release.Cli/";
+                string cli = publish.RootElement.GetProperty("libraries").EnumerateObject()
+                    .Single(item => item.Name.StartsWith(prefix, StringComparison.Ordinal)).Name;
+                return new(inputs, cli[prefix.Length..], Neutral.ToDictionary(name => name,
+                    name => File.ReadAllBytes(Path.Combine(directory, name + ".dll")), StringComparer.Ordinal));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+                or InvalidOperationException or KeyNotFoundException)
+            {
+                throw new InvalidDataException("publish snapshot");
+            }
+        }
+    }
+
+    internal static void Verify(ZipArchive package, string version, Expectations expected)
     {
         DependencyGraph.RequireSame("packed entries",
         [
             "_rels/.rels", "[Content_Types].xml", "package/services/metadata/core-properties/nuget.psmdcp",
             "ISLAMU.Release.nuspec", "README.md", Tools + "DotnetToolSettings.xml",
             Manifest, Tools + "Release.Cli.runtimeconfig.json",
-            Tools + "Release.Cli.dll", Tools + "Release.Application.dll", Tools + "Release.Core.dll",
-            Tools + "Release.Infrastructure.dll", Tools + "System.CommandLine.dll", Tools + "YamlDotNet.dll",
+            .. Neutral.Select(name => Tools + name + ".dll"),
             .. Locales.Select(locale => $"{Tools}{locale}/System.CommandLine.resources.dll"),
         ], package.Entries.Select(entry => entry.FullName));
 
+        if (version != expected.PublishVersion)
+        {
+            throw new InvalidDataException("publish version");
+        }
+
+        VerifyManifest(package, version);
+        foreach (string name in Neutral)
+        {
+            byte[] bytes = Capture(package.GetEntry(Tools + name + ".dll")!);
+            if (Products.Contains(name, StringComparer.Ordinal))
+            {
+                var image = InspectProduct(bytes);
+                ProductImagePolicy.Verify(name, image, expected.Inputs);
+                DependencyGraph.VerifyProductReferences(name, image.ReferencedAssemblies);
+            }
+            else
+            {
+                VerifyLibrary(name, bytes);
+            }
+
+            if (!bytes.AsSpan().SequenceEqual(expected.Images[name]))
+            {
+                throw new InvalidDataException("publish bytes");
+            }
+        }
+    }
+
+    private static byte[] Capture(ZipArchiveEntry entry)
+    {
+        using Stream source = entry.Open();
+        using MemoryStream buffer = new();
+        source.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private static AssemblyInspectionResult InspectProduct(byte[] bytes)
+    {
+        try
+        {
+            return AssemblyIlInspector.Inspect(bytes);
+        }
+        catch (Exception error) when (error is InvalidDataException or BadImageFormatException or IOException)
+        {
+            throw new InvalidDataException("invalid managed image");
+        }
+    }
+
+    private static void VerifyLibrary(string name, byte[] bytes)
+    {
+        // Third-party dependencies need identity and role checks, not product-specific traversal.
+        try
+        {
+            using MemoryStream stream = new(bytes, writable: false);
+            using PEReader pe = new(stream);
+            MetadataReader metadata = pe.GetMetadataReader();
+            if (!metadata.IsAssembly || metadata.GetString(metadata.GetAssemblyDefinition().Name) != name)
+            {
+                throw new InvalidDataException("assembly identity");
+            }
+
+            if (metadata.GetString(metadata.GetModuleDefinition().Name) != name + ".dll")
+            {
+                throw new InvalidDataException("module identity");
+            }
+
+            if (pe.PEHeaders.CorHeader?.EntryPointTokenOrRelativeVirtualAddress != 0)
+            {
+                throw new InvalidDataException("entry point role");
+            }
+        }
+        catch (Exception error) when (error is BadImageFormatException or InvalidOperationException or IOException)
+        {
+            throw new InvalidDataException("invalid managed image");
+        }
+    }
+
+    private static void VerifyManifest(ZipArchive package, string version)
+    {
         using Stream stream = package.GetEntry(Manifest)!.Open();
         using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = false });
         JsonElement root = document.RootElement;
