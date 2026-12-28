@@ -109,7 +109,7 @@ public sealed class SealedConsumerTests
         ReplaceAfterVerification runner = new(archive, replacement);
         ReleaseWorkspace workspace = new();
         RepositoryFiles files = new();
-        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(runner), files), files, new PublicChangelogSynchronizer());
+        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(runner), files), new PublicChangelogSynchronizer());
 
         var result = await sync.SynchronizeAsync(Config, root, allowedSignersOverridePath: signers);
         await Assert.That(runner.Replaced).IsTrue();

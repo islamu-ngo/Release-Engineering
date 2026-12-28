@@ -5,124 +5,149 @@ namespace Release.Infrastructure.FileSystem;
 
 public sealed class PublicChangelogSynchronizer : ILedgerWriter
 {
-    private const string BeginMarker = "<!-- BEGIN GENERATED RELEASES -->";
-    private const string EndMarker = "<!-- END GENERATED RELEASES -->";
+    private readonly Action<string, string, bool> _move;
 
-    public async Task<OperationResult<PublicChangelogSyncResult>> WriteAsync(
-        ReleaseConfig config, string repositoryRoot, PublicationManifestDocument publicationManifest,
-        bool checkOnly, CancellationToken cancellationToken)
+    public PublicChangelogSynchronizer() : this(File.Move) { }
+
+    internal PublicChangelogSynchronizer(Action<string, string, bool> move) => _move = move;
+
+    public async Task<OperationResult<LedgerLayout>> ResolveAsync(
+        ReleaseConfig config, string repositoryRoot, string? archiveOverride, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        ArgumentNullException.ThrowIfNull(publicationManifest);
-        var publicPageResult = PathSafety.ResolveContainedPath(repositoryRoot, config.Changelog.PublicPage);
-        if (!publicPageResult.IsSuccess)
+        cancellationToken.ThrowIfCancellationRequested();
+        try
         {
-            return OperationResult.FailFrom<PublicChangelogSyncResult>(publicPageResult);
+            var paths = LedgerPaths.Resolve(config.Changelog, repositoryRoot, archiveOverride);
+            return paths.IsSuccess
+                ? await LedgerSnapshot.CaptureAsync(config, paths.Value!, cancellationToken)
+                : OperationResult.FailFrom<LedgerLayout>(paths);
         }
-
-        var manifestPathResult = PathSafety.ResolveContainedPath(repositoryRoot, config.Changelog.ManifestPath);
-        if (!manifestPathResult.IsSuccess)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.FailFrom<PublicChangelogSyncResult>(manifestPathResult);
+            return OperationResult.Fail<LedgerLayout>(DiagnosticCodes.ChangelogUnavailable,
+                "Cannot inspect ledger or archive storage.", FailureKind.NotConfigured);
         }
-
-        var orderedRecords = publicationManifest.Releases;
-        string expectedManifestJson = JsonSerializer.Serialize(
-            publicationManifest,
-            ReleaseJsonContext.Default.PublicationManifestDocument)
-            .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
-
-        OperationResult<string> updatedPageResult = BuildUpdatedPublicChangelogPage(config, publicPageResult.Value!, orderedRecords);
-        if (!updatedPageResult.IsSuccess)
-        {
-            return OperationResult.FailFrom<PublicChangelogSyncResult>(updatedPageResult);
-        }
-
-        string expectedPage = updatedPageResult.Value!;
-        string publicPageFullPath = publicPageResult.Value!;
-        string manifestFullPath = manifestPathResult.Value!;
-
-        bool pageMatches = File.Exists(publicPageFullPath)
-            && string.Equals(
-                (await File.ReadAllTextAsync(publicPageFullPath, cancellationToken)).Replace("\r\n", "\n", StringComparison.Ordinal),
-                expectedPage,
-                StringComparison.Ordinal);
-
-        bool manifestMatches = File.Exists(manifestFullPath)
-            && string.Equals(
-                (await File.ReadAllTextAsync(manifestFullPath, cancellationToken)).Replace("\r\n", "\n", StringComparison.Ordinal),
-                expectedManifestJson,
-                StringComparison.Ordinal);
-
-        if (checkOnly)
-        {
-            if (!pageMatches || !manifestMatches)
-            {
-                return OperationResult.Fail<PublicChangelogSyncResult>(
-                    DiagnosticCodes.ChangelogOutOfSync,
-                    "Public changelog page or publication-manifest.v1.json is out of sync with verified release archives.");
-            }
-
-            return OperationResult.Ok<PublicChangelogSyncResult>(new PublicChangelogSyncResult(
-                true, orderedRecords.Count, manifestFullPath, publicPageFullPath));
-        }
-
-        UTF8Encoding utf8 = new(false);
-        OperationResult writeManifest = await PathSafety.WriteFileAtomicallyAsync(
-            manifestFullPath, utf8.GetBytes(expectedManifestJson), overwrite: true, cancellationToken);
-        if (!writeManifest.IsSuccess)
-        {
-            return OperationResult.FailFrom<PublicChangelogSyncResult>(writeManifest);
-        }
-
-        OperationResult writePage = await PathSafety.WriteFileAtomicallyAsync(
-            publicPageFullPath, utf8.GetBytes(expectedPage), overwrite: true, cancellationToken);
-        if (!writePage.IsSuccess)
-        {
-            return OperationResult.FailFrom<PublicChangelogSyncResult>(writePage);
-        }
-
-        return OperationResult.Ok<PublicChangelogSyncResult>(new PublicChangelogSyncResult(
-            true, orderedRecords.Count, manifestFullPath, publicPageFullPath));
     }
 
-    private static OperationResult<string> BuildUpdatedPublicChangelogPage(
-        ReleaseConfig config, string publicPagePath,
-        IReadOnlyList<PublicationReleaseRecord> records)
+    public async Task<OperationResult<PublicChangelogSyncResult>> WriteAsync(
+        LedgerLayout layout, PublicationManifestDocument publicationManifest,
+        bool checkOnly, CancellationToken cancellationToken)
     {
-        string existing = File.Exists(publicPagePath)
-            ? File.ReadAllText(publicPagePath).Replace("\r\n", "\n", StringComparison.Ordinal)
-            : $"# {config.Repository.DisplayName} — Public Changelog\n\n{BeginMarker}\n{EndMarker}\n";
-
-        int beginIdx = existing.IndexOf(BeginMarker, StringComparison.Ordinal);
-        int endIdx = existing.IndexOf(EndMarker, StringComparison.Ordinal);
-        if (beginIdx < 0 || endIdx < 0 || endIdx < beginIdx)
+        ArgumentNullException.ThrowIfNull(publicationManifest);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (layout is not LedgerSnapshot snapshot)
         {
-            return OperationResult.Fail<string>(
-                DiagnosticCodes.ChangelogOutOfSync,
-                $"Public changelog page '{publicPagePath}' is missing '{BeginMarker}' / '{EndMarker}' markers.");
+            return OperationResult.Fail<PublicChangelogSyncResult>(DiagnosticCodes.ChangelogLayoutInvalid,
+                "Resolve the ledger layout before writing.");
+        }
+
+        var records = publicationManifest.Releases;
+        string manifest = JsonSerializer.Serialize(publicationManifest, ReleaseJsonContext.Default.PublicationManifestDocument)
+            .ReplaceLineEndings("\n") + "\n";
+        string page = snapshot.Render(RenderEntries(snapshot.Repository, records));
+        if (!LedgerSnapshot.Fits(page) || !LedgerSnapshot.Fits(manifest))
+        {
+            return OperationResult.Fail<PublicChangelogSyncResult>(DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                "Generated ledger exceeds the metadata limit.");
+        }
+
+        bool replaceManifest = manifest != snapshot.Manifest;
+        bool replacePage = page != snapshot.Page;
+        if (checkOnly && (replaceManifest || replacePage))
+        {
+            return OperationResult.Fail<PublicChangelogSyncResult>(DiagnosticCodes.ChangelogOutOfSync,
+                "Public changelog page or publication manifest is out of sync with verified release archives.");
+        }
+
+        if (records.Count == 0 && !snapshot.AllowsEmptyHistory())
+        {
+            return OperationResult.Fail<PublicChangelogSyncResult>(DiagnosticCodes.ChangelogLayoutInvalid,
+                "Cannot clear prior ledger evidence. Recover the reviewed archives before syncing.");
+        }
+
+        bool manifestWritten = false;
+        try
+        {
+            var current = await snapshot.CheckCurrentAsync(snapshot.Manifest, cancellationToken);
+            if (!current.IsSuccess)
+            {
+                return OperationResult.FailFrom<PublicChangelogSyncResult>(current);
+            }
+
+            if (replaceManifest)
+            {
+                var written = await ReplaceAsync(snapshot.Paths.Manifest, manifest, snapshot.Manifest is not null);
+                if (!written.IsSuccess)
+                {
+                    return Failed(written);
+                }
+
+                manifestWritten = true;
+            }
+
+            if (replacePage)
+            {
+                var written = await ReplaceAsync(snapshot.Paths.Page, page, snapshot.Page is not null);
+                if (!written.IsSuccess)
+                {
+                    return Failed(written);
+                }
+            }
+
+            return OperationResult.Ok(new PublicChangelogSyncResult(
+                true, records.Count, snapshot.Paths.Manifest, snapshot.Paths.Page));
+        }
+        catch (OperationCanceledException ex) when (manifestWritten)
+        {
+            throw new OperationCanceledException($"{DiagnosticCodes.ChangelogPartial}: {Recovery}", ex, cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Failed(OperationResult.Fail(DiagnosticCodes.ChangelogUnavailable,
+                "Cannot update ledger storage.", FailureKind.NotConfigured));
+        }
+
+        Task<OperationResult> ReplaceAsync(string destination, string content, bool exists) =>
+            PathSafety.StageFileAsync(destination, Encoding.UTF8.GetBytes(content), async temporary =>
+            {
+                var unchanged = await snapshot.CheckCurrentAsync(manifestWritten ? manifest : snapshot.Manifest, cancellationToken);
+                if (!unchanged.IsSuccess)
+                {
+                    return unchanged;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                _move(temporary, destination, exists);
+                return OperationResult.Ok();
+            }, cancellationToken);
+
+        OperationResult<PublicChangelogSyncResult> Failed(OperationResult cause) =>
+            manifestWritten
+                ? OperationResult.Fail<PublicChangelogSyncResult>(DiagnosticCodes.ChangelogPartial,
+                    $"{Recovery} Cause: {cause.DiagnosticCode}.", cause.Failure.Kind)
+                : OperationResult.FailFrom<PublicChangelogSyncResult>(cause);
+    }
+
+    private const string Recovery = "Manifest replaced, page not replaced. Restore the reviewed pair or regenerate from unchanged trusted archives, then run --check.";
+
+    private static string RenderEntries(RepositoryConfig repository, IReadOnlyList<PublicationReleaseRecord> records)
+    {
+        if (records.Count == 0)
+        {
+            return LedgerSnapshot.Empty + "\n";
         }
 
         StringBuilder section = new();
-        section.Append(BeginMarker).Append('\n');
-        if (records.Count == 0)
+        // The archive is committed after publication, so it is absent from the signed tag.
+        string archiveBase = $"{repository.PublicationBase.TrimEnd('/')}/{EscapePath(repository.DefaultBranch)}";
+        foreach (PublicationReleaseRecord record in records)
         {
-            section.Append("No verified releases published yet.\n");
-        }
-        else
-        {
-            // The archive is committed after publication, so it is absent from the signed tag.
-            string archiveBase = $"{config.Repository.PublicationBase.TrimEnd('/')}/{EscapePath(config.Repository.DefaultBranch)}";
-            foreach (PublicationReleaseRecord record in records)
-            {
-                string notesUrl = $"{archiveBase}/{EscapePath(record.NotesRelativePath)}";
-                section.Append(System.Globalization.CultureInfo.InvariantCulture, $"- **[{record.TagName}]({notesUrl})** — commit `{record.CommitOid[..12]}`, `SHA256SUMS` `{record.Sha256SumsDigest[..12]}`\n");
-            }
+            string notesUrl = $"{archiveBase}/{EscapePath(record.NotesRelativePath)}";
+            section.Append(System.Globalization.CultureInfo.InvariantCulture, $"- **[{record.TagName}]({notesUrl})** — commit `{record.CommitOid[..12]}`, `SHA256SUMS` `{record.Sha256SumsDigest[..12]}`\n");
         }
 
-        section.Append(EndMarker);
-        string updated = existing[..beginIdx] + section + existing[(endIdx + EndMarker.Length)..];
-        return OperationResult.Ok<string>(updated);
+        return section.ToString();
     }
 
     private static string EscapePath(string path) =>

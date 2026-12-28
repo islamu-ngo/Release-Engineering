@@ -6,6 +6,24 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-27 Europe/Brussels] Two valid destinations can name one file
+
+**Context**: The publication inventory and public page are projections of the same signed archives.
+
+**Symptom / Observation**: On `a8be43c` with the separate YAML prerequisite, setting both paths to `page.md` gave update exit 0 followed by `--check` exit 2. Only Markdown remained.
+
+**Root Cause**: Containment was checked separately for each file. The second atomic replacement overwrote the first. Neither check established ownership of the pair.
+
+**Resolution**: Resolve the complete layout before archive discovery. Preserve the observed manual sections, refuse conflicting changes and report partial completion without rolling back another writer. Exercise `PublicChangelogSynchronizerTests` with the Release test project's `--treenode-filter "/*/*/*PublicChangelogSynchronizerTests/*"`.
+
+**Why This Matters for Future Work**: A successful rename establishes nothing about the other projection. Check both records and independently compare prior history.
+
+**References**: `src/Release.Infrastructure/FileSystem/LedgerPaths.cs`, `docs/internal/RELEASE_RUNBOOK.md`.
+
+**Promotion Consideration**: Operator guidance is in the runbook and configuration reference.
+
+---
+
 [2026-12-15 Europe/Brussels] — A successful restore is not a consumer check
 
 **Context**: Rehearsal and CI both exercise the tool outside this checkout.

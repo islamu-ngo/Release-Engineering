@@ -71,4 +71,8 @@ public static class DiagnosticCodes
     public const string ChecksumSignatureInvalid = "checksum_signature_invalid";
     public const string ChecksumSignatureMissing = "checksum_signature_missing";
     public const string ChangelogOutOfSync = "public_changelog_out_of_sync";
+    public const string ChangelogLayoutInvalid = "public_changelog_layout_invalid";
+    public const string ChangelogUnavailable = "public_changelog_unavailable";
+    public const string ChangelogChanged = "public_changelog_changed";
+    public const string ChangelogPartial = "public_changelog_partial";
 }
