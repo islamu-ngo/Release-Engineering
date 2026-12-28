@@ -36,6 +36,7 @@ public static class DiagnosticCodes
     public const string CommitBreakingDescriptionEmpty = "commit_breaking_description_empty";
     public const string CommitBreakingCannotSkip = "commit_breaking_cannot_skip";
     public const string CommitSkipReasonMissing = "commit_skip_reason_missing";
+    public const string CommitTrailerDuplicate = "commit_trailer_duplicate";
     public const string ChangeIdInvalid = "commit_change_id_invalid";
 
     public const string ReleaseEmbargoViolation = "release_embargo_violation";

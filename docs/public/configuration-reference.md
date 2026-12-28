@@ -32,6 +32,12 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
 
+### Commit trailer roles
+
+Give `requiredBreakingSignals.footer`, `skipTrailer`, `skipReasonTrailer` and the reserved `Change-Id` four distinct names, even ignoring case. Names and `skipValue` start with an ASCII letter followed by letters, digits or hyphens. Only the breaking footer can instead use the exact spelling `BREAKING CHANGE`. Do not include a colon in the configured key. Invalid vocabularies fail with `policy_invalid` even on an empty range.
+
+Use the configured spelling exactly in commits. Include each instruction at most once. `Changelog: skip` requires a nonempty `Changelog-Reason:` under the default policy, and cannot hide a breaking change. Repeated instructions return `commit_trailer_duplicate` unless a specific change-ID, breaking-skip or missing-reason error applies.
+
 ### Migration coverage
 
 For `ef-migrations`, overlapping directory selectors such as `paths: [db, db/Migrations]` count a migration only once. Every selector must contain a matching migration in at least one selected commit. `db/MigrationsOld` does not satisfy `db/Migrations`. Coverage counts distinct repository-relative source paths across both commits, including unchanged and removed files, not the number of findings. Equal filenames in different directories remain distinct. Without a baseline, discovery still validates the selectors but reports `no-baseline` and no comparisons.

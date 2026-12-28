@@ -8,6 +8,63 @@ namespace Release.Cli.Tests.Unit;
 public sealed class CommitPolicyEvaluatorTests
 {
     [Test]
+    [Arguments("Changelog", "Changelog", "Reason", "skip")]
+    [Arguments("chAnGelOg", "Changelog", "Reason", "skip")]
+    [Arguments("Reason", "Changelog", "reason", "skip")]
+    [Arguments("Change-ID", "Changelog", "Reason", "skip")]
+    [Arguments("Breaking", "Reason", "reason", "skip")]
+    [Arguments("Breaking", "change-id", "Reason", "skip")]
+    [Arguments("Breaking", "Changelog", "CHANGE-ID", "skip")]
+    [Arguments("Breaking:Key", "Changelog", "Reason", "skip")]
+    [Arguments("breaking change", "Changelog", "Reason", "skip")]
+    [Arguments("Breaking", "BREAKING CHANGE", "Reason", "skip")]
+    [Arguments("Breaking", "Changelog", "Reason", "skip value")]
+    [Arguments("Breaking", "Changelog", "Reason", "skip\n")]
+    [Arguments(" ", "Changelog", "Reason", "skip")]
+    [Arguments("", "Changelog", "Reason", "skip")]
+    [Arguments("Breaking", "", "Reason", "skip")]
+    public async Task InvalidVocabulary_RejectsYamlDirectMessagesAndEmptyRanges(
+        string footer, string skip, string reason, string token)
+    {
+        var parsed = new ReleasePolicyLoader().ParsePolicy($"""
+            schemaVersion: 1
+            releaseVisibleTypes: [fix]
+            internalTypes: [test]
+            requiredBreakingSignals:
+              bang: true
+              footer: "{footer}"
+            skipTrailer: "{skip}"
+            skipValue: "{token.Replace("\n", "\\n", StringComparison.Ordinal)}"
+            skipReasonTrailer: "{reason}"
+            """);
+        await Assert.That(parsed.DiagnosticCode).IsEqualTo("policy_invalid");
+        var policy = PolicyTestFixtures.CreateStandardPolicy() with
+        {
+            RequiredBreakingSignals = new(true, footer),
+            SkipTrailer = skip,
+            SkipReasonTrailer = reason,
+            SkipValue = token,
+        };
+        var evaluator = new CommitPolicyEvaluator(policy, PolicyTestFixtures.CreateCliScopeRegistry());
+        await Assert.That(evaluator.EvaluateMessage("not a commit").DiagnosticCode).IsEqualTo("policy_invalid");
+        await Assert.That(evaluator.EvaluateRange([]).DiagnosticCode).IsEqualTo("policy_invalid");
+    }
+
+    [Test]
+    [Arguments("BREAKING CHANGE: first\nBREAKING CHANGE: second", "commit_trailer_duplicate")]
+    [Arguments("Changelog: skip\nChangelog: include\nChangelog-Reason: audit", "commit_trailer_duplicate")]
+    [Arguments("Changelog: skip\nChangelog-Reason: one\nChangelog-Reason: two", "commit_trailer_duplicate")]
+    [Arguments("Changelog: skip\nChangelog: skip", "commit_skip_reason_missing")]
+    [Arguments("Changelog: skip\nChangelog: skip\nBREAKING CHANGE: never omit", "commit_breaking_cannot_skip")]
+    [Arguments("Changelog: skip\nChange-Id: CHG-2026-0001\nChange-Id: CHG-2026-0002", "commit_change_id_invalid")]
+    public async Task RepeatedInstructions_PreserveSpecificFailurePrecedence(string instructions, string code)
+    {
+        var evaluator = new CommitPolicyEvaluator(PolicyTestFixtures.CreateStandardPolicy(), PolicyTestFixtures.CreateCliScopeRegistry());
+        var result = evaluator.EvaluateMessage($"fix(cli): settings\n\n{instructions}");
+        await Assert.That(result.DiagnosticCode).IsEqualTo(code);
+    }
+
+    [Test]
     [Arguments("ship-v2(api-v2): update", "Public", "Changes")]
     [Arguments("feature2(api-v2): update", "Public", "Changes")]
     [Arguments("ship-v2(eng-v2): update", "Omitted", null)]
@@ -44,6 +101,19 @@ public sealed class CommitPolicyEvaluatorTests
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Visibility.ToString()).IsEqualTo(visibility);
         await Assert.That(result.Value.Group).IsEqualTo(group);
+    }
+
+    [Test]
+    public async Task CustomFooter_MatchesOrdinallyWithoutChangingMergeTreatment()
+    {
+        var policy = PolicyTestFixtures.CreateStandardPolicy() with { RequiredBreakingSignals = new(true, "Migration-Note") };
+        var evaluator = new CommitPolicyEvaluator(policy, PolicyTestFixtures.CreateCliScopeRegistry());
+        var breaking = evaluator.EvaluateMessage("fix(cli)!: settings\n\nMigration-Note: update keys");
+        var wrongCase = evaluator.EvaluateMessage("fix(cli)!: settings\n\nmigration-note: update keys");
+        var merge = evaluator.EvaluateMessage("Merge branch 'settings'\n\nMigration-Note: one\nMigration-Note: two");
+        await Assert.That(breaking.Value!.Visibility).IsEqualTo(CommitVisibility.Breaking);
+        await Assert.That(wrongCase.DiagnosticCode).IsEqualTo("commit_breaking_mismatch");
+        await Assert.That(merge.Value!.Visibility).IsEqualTo(CommitVisibility.MergeSkipped);
     }
 
     [Test]
