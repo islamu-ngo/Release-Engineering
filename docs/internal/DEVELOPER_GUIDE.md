@@ -1,6 +1,6 @@
 # Developer Guide
 
-A 5-minute mental model for contributing to **`islamu-ngo/Release-Engineering`**.
+Local development and qualification boundaries for **`islamu-ngo/Release-Engineering`**.
 
 ---
 
@@ -49,10 +49,11 @@ Never run `.NET` builds or test suites in parallel. Always build one project at 
 # Build CLI and test project serially in Release mode (TreatWarningsAsErrors=true)
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
+dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 
-# Provision SHA-256-verified pinned OSS tools (git-cliff 2.14.2, oasdiff 1.44.0) for real-binary parity tests
-dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
-dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff
+# Provision all four pinned tools for the unfiltered suite
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff,nfpm,syft
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff,nfpm,syft
 
 # Run full TUnit test suite (or filter a single test class)
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
@@ -69,10 +70,13 @@ Omit `--tools` on both commands to provision and verify the full four-tool relea
 
 ### Dual Packaging Verification (NuGet Tool + Trimmed Single-File Binary)
 
+`consumer-smoke` checks the full version including the producer revision. It verifies the local feed copy before restore, then compares restored packages and extracted tool files before launch. For transferred packages supply the independently approved identity via `ISLAMU_TOOL_APPROVAL` as described in [consumer conformance](TESTING.md#consumer-conformance). A matching adjacent checksum is insufficient. Neither local restore nor this smoke supplies hosted trust. See [source and standalone bootstrap](ARCHITECTURE.md#composite-actions-actions).
+
+Native CI rebuilds on the matching runner. To qualify Linux-produced archives, check the exact transferred archive, single member, mode where applicable and executable digest independently, then exercise that member without privileges on each matching host. A rebuild from the same commit is not a substitute.
+
 ```bash
 # Pack NuGet .NET tool (ISLAMU.Release.*.nupkg)
 dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$TMPDIR/nupkg"
-dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 # Supply exactly one candidate from a fresh output directory.
 dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$TMPDIR"/nupkg/ISLAMU.Release.*.nupkg
 
@@ -83,9 +87,11 @@ dotnet publish src/Release.Cli/Release.Cli.csproj --configuration Release -r lin
 
 ### Workflow & Action Linting
 
+Run on Linux x64 after the three builds above. The Action fixtures publish the trimmed CLI once, build a synthetic self-release in isolation and use the read-only registry verifier. Do not run these suites concurrently with other .NET work.
+
 ```bash
-for gate in eng/ci/validate-*.sh; do "$gate" || exit 1; done
-for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done
+dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll validate .
+dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter '/*/Release.Cli.Tests.Actions/*/*'
 actionlint
 zizmor --offline --pedantic .github/workflows actions
 ```

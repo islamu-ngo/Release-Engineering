@@ -1,0 +1,2 @@
+body { max-width: 42rem; margin: 4rem auto; font: 1.2rem system-ui; }
+footer { color: #295951; overflow-wrap: anywhere; }

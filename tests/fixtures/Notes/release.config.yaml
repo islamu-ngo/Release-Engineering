@@ -1,0 +1,22 @@
+schemaVersion: 1
+repository:
+  slug: islamu-ngo/Notes
+  displayName: Notes
+  defaultBranch: main
+  publicationBase: https://github.com/islamu-ngo/Notes/blob/
+trust:
+  allowedSignersPath: eng/release/trust/allowed-signers
+  checksumNamespace: islamu.notes.release-checksums
+policy:
+  releasePolicyPath: eng/release/policy/release-policy.yaml
+  scopeRegistryPath: eng/release/policy/scope-registry.yaml
+  toolchainLockPath: eng/release/toolchain.lock.json
+deliverables:
+  images: []
+  packages: []
+contracts:
+  differs: []
+changelog:
+  publicPage: docs/public/changelog/README.md
+  manifestPath: docs/public/changelog/publication-manifest.v1.json
+  archiveRoot: docs/internal/releases

@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-commit "$1"
+cli=src/Release.Cli/bin/Release/net10.0/Release.Cli.dll
+[[ -f $cli ]] || { echo 'Build Release.Cli in Release configuration before committing.' >&2; exit 1; }
+exec dotnet "$cli" preflight-commit "$1"

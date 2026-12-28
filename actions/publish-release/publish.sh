@@ -132,7 +132,7 @@ if [[ $id == 0 ]]; then
         tee /dev/fd/3 < "$stage/$name" | request -X POST -T - \
             -H 'Transfer-Encoding:' -H "Content-Length: $size" -H 'Content-Type: application/octet-stream' \
             "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=${name//+/%2B}" |
-            jq -e --arg name "$name" '.name == $name and .state == "uploaded"' >/dev/null
+            jq -es --arg name "$name" 'length==1 and .[0].name == $name and .[0].state == "uploaded"' >/dev/null
         exec 3>&-
         wait "$hasher"
         [[ $(< "$work/sent") == "$sha  -" ]]

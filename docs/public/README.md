@@ -10,17 +10,17 @@ These guides serve two concrete purposes:
 
 | Guide | Who It Is For | What You Will Accomplish |
 |---|---|---|
-| **[End-to-End Release Lifecycle](release-lifecycle.md)** | ISLAMU maintainers, operators & auditors | Understand everyday commit/PR governance vs. signed tag-driven releases, the 6-job release chain, Event vs. Configurator differences, and Dependabot fleet upgrades. |
+| **[End-to-End Release Lifecycle](release-lifecycle.md)** | ISLAMU maintainers, operators & auditors | Distinguish everyday checks, caller release stages, post-publication review and per-repository upgrades. |
 | **[Verification & Trust](verification-and-trust.md)** | Self-hosters, security auditors & operators | Independently verify signed Git tags, keyless Cosign signatures, GitHub SLSA attestations, Syft/Buildx SBOMs, and air-gapped `SHA256SUMS.sig` countersignatures across ISLAMU releases. |
-| **[Getting Started](getting-started.md)** | ISLAMU repository maintainers | Onboard an `islamu-ngo/*` repository onto `ISLAMU.Release` (`islamu-release`) and the SHA-pinned Composite Actions in under an hour. |
+| **[Getting Started](getting-started.md)** | ISLAMU repository maintainers | Configure a local tool, approved hosted CLI and SHA-pinned Actions. |
 | **[Configuration Reference](configuration-reference.md)** | ISLAMU repository maintainers | Write and validate `eng/release/release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and optional Linux `nfpm.yaml` descriptors. |
 | **[Actions & Reusable Workflows](actions-and-workflows.md)** | ISLAMU CI authors & operators | Configure `preflight-tag`, `prepare-and-seal`, `sign-and-attest`, `publish-release`, `append-contributors`, `_container-build.yml`, and `_workflow-security.yml`. |
-| **[Changelog](changelog/README.md)** | Maintainers & auditors | Review chronological release entries once `v0.1.0` and subsequent versions are published. |
+| **[Changelog](changelog/README.md)** | Maintainers & auditors | Review entries after the countersigned archive and verified ledger merge. |
 
 ## Core Promises for Adopters
 
-1. **Zero copy-pasted release code:** Consumer repositories declare *what* they release in `eng/release/release.config.yaml` and keep their own build steps; all governance, sealing, signing, and publishing live in versioned, SHA-pinned releases of `islamu-ngo/Release-Engineering`.
-2. **Offline-first verification:** Neither preparing a release locally nor verifying a downloaded release requires proprietary SaaS services or vendor lock-in.
+1. **Shared tooling:** Consumers declare deliverables in `eng/release/release.config.yaml` and own the build, workflow, permissions and approvals.
+2. **Offline-first verification:** Prepare locally after provisioning tools. Verify the signed tag offline, then check CI evidence online after publication. Offline asset authorization requires the later countersigned archive.
 3. **Exact per-repository cryptographic identity:** Every consumer repository retains its own Sigstore Fulcio certificate identity and its own hierarchical OpenSSH signing namespace (`islamu.<repo>.release-checksums`).
 4. **Zero static signing secrets:** Human signing happens offline on the maintainer's workstation or hardware FIDO2 key; CI signing uses ephemeral GitHub Actions OIDC credentials.
 

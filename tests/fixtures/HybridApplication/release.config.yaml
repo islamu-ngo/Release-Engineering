@@ -1,0 +1,27 @@
+schemaVersion: 1
+repository:
+  slug: islamu-ngo/HybridApplication
+  displayName: HybridApplication
+  defaultBranch: main
+  publicationBase: https://github.com/islamu-ngo/HybridApplication/blob/
+trust:
+  allowedSignersPath: eng/release/trust/allowed-signers
+  checksumNamespace: islamu.hybridapplication.release-checksums
+policy:
+  releasePolicyPath: eng/release/policy/release-policy.yaml
+  scopeRegistryPath: eng/release/policy/scope-registry.yaml
+  toolchainLockPath: eng/release/toolchain.lock.json
+deliverables:
+  images: [browser]
+  packages:
+    - { id: browser-wasm, surface: browser, rid: wasm, format: tar.gz, sbom: cyclonedx-json, filePattern: hybrid-browser-*.tar.gz }
+    - { id: cli-linux-x64, surface: cli, rid: linux-x64, format: tar.gz, sbom: cyclonedx-json, filePattern: hybrid-cli-*.tar.gz }
+    - { id: desktop-linux-deb, surface: desktop, rid: linux-x64, format: deb, sbom: cyclonedx-json, filePattern: hybrid-desktop-*.deb }
+contracts:
+  differs:
+    - { kind: json-schemas, root: schemas }
+    - { kind: definition-store, root: store }
+changelog:
+  publicPage: docs/public/changelog/README.md
+  manifestPath: docs/public/changelog/publication-manifest.v1.json
+  archiveRoot: docs/internal/releases

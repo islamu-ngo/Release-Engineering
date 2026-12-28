@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Hybrid delay</title>
+<link rel="stylesheet" href="node_modules/hybrid-theme/theme.css">
+<h1>Hybrid delay</h1>
+<p>One second equals 1,000 milliseconds.</p>
+<footer>{identity}</footer>
+</html>

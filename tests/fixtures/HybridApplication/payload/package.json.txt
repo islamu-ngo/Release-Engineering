@@ -1,0 +1,1 @@
+{"name":"hybrid-theme","version":"{version}","style":"theme.css","private":true}

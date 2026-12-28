@@ -4,7 +4,7 @@ This guide walks ISLAMU repository maintainers through onboarding an **`islamu-n
 
 > **Scope Note:** ISLAMU Release Engineering is open-source (MIT) for full public auditability and trust, and is maintained strictly as internal tooling for ISLAMU repositories. Outside teams are welcome to fork and adapt it under MIT, without upstream support guarantees.
 
-> **Pre-Release Note:** Examples below use `<40-char-sha>` and `0.1.0` as target coordinates. Replace them with the actual published release version and 40-character commit SHA once `v0.1.0` of `islamu-ngo/Release-Engineering` is tagged.
+> **Pre-release:** `<40-char-sha>` and `0.1.0` are examples. A tag does not establish package availability or approval. Use a local folder only for candidate packages.
 
 ## Prerequisites
 
@@ -16,9 +16,9 @@ Standalone builds target `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64`.
 
 ## Step 1: Install `ISLAMU.Release` (`islamu-release`)
 
-### Option A: `.NET` Repositories (NuGet.org Local Tool Manifest)
+### Option A: Local .NET tool manifest
 
-Create or update `.config/dotnet-tools.json` so every developer and CI runner restores the exact pinned tool version anonymously from `nuget.org` (no PAT required):
+Pin the developer tool version in `.config/dotnet-tools.json`. This is not how hosted preflight or preparation starts:
 
 ```json
 {
@@ -35,14 +35,14 @@ Create or update `.config/dotnet-tools.json` so every developer and CI runner re
 }
 ```
 
-Restore locally:
+Only after the approved version is available from your configured source, restore locally:
 
 ```bash
 dotnet tool restore
 dotnet tool run islamu-release -- --version
 ```
 
-For an unpublished candidate, run the following from the Release Engineering checkout instead of adding a feed to your normal restore. Use the exact package path. The build host copies the SDK pin, uses an isolated CLI home and local-only feed, compares the restored package SHA-256 with the candidate and checks the invoked version.
+For an unpublished transfer, obtain the approved identity separately from the package and its adjacent checksum. Supply `ISLAMU_TOOL_APPROVAL` in the form `ISLAMU.Release:<version>:<40-character-revision>:<length-in-bytes>:<lowercase-sha256>` to the last command below. Run from a trusted Release Engineering checkout. The build host verifies that identity before restore, uses only a temporary folder feed, checks restored packages and executable files before launch, then compares the full version including the producer revision. Without the approval variable this is only a smoke test of a local build at HEAD.
 
 ```bash
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
@@ -57,11 +57,13 @@ External commands have independent stdout and stderr limits (8 MiB each by defau
 
 ### Option B: Non-`.NET` ISLAMU Repositories (Docs, Static Sites, or Future Non-`.NET` Tools)
 
-The release workflow packages self-contained binaries for Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`). [Verify the archive](verification-and-trust.md) before extracting it. For Linux CI, pin the extracted executable's SHA-256 independently and pass `cli-mode: standalone`, `cli-path` and `cli-sha256` to preflight and preparation. The actions never fall back to an arbitrary executable on `PATH`.
+The release workflow packages all four targets on Linux. Native CI builds and runs its own executable on each matching host. To qualify a transferred archive, verify its digest, single member, mode where applicable and executable digest against independent expectations before running that member unprivileged on its target. For Linux CI use the intact archive and [approved pins](actions-and-workflows.md#1-composite-actions-actions).
+
+The producer's optional CI transfer drill uses rehearsal packages and a synthetic witness, not a signed release. Never use a rehearsal artifact as a download source or transfer its result to a later build with different bytes.
 
 ## Step 2: Wire the Local Commit-Message Hook
 
-Create `.githooks/commit-msg` (mode `0755`):
+First check `git config --show-origin --get core.hooksPath` and the existing `commit-msg` in the active hooks directory (normally `.git/hooks`). **Do not overwrite or bypass user hooks.** If hooks are already managed, have their owner add the preflight call to the existing chain and preserve its failures. Otherwise create `.githooks/commit-msg` (mode `0755`):
 
 ```sh
 #!/usr/bin/env sh
@@ -69,7 +71,7 @@ set -eu
 exec dotnet tool run islamu-release -- preflight-commit "$1"
 ```
 
-Activate it locally:
+Only when no existing hook setup would be displaced, activate it locally:
 
 ```bash
 git config core.hooksPath .githooks
@@ -79,7 +81,7 @@ This validates every local commit message offline against your repository's `sco
 
 ## Step 3: Declare Your Repository Release Configuration
 
-Create four small files under `eng/release/`:
+Set up the following under `eng/release/`:
 
 1. **`eng/release/release.config.yaml`** — declares your repo's OpenSSH namespace, artifact catalog (containers, binary packages, or NuGet packages), enabled contract differs, and changelog target path.
 2. **`eng/release/policy/release-policy.yaml`** — defines commit types, breaking signals, omission trailers and embargo markers.
@@ -96,7 +98,7 @@ See the [Configuration Reference](configuration-reference.md) for complete examp
 
 ## Step 4: Add a Thin `.github/workflows/release.yml`
 
-Use the [complete release workflow](../../.github/workflows/release.yml) as the job graph. Replace `$/actions/...` references with `islamu-ngo/Release-Engineering/actions/...@<40-char-sha>` and a version comment. Use your own build steps and omit NuGet publication if not applicable. The following **preflight job** illustrates the consumer interface. Install the matching SDK before restoring a local tool.
+The [self-release workflow](../../.github/workflows/release.yml) illustrates job boundaries. Its five-subject checks, registry receipt and NuGet jobs are specific to this tool. Supply your own build, subject expectations and publication gates. Pin external Actions to full commit SHAs with version comments. For both preflight and preparation, replace self-only `source` with the default `standalone` inputs below. Have the steward set `RELEASE_ENGINEERING_SHA` to that same pin, `RELEASE_CLI_URL` to the approved HTTPS archive and both digest variables from the reviewed producer evidence. Repeat the download in each clean job, outside the payload directory.
 
 ```yaml
 name: Release
@@ -126,13 +128,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
+      - name: Fetch the approved Linux CLI archive
+        env:
+          CLI_URL: ${{ vars.RELEASE_CLI_URL }}
+        run: curl --fail --silent --show-error --location --proto '=https' --max-time 120 --output "$RUNNER_TEMP/cli.tar.gz" -- "$CLI_URL"
       - id: tag
         uses: islamu-ngo/Release-Engineering/actions/preflight-tag@<40-char-sha> # v0.1.0
         with:
           token: ${{ github.token }}
+          cli-revision: ${{ vars.RELEASE_ENGINEERING_SHA }}
+          cli-archive: ${{ runner.temp }}/cli.tar.gz
+          cli-archive-sha256: ${{ vars.RELEASE_CLI_ARCHIVE_SHA256 }}
+          cli-sha256: ${{ vars.RELEASE_CLI_SHA256 }}
 ```
 
 Commit `release.yaml` and `summary.md` under `eng/release/inputs/<version>/` before tagging. The Action and CLI use this directory by default. Keep the post-release archive separate. Transfer outputs between jobs using immutable artifact IDs with digest checking. Pass `fromJSON(needs.prepare-and-seal.outputs.subjects)` to the signing matrix and require the entire matrix before publishing. See [the action contracts](actions-and-workflows.md) for registry credentials and permissions.
@@ -141,13 +148,11 @@ For a change needing additional guidance, run `islamu-release create-change --ve
 
 > **Why Composite Actions instead of one giant reusable workflow?** Because Composite Actions run inside your repository's own job, Sigstore Fulcio binds the OIDC signing certificate directly to `https://github.com/islamu-ngo/<YOUR-REPO>/.github/workflows/release.yml@refs/tags/v<version>` instead of a generic shared URL.
 
-## Step 5: Enable Dependabot for Zero-Friction Upgrades
+## Step 5: Review each upgrade
 
-Add `github-actions` and `nuget` ecosystems to `.github/dependabot.yml` (grouping updates weekly). Whenever `islamu-ngo/Release-Engineering` cuts a new release:
-
-1. Dependabot opens a small PR updating `.config/dotnet-tools.json` and the 40-character commit SHAs in `.github/workflows/release.yml`.
-2. CI validates the bump PR via `_workflow-security.yml` and your test suite.
-3. You review and merge — staying cryptographically pinned with zero manual copy-pasting and zero silent upstream drift.
+1. Treat Dependabot or manual changes as proposals. Review the local tool version, Action SHA, matching CLI producer revision, archive URL, archive SHA-256, executable SHA-256 and any tool lock changes together.
+2. Have the steward verify the producer evidence and approve protected settings separately. A PR cannot authorize those settings. Rehearse both clean job launches and the caller's build and verification before switching.
+3. Keep the prior reviewed combination for rollback of unpublished changes. Record attended time, files, settings and failed launches for first setup and upgrade separately.
 
 ## Next Steps
 

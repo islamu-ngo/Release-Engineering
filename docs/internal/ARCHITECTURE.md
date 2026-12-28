@@ -1,10 +1,10 @@
 # Platform Architecture
 
-**ISLAMU Release Engineering** is an **open-source (MIT), three-layer internal release platform for ISLAMU (`islamu-ngo/*`)** that eliminates cross-repository release tooling duplication across ISLAMU projects while preserving strict cryptographic isolation and full public transparency for adopters verifying ISLAMU releases.
+**ISLAMU Release Engineering** is an **open-source (MIT), three-layer internal release platform for ISLAMU (`islamu-ngo/*`)**. It separates shared release decisions from caller-owned builds, permissions and approvals.
 
 > **Scope Invariant:** Every module, differ, Action, and artifact format exists solely to serve `islamu-ngo/*` repositories. We do not design for external organizations, non-GitHub CI providers, or speculative capabilities outside ISLAMU's roadmap.
 >
-> **Operational Chain Overview:** For the end-to-end consumer repository lifecycle (everyday PR/push governance vs. signed-tag release automation, the 6-job pipeline, per-repository differences, and Dependabot fleet rollout), see [`docs/public/release-lifecycle.md`](../public/release-lifecycle.md).
+> **Operational Chain Overview:** See the [caller lifecycle](../public/release-lifecycle.md) for everyday checks, signed release stages and per-repository upgrades.
 
 ---
 
@@ -16,7 +16,7 @@
 |  - .config/dotnet-tools.json  (pins ISLAMU.Release version)                 |
 |  - .githooks/commit-msg       (local preflight hook)                        |
 |  - eng/release/release.config.yaml + policy/*.yaml + trust/allowed-signers  |
-|  - .github/workflows/release.yml (~120-180 lines; owns ONLY product build)  |
+|  - .github/workflows/release.yml (build, approvals and caller signing)       |
 +------------------------------------+----------------------------------------+
                                      | SHA-pinned calls & tool invocation
                                      v
@@ -86,7 +86,7 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
    - Tree listings carry regular-file blob IDs. Identical immutable IDs skip duplicate migration and curation reads. For an unchanged JSON schema, validate the content once; identity alone does not establish supported semantics. Never reuse reads across archive or publication verification.
    - `ContractDiffRequest.Targets` carries a per-run selection. For EF, `MigrationSelection` lists only the outermost required directories per endpoint, checks each nested selector against segment boundaries, then supplies the same ordered before/after paths to coverage and comparison. A selector with no matching source on either side fails, even when a sibling matched. The 64-source fixture allows four Git calls for discovery and comparison, plus two separate endpoint checks.
    - `GitHistoryCapture` accepts NUL-terminated commit records as process output arrives. Invalid identifiers, encoding, incomplete records, exceeded budgets and a nonzero Git exit all discard the range. The process runner retains the output ceiling even when delivering chunks to a consumer.
-   - Commands supply the comparison origin explicitly. `ContractDiffDocument` reports the resolved endpoint OIDs and per-family coverage. `prepare` passes that evidence unchanged to the rendering context. Only an evaluated family with no findings earns an unchanged statement.
+   - Commands supply the comparison origin explicitly. `ContractDiffDocument` reports endpoint OIDs and per-family coverage. `disabled` means unconfigured. `no-baseline` requires an enabled family and absent base in direct initial comparison. An initial `prepare` has a base. For `compared`, distinguish no findings from changes by family, not `targetCount`. Unsupported semantics and execution failures stop comparison, not additional successful states. `prepare` passes successful evidence unchanged to rendering.
    - Config-driven `ContractDiffPipeline` supporting initial-release baselines (`baselineStatus: initial-release` vs `tag-anchored`).
    - `ContractDiffPipeline` validates each endpoint as a Git commit before dispatch. It resolves literal file targets against the union of the selected revisions, including adds and removals. Each root must yield eligible entries; an empty selection fails instead of producing an unchanged claim.
    - `OasDiffContractDiffer` invokes SHA-256-verified `oasdiff changelog BASE HEAD --format json`. Version 1.44.0 returns `0` for identical inputs, additions and breaking removals. Parse severity from findings, not process status. Exit `102` identifies a parse failure; every nonzero exit fails closed.
@@ -95,6 +95,7 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
 6. **`Release.Infrastructure/FileSystem/`**:
    - `StagedDirectory` owns a private sibling of an absent destination. Both preparation and sealing close their output streams before a single directory move. There is no copy fallback. Cancellation before promotion discards only scratch; after promotion the winner belongs to the caller. This is atomic visibility, not power-loss durability.
    - `CapturedMetadata` binds catalog validation to the bytes staged. For consumption, `VerifiedBundle` binds the manifest to one captured checksum list; historical verification uses the archived inventory rather than the current package declarations.
+   - During sealing, `CycloneDxSubject` checks the captured predicate's `metadata.component` file identity and SHA-256 against its owner before any promotion. Filename pairing or a hash of the predicate alone cannot detect an exchange made before catalog creation. Runtime component coverage is a separate, payload-specific qualification check.
    - `ReleaseImageManifestValidator` (`release-images.v1.json` for 0/1/N configured container images with immutable `@sha256:` digests across registries).
    - `ReleasePackageManifestBuilder` (`release-packages.v1.json` streaming hashes for binary archives, `nFPM` Linux packages, WASM bundles, `.nupkg`, and paired `Syft` CycloneDX SBOMs).
      `ArtifactInventory` validates generated and imported entries against the same declarations, including format, media type, pattern, bounds and exact SBOM ownership. Rendering uses the validated ID order; sealing takes the same claims and checks bytes, never replacing an existing owner. Ownership ignores case; checksum lines use the original names in ordinal order.
@@ -105,29 +106,33 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
    - `GitRepositoryValidator`, `GitTagSignatureVerifier` (`verify-release-tag`: annotated tag object check + `git verify-tag --raw` OpenSSH signature verification against `allowed-signers`), `SshBlobSignatureVerifier` (`verify-checksums`: offline `SHA256SUMS` byte checks + `ssh-keygen -Y verify` strictly bound to `trust.checksumNamespace`), and `PublicChangelogSynchronizer` (`sync-public-changelog [--check]`).
 8. **CLI binding, composition, commands and presentation**:
    - `SealRelease`, `VerifyRelease` and `SyncLedger` are application operations. Handlers supply parsed options to them, never instantiate an adapter. `SyncLedger` asks `ILedgerWriter` to resolve the destination pair and both archive roots before discovery. It requires a signature for every historical bundle and projects the checksum digest returned by `VerifyRelease` without reopening the evidence. The same layout carries the original page and manifest into the writer. Each replacement checks for drift; the two files are not a transaction. Only the standalone verification command accepts optional signatures.
+   - `Release.Build ledger-update` compares the candidate with a separately reviewed prior inventory, including detached evidence, to detect removal of an entire version.
+   - The public rendering context supplies a sanitized header, not the original commit body. `RenderingMapper` carries migration prose in `commit.extra.breakingDescription` so git-cliff does not reconstruct the instruction from the header. Check both the JSON projection and the rendered operator and developer sections.
    - Pure-DI `CliApplication` built on `System.CommandLine 2.0.0` GA wiring all 12 subcommands (`preflight-commit`, `preflight-range`, `create-change`, `ensure-tools`, `verify-tools`, `verify-release-tag`, `diff-contracts`, `build-package-manifest`, `prepare`, `seal-artifacts`, `verify-checksums`, `sync-public-changelog`) with deterministic exit codes (`0`, `1`, `2`, `64`).
    - `CommandContextLoader` distinguishes an absent standalone configuration from an invalid input. A successful lock result without an override selects embedded pins; a failed result stops all four lock consumers. `ToolSelection` owns the four-tool default and rejects empty lists. Both tool commands buffer successful results until all requested tools pass.
 
 ### Dual Distribution Strategy
 
-Every release of `islamu-ngo/Release-Engineering` distributes `ISLAMU.Release` in two complementary forms:
+The self-release build produces two candidate formats. Neither implies publication or downstream qualification:
 
-- **NuGet.org `.NET` Tool (`ISLAMU.Release`, command `islamu-release`):** Published via **NuGet Trusted Publishing (OIDC)** using `NuGet/login` (zero stored NuGet API keys). Chosen over GitHub Packages because NuGet.org allows **anonymous `dotnet tool restore`** for every developer and CI runner without requiring a personal access token.
-- **Trimmed Self-Contained Single-File Binaries on GitHub Releases:** Built for `linux-x64`, `linux-arm64`, `osx-arm64`, and `win-x64` (`PublishSingleFile=true`, `PublishTrimmed=true`, `JsonSerializerIsReflectionEnabledByDefault=false`), sealed in `SHA256SUMS`, signed with Cosign, and attested via `actions/attest` so any future non-`.NET` ISLAMU repository can execute `islamu-release` with zero `.NET` SDK installed.
+- **Local .NET tool:** `ISLAMU.Release` (`islamu-release`) is qualified from an isolated folder. The workflow's direct NuGet push uses `NuGet/login` and is a separate, unqualified external operation.
+- **Standalone:** `CliPackages.CreateAsync` cross-publishes trimmed single-file `linux-x64`, `linux-arm64`, `osx-arm64` and `win-x64` archives on Linux. `RuntimeClosure.RunNativeAsync` publishes again on each native host. It does not execute the transferred member.
 
 ---
 
 ## 3. Layer 2: Composite Actions & Reusable Workflows
 
 ### Composite Actions (`actions/*`)
+Preflight and preparation call `actions/lib/cli.sh`. Self `source` requires the same Action repository, pristine checkout and approved HEAD matching the workflow SHA, then locked restore. Downstream `standalone` requires independent approval of the Action SHA and equal producer revision, HTTPS origin, archive SHA-256 and executable SHA-256. The caller downloads the archive. The adapter verifies its single executable member and checks the `--version` revision suffix. Neither mode restores a caller tool manifest.
+
 1. `actions/preflight-tag` — Tag object & SSH signature check + non-clobber existing-release guard.
-2. `actions/prepare-and-seal` — Restores `islamu-release`, runs enabled differs, renders 3-persona notes via `git-cliff --no-exec`, runs `Syft` SBOMs for binary artifacts, and emits sealed manifests + `SHA256SUMS`.
+2. `actions/prepare-and-seal` provisions `git-cliff` and `oasdiff`, adds nFPM for requested formats and Syft for `sbom-files`, then builds `release-packages.v1.json` even for image-only stages (`packages: []`). It runs configured comparisons and `git-cliff --no-exec`, seals and verifies the result. The package catalog is not optional in this Action's output.
 3. `actions/sign-and-attest` — Executes `cosign sign-blob` / `cosign verify-blob`, optional OCI digest `cosign sign`, and `actions/attest` SLSA provenance directly inside the caller's job.
-4. `actions/publish-release` — Draft create/resume, `.tag_name`/`.prerelease`/asset-identity verification, round-trip byte check against `SHA256SUMS`, atomic publish, and Step Summary generation.
+4. `actions/publish-release` uploads only to a new draft. It verifies the complete asset inventory, downloaded bytes, body and remote tag before requesting promotion. A matching existing draft receives no uploads. This is not a transaction across resources.
 5. `actions/append-contributors` — Model 2 email-free mutable contributor credit updater.
 
 ### Reusable Workflows (`.github/workflows/*`)
-1. `_container-build.yml` — Multi-arch Buildx build, digest-only publishing to GHCR (default) + optional variable-driven secondary mirror (`CONTAINER_REGISTRY` / `CONTAINER_REGISTRY_USER` / `CONTAINER_REGISTRY_PASSWORD`), Buildx SBOM, and `Trivy` CVE scan gate (`contents: read` + `packages: write` only; never holds OIDC signing permissions per `ADR-003`).
+1. `_container-build.yml` pushes a Buildx index with SBOM and minimal provenance by digest only to GHCR and any configured mirror. Trivy then scans the remote GHCR digest for `linux/amd64` and `linux/arm64`, not the mirror. Both must pass before outputs. See [scan failure handling](SECURITY_MODEL.md#4-workflow-hardening-checklist). The build has `contents: read` and `packages: write`, not signing rights.
 2. `_workflow-security.yml` — SHA-256-verified `actionlint`, SHA-pinned `zizmor`, 40-char Action SHA-pin audit across `.github/workflows/**` and `actions/**`, and Dockerfile `@sha256:` base-image audit.
 
 ---
@@ -135,6 +140,6 @@ Every release of `islamu-ngo/Release-Engineering` distributes `ISLAMU.Release` i
 ## 4. Delivery Roadmap (Waves 1–4)
 
 1. **Wave 1 (`PR-CLI-CORE` — Active):** Implemented `Release.slnx`, `src/Release.Cli/`, `tests/Release.Cli.Tests/` (`TUnit` + `Verify.TUnit` snapshots + IL boundary gates + Worst Break adversarial & real-binary parity tests), unified 4-tool `toolchain.lock.json` v2, self-dogfooding `eng/release/`, and self-CI (`.github/workflows/ci.yml`).
-2. **Wave 2 (`PR-ACTIONS-AND-RELEASE` — implemented):** Five Composite Actions, two reusable workflows, Bash supply-chain validators and `.github/workflows/release.yml`. Hosted settings, signed `v0.1.0` and live verification remain operator steps in the [runbook](RELEASE_RUNBOOK.md).
-3. **Wave 3 (`ISLAMU Configurator` Migration):** Delete Configurator's ~28.8k LOC legacy pre-PR1 release theater, retire stale `CHG-*.yaml` backlog, adopt `ISLAMU.Release`, `MinVer`, `nFPM`, `Syft`, and a thin ~160-line `release.yml`.
+2. **Wave 2 (automation candidate):** Five Composite Actions, two reusable workflows, `Release.Build validate` and `.github/workflows/release.yml`. Hosted qualification, recovery and release approval remain separate. See the [runbook](RELEASE_RUNBOOK.md).
+3. **Wave 3 (proposed Configurator migration):** Agree on the product matrix and compare the existing release process with the shared CLI and Actions before retiring any responsibilities.
 4. **Wave 4 (`ISLAMU Event` Cutover & Org Rollout):** Migrate `ISLAMU Event` from its in-repo `eng/release/ISLAMU.ReleaseEngineering` to `.config/dotnet-tools.json` + SHA-pinned Actions, then onboard remaining ISLAMU repos (`SecretKit`, `Control-Plane`, `PaaSKit`, etc.).

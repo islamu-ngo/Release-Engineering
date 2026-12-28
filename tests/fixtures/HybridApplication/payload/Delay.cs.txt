@@ -1,0 +1,7 @@
+using System.Globalization;
+
+public static class Delay
+{
+    public static int Milliseconds(string seconds) =>
+        checked((int)(decimal.Parse(seconds, CultureInfo.InvariantCulture) * 1000));
+}

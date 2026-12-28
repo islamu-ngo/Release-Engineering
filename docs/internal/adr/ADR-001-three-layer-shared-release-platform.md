@@ -29,5 +29,5 @@ Establish **`islamu-ngo/Release-Engineering`** (MIT-licensed, strictly scoped as
 
 ## Consequences
 
-- **Positive:** Onboarding new `islamu-ngo/*` repositories drops from weeks of porting to under an hour; every security hardening fix rolls out across ISLAMU via reviewed Dependabot SHA-pin PRs; zero silent `@main` drift; strict ISLAMU-internal scope prevents unbounded feature bloat while MIT openness maximizes adopter trust.
+- **Positive:** A shared engine removes the need to port policy into each repository. Onboarding cost is unmeasured. SHA pins require each consumer to review upgrades and renew the corresponding protected approvals; a dependency PR alone cannot roll out a fix.
 - **Trade-off:** `Release-Engineering` sits in the shared supply chain and therefore carries strict CODEOWNERS, `actionlint`/`zizmor`, real-binary parity, and adversarial test requirements.

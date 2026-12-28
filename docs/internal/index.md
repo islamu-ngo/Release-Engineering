@@ -17,7 +17,7 @@ Master sitemap of all internal technical specifications for **`islamu-ngo/Releas
 
 | Document | Scope & Purpose |
 |---|---|
-| [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) | 5-minute mental model, repository layout, local constrained build/test loop, and self-dogfooding. |
+| [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) | Repository layout, local constrained build/test loop and qualification boundaries. |
 | [`TESTING.md`](TESTING.md) | TUnit conventions, 3-ring verification model, adversarial invariant-breaker tests, real-binary parity, and `actionlint`/`zizmor` auditing. |
 | [`GOVERNANCE.md`](GOVERNANCE.md) | Coding conventions, PR sizing, branching (`main`), conventional commits, and change review rules. |
 | [`DOCUMENTATION_ARCHITECTURE.md`](DOCUMENTATION_ARCHITECTURE.md) | Dual-track documentation rules and Public ↔ Internal Twin Parity Matrix. |
@@ -28,7 +28,7 @@ Master sitemap of all internal technical specifications for **`islamu-ngo/Releas
 | Document | Scope & Purpose |
 |---|---|
 | [`RELEASE_POLICY.md`](RELEASE_POLICY.md) | SemVer policy, compatibility expectations, pre-1.0 posture, and multi-repo rollout cadence. |
-| [`RELEASE_RUNBOOK.md`](RELEASE_RUNBOOK.md) | Step-by-step operator runbook for tagging, NuGet Trusted Publishing, self-dogfooding, offline `SHA256SUMS.sig` signing, and consumer Dependabot rollout. |
+| [`RELEASE_RUNBOOK.md`](RELEASE_RUNBOOK.md) | Tagging, NuGet Trusted Publishing, recovery, offline `SHA256SUMS.sig` signing and consumer approval. |
 | [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) | Pre-tag and post-tag verification gate checklist for cutting a `Release-Engineering` release. |
 
 ## Root Anchors

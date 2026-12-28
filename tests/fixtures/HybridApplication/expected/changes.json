@@ -1,0 +1,4 @@
+[
+  {"family":"definition-store","severity":"info","kind":"store-entry-added","target":"defaults/local.json","summary":"Added definition store entry 'defaults/local.json'.","path":"store/defaults/local.json"},
+  {"family":"json-schemas","severity":"info","kind":"schema-type-widened","target":"schemas/settings.json#$.delay","summary":"Additional inputs are now valid.","path":"schemas/settings.json"}
+]

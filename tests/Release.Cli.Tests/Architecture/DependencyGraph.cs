@@ -107,6 +107,12 @@ internal static class DependencyGraph
             await RunAsync(root, "dotnet", "pack", "src/Release.Cli/Release.Cli.csproj", "--no-build",
                 "--configuration", "Release", "-m:1", "-nr:false", "--output", output.FullName);
             await using ZipArchive package = await ZipFile.OpenReadAsync(output.GetFiles("*.nupkg").Single().FullName);
+            // The no-build tool publish can use a different project version from the MinVer nuspec.
+            using var publish = JsonDocument.Parse(await File.ReadAllBytesAsync(
+                Path.Combine(root, "src/Release.Cli/bin/Release/net10.0/publish/Release.Cli.deps.json")));
+            string cli = publish.RootElement.GetProperty("libraries").EnumerateObject()
+                .Single(item => item.Name.StartsWith("Release.Cli/", StringComparison.Ordinal)).Name;
+            PackageCensus.Verify(package, cli["Release.Cli/".Length..]);
             string[] shipped = package.Entries.Where(entry => entry.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                 .Select(entry => Path.GetFileNameWithoutExtension(entry.Name)).Where(IsFirstParty).ToArray();
             RequireSame("packed assemblies", Subjects.Where(subject => subject.Shipped).Select(subject => subject.Name), shipped);

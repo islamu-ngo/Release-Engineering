@@ -14,8 +14,10 @@ Fast, authoritative index of hard invariants for **`islamu-ngo/Release-Engineeri
 ## 2. Cryptographic & Supply-Chain Invariants
 
 - **Per-Repo Fulcio OIDC Isolation (`ADR-003`):** Cosign keyless signing and `actions/attest` execute **only** inside Composite Actions in the caller repository's job — never inside a cross-repo reusable workflow.
+- **Evidence boundaries:** Verify issuer, exact caller workflow and tag, subject digest and predicate. Do not infer reproducibility, a SLSA level or inventory completeness. The offline tag authorizes source; post-publication countersigning authorizes checksums. Compare the verified archive with prior history before accepting the ledger.
+- **Policy parity:** Follow the [visibility examples](../public/configuration-reference.md#preview-visibility). Omission removes prose, not range IDs. Only a compared family with no findings earns “unchanged”. Disabled, missing baseline, unsupported and failed comparisons do not.
 - **Offline Human Trust Root:** Operator SSH private keys never enter Git repositories, `.env` files, or GitHub Secrets. Every consumer repository uses its own hierarchical namespace (`islamu.<repo>.release-checksums`) in `eng/release/trust/allowed-signers`.
-- **Zero Static Secrets:** CI uses ephemeral OIDC (`id-token: write`) for Sigstore Cosign, GitHub SLSA attestations, and NuGet Trusted Publishing (`NuGet/login`), plus built-in `GITHUB_TOKEN` for GHCR. Optional secondary container registry credentials live only in consumer GitHub Settings (`CONTAINER_REGISTRY`, `CONTAINER_REGISTRY_USER`, `CONTAINER_REGISTRY_PASSWORD`).
+- **No static signing secrets:** CI uses ephemeral OIDC (`id-token: write`) for Sigstore Cosign, GitHub SLSA attestations and NuGet Trusted Publishing (`NuGet/login`), plus built-in `GITHUB_TOKEN` for GHCR. Optional mirror settings (`CONTAINER_REGISTRY`, `CONTAINER_REGISTRY_USER`, `CONTAINER_REGISTRY_PASSWORD`) are separate. Never store long-lived API tokens.
 - **Cryptographic Pinning Everywhere:** Pin all third-party GitHub Actions and reusable workflows to full 40-character commit SHAs (`# vX.Y.Z`), all Dockerfile `FROM` lines to `@sha256:...`, and all downloaded external binaries (`git-cliff`, `oasdiff`, `nFPM`, `Syft`) to SHA-256 digests in `toolchain.lock.json`.
 - **Single-Read `TOCTOU`-Free Sealing:** Hash and stage files in one verified read pass; validate round-trip bytes before publishing a GitHub Release.
 - **Fail-Closed Publishing & Tagging:** Reject lightweight tags, tag-object mismatches, non-draft existing releases, draft `.tag_name`/`.prerelease`/asset-identity mismatches, and moved tags.
@@ -32,7 +34,7 @@ Fast, authoritative index of hard invariants for **`islamu-ngo/Release-Engineeri
 
 - **Strict `.NET 10` Compiler Baseline:** `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `AnalysisMode=Recommended`, `AllowUnsafeBlocks=false`, `RestorePackagesWithLockFile=true`. Never suppress warnings (`#pragma warning disable`, `[SuppressMessage]`, widened `NoWarn`) to force a green build.
 - **Single-Project Serial Verification:** Run `.NET` builds and `TUnit` test projects one at a time in `Release` mode under the constrained profile (`ISLAMU_EXECUTION_PROFILE=constrained`, `-m:1 -nr:false`).
-- **Tooling Languages:** C# (`.NET 10`) or POSIX Bash only — never ad-hoc Python or JavaScript/Node.js.
+- **Tooling Languages:** Prefer direct commands, then C# (`.NET 10`) for automation. Keep Bash minimal and only for a documented [runtime constraint](GOVERNANCE.md#shell-exceptions-actions-githubworkflows-githooks). Never use ad-hoc Python or JavaScript/Node.js.
 - **Adversarial Tests:** Security, verification, and sealing changes require negative invariant-breaker tests with independent literal expectations.
 - **MIT Clean-Room IP:** Permissive runtime dependencies only (MIT, Apache-2.0, BSD, ISC); preserve third-party asset notices in `THIRD-PARTY-NOTICES.md`.
 - **No `ABOUTME:` Headers & Dual-Track Docs:** Never generate `ABOUTME:` comments; update both `docs/public/` and `docs/internal/` when external contracts change.

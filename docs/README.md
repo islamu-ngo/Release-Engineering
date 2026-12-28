@@ -28,8 +28,8 @@ docs/
 Curated for downstream repository maintainers, release operators, and adopters verifying ISLAMU software. Plain Markdown, actionable examples, and zero internal C# implementation noise.
 
 - **[Public Documentation Overview](public/README.md)**: Guided map of all consumer and adopter guides.
-- **[End-to-End Release Lifecycle](public/release-lifecycle.md)**: How `islamu-ngo/*` repositories use `ISLAMU.Release` day-to-day vs. tag-driven releases, the 6-job release chain, repo topology comparison, and Dependabot fleet rollouts.
-- **[Getting Started](public/getting-started.md)**: Step-by-step onboarding for `islamu-ngo/*` repositories in under an hour.
+- **[End-to-End Release Lifecycle](public/release-lifecycle.md)**: Local preparation, tag-driven release jobs, repository shapes and reviewed upgrades.
+- **[Getting Started](public/getting-started.md)**: Configuration and verification steps for `islamu-ngo/*` repositories.
 - **[Configuration Reference](public/configuration-reference.md)**: Full specification of `eng/release/release.config.yaml`, `release-policy.yaml`, `scope-registry.yaml`, and `nfpm.yaml` with side-by-side Event and Configurator examples.
 - **[Actions & Reusable Workflows](public/actions-and-workflows.md)**: Complete contract for all five SHA-pinned Composite Actions, `_container-build.yml`, `_workflow-security.yml`, and variable-driven container registry mirroring.
 - **[Verification & Trust](public/verification-and-trust.md)**: Online Cosign/SLSA attestation verification and air-gapped offline OpenSSH `SHA256SUMS.sig` verification.

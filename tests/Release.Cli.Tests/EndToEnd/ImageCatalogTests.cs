@@ -117,7 +117,10 @@ public sealed class ImageCatalogTests
             }
             else
             {
-                await Assert.That(result.Value.StandardError.TrimEnd()).IsEqualTo("sign-and-attest: Expected a declared immutable image reference");
+                string[] errors = result.Value.StandardError.TrimEnd().Split('\n');
+                await Assert.That(errors.Length).IsEqualTo(2);
+                await Assert.That(errors[0]).EndsWith(": Invalid immutable image reference");
+                await Assert.That(errors[1]).IsEqualTo("sign-and-attest: Release identity, inventory or signing subject mismatch");
                 await Assert.That(receipt).IsEmpty();
             }
         }

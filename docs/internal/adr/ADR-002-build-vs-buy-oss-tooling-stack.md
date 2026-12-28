@@ -35,6 +35,7 @@ Use permissively licensed specialists for commodity mechanisms. Pin downloaded t
 
 ## Consequences
 
+- **Automation ownership:** Use the SDK for restore, pack, publish and tool installation. Keep the existing read-only verifier for closure, consumer smoke and original-attempt receipts. The Linux smoke shares its trimmed executable with the Action rehearsal. Keep repository policy adapters for Dockerfile digests, local Action paths and unsigned audit/build lanes: syntax linting and general-purpose audits alone did not reject all three cases. No additional build framework, distributed helper or CI provider is needed.
 - **Positive:** Maintainers can change release policy without maintaining the OpenAPI comparison algorithm, Linux package formats, IL decoder or SBOM generator. Compare the maintenance cost of each replacement, not line counts across unrelated repositories.
 - **Release identity:** Keep the [strict version and tag contract](../RELEASE_POLICY.md) distinct from package-manager ordering. Reconsider a library when it preserves case, numeric width and exact build identity without a second grammar or disproportionate distribution cost.
 - **Trade-off:** External binaries must be pinned and verified strictly via `toolchain.lock.json` SHA-256 hashes and tested with real-binary parity suites.

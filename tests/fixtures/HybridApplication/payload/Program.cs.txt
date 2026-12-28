@@ -1,0 +1,12 @@
+using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+if (args is not [var seconds])
+{
+    return 64;
+}
+
+var identity = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+Console.WriteLine($"{identity.InformationalVersion} {RuntimeInformation.RuntimeIdentifier}: {Delay.Milliseconds(seconds)} ms");
+return 0;

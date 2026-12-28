@@ -37,7 +37,7 @@ No community-visible product changes in this release.
 ### Breaking Operational Changes
 
 {% for commit in breaking_commits -%}
-- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message }} (`{% if commit.extra and commit.extra.displayId %}{{ commit.extra.displayId }}{% else %}{{ commit.id }}{% endif %}`){% if commit.breaking_description %} — {{ commit.breaking_description }}{% endif %}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message }} (`{% if commit.extra and commit.extra.displayId %}{{ commit.extra.displayId }}{% else %}{{ commit.id }}{% endif %}`){% if commit.extra and commit.extra.breakingDescription %} — {{ commit.extra.breakingDescription }}{% endif %}
 {% endfor %}
 {% endif -%}
 
@@ -109,7 +109,7 @@ No additional operator action items recorded for this release.
 ### Breaking API & Contract Changes
 
 {% for commit in breaking_commits -%}
-- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message }} (`{% if commit.extra and commit.extra.displayId %}{{ commit.extra.displayId }}{% else %}{{ commit.id }}{% endif %}`){% if commit.breaking_description %} — {{ commit.breaking_description }}{% endif %}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message }} (`{% if commit.extra and commit.extra.displayId %}{{ commit.extra.displayId }}{% else %}{{ commit.id }}{% endif %}`){% if commit.extra and commit.extra.breakingDescription %} — {{ commit.extra.breakingDescription }}{% endif %}
 {% endfor %}
 {% endif -%}
 

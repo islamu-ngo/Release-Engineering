@@ -1,0 +1,67 @@
+using System.IO.Compression;
+using Release.Cli.Tests.Actions;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+
+namespace Release.Cli.Tests.Conformance;
+
+internal static class ToolPayload
+{
+    public static async Task<PreflightBinary> PublishAsync(ActionWorkspace work, FixtureRepository repo)
+    {
+        string version = repo.Version;
+        string source = Path.Combine(repo.Output, "producer");
+        using ActionWorkspace producer = new();
+        await producer.RunAsync("git", ["clone", "--quiet", "--no-local", "--no-tags", "--no-checkout", work.Root, source]);
+        string revision = (await producer.RunAsync("git", ["rev-parse", "HEAD"])).StandardOut.Trim();
+        await producer.RunAsync("git", ["checkout", "--detach", revision], source);
+        await producer.RunAsync("git", ["-c", "user.name=Publisher", "-c", "user.email=producer@example.invalid",
+            "tag", "-a", $"v{version}", "-m", "Private build context"], source);
+        string tag = $"refs/tags/v{version}";
+        producer.Env["GITHUB_REF"] = tag;
+        producer.Env["TAG_OBJECT"] = (await producer.RunAsync("git", ["rev-parse", tag], source)).StandardOut.Trim();
+        producer.Env["RELEASE_VERSION"] = version;
+        producer.Env["STAGE"] = repo.Stage;
+        await producer.RunAsync("dotnet", [work.BuildHost, "package"], source);
+        await StandaloneInventory.VerifyAsync(repo.Stage, repo.Stage, version, revision);
+        if (version == FixtureRepository.Next)
+        {
+            await StandaloneInventory.VerifyTransitionAsync(repo.Stage, repo.Stage,
+                Path.Combine(work.Path, FixtureRepository.First, "stage"), revision);
+        }
+
+        string package = Path.Combine(repo.Stage, $"ISLAMU.Release.{version}.nupkg");
+        await ToolInstall.VerifyAsync(package, version, revision);
+        await Assert.That((await producer.RunAsync("git", ["status", "--porcelain"], source)).StandardOut).IsEmpty();
+        string archive = Path.Combine(repo.Stage, $"islamu-release-cli-{version}-linux-x64.tar.gz");
+        await producer.RunAsync("tar", ["-xzf", archive], repo.Output);
+        string executable = Path.Combine(repo.Output, "islamu-release");
+        await Assert.That((await producer.RunAsync(executable, ["--version"])).StandardOut.Trim()).IsEqualTo($"{version}+{revision}");
+        await producer.RunAsync("dotnet", [work.BuildHost, "binary-smoke", executable]);
+        return new(executable, archive, revision, PreflightBinary.Hash(executable), PreflightBinary.Hash(archive));
+    }
+
+    public static async Task CompactAsync(ActionWorkspace work, FixtureRepository repo)
+    {
+        Directory.CreateDirectory(repo.Stage);
+        string file = Path.Combine(repo.Output, "fixture.txt");
+        await File.WriteAllTextAsync(file, $"Transport fixture {repo.Version}\n");
+        List<string> predicates = [];
+        foreach (string rid in new[] { "linux-arm64", "linux-x64", "osx-arm64" })
+        {
+            string name = $"islamu-release-cli-{repo.Version}-{rid}.tar.gz";
+            await work.RunAsync("tar", ["-czf", Path.Combine(repo.Stage, name), "fixture.txt"], repo.Output);
+            predicates.Add(name);
+        }
+
+        string windows = $"islamu-release-cli-{repo.Version}-win-x64.zip";
+        predicates.Add(windows);
+        foreach (string name in new[] { windows, $"ISLAMU.Release.{repo.Version}.nupkg" })
+        {
+            await using var zip = await ZipFile.OpenAsync(Path.Combine(repo.Stage, name), ZipArchiveMode.Create);
+            await zip.CreateEntryFromFileAsync(file, "fixture.txt");
+        }
+
+        work.Env["SBOM_FILES"] = string.Join('\n', predicates);
+    }
+}

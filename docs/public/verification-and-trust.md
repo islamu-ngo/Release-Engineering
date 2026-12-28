@@ -1,11 +1,12 @@
 # Verification & Trust Guide
 
-Every release produced with **ISLAMU Release Engineering** uses a **split-trust security model** so adopters and operators can independently verify **two separate cryptographic proofs**:
+Check each claim separately. A verified tag is available before the build. The offline signature over the resulting files is not.
 
 | Proof | Signer | Mechanism | What It Proves |
 |---|---|---|---|
-| **Human Maintainer Authorization** | Enrolled Project Steward (offline Ed25519 or hardware FIDO2 SSH key) | Signed annotated Git tag (`git`) + post-release offline `SHA256SUMS.sig` (`islamu.<repo>.release-checksums`) | A human maintainer authorized this exact release commit and countersigned the exact sealed checksum manifest. |
-| **Reproducible CI Build Provenance** | GitHub Actions Runner (ephemeral OIDC, zero static secrets) | Sigstore Cosign keyless bundles (`*.sigstore.json`) + GitHub SLSA attestations (`actions/attest`) | GitHub's hosted runner built these exact files and container digests directly from `<repo>/.github/workflows/release.yml@refs/tags/v<version>`. |
+| Source authorization | Enrolled maintainer | SSH-signed annotated Git tag (`git`) | Authorization of the tagged commit, not later build outputs. |
+| CI evidence | Caller release job | Cosign signatures and GitHub attestations | The verified workflow identity signed the named checksum file or image, or attested the indicated predicate for a subject digest. This does not establish reproducibility, builder isolation or a SLSA level. |
+| Offline asset approval | Enrolled maintainer after publication and online checks | `SHA256SUMS.sig` (`islamu.<repo>.release-checksums`) | Approval of the exact checksum bytes. Verify all listed files separately. |
 
 Because the maintainer's private SSH key never touches GitHub Actions, even a compromised CI runner cannot forge a release tag or an offline `SHA256SUMS.sig` countersignature.
 
@@ -40,6 +41,7 @@ git -c gpg.format=ssh \
 Confirm that:
 1. The tag is an **annotated** tag (`git cat-file -t v0.1.0` returns `tag`).
 2. OpenSSH reports `Good "git" signature` from an enrolled principal in `allowed-signers`.
+3. The signed name, annotated object ID and target commit agree with the independently approved release. Use that commit when checking the release manifest.
 
 ---
 
@@ -67,16 +69,19 @@ sha256sum --strict --check SHA256SUMS
 
 ### C. Verify GitHub SLSA Build Provenance Attestation
 
-For any downloaded binary archive, Linux native package, or manifest:
+For `SHA256SUMS` and every listed file, require SLSA provenance (`https://slsa.dev/provenance/v1`). Match the verified subject name and SHA-256 to the local bytes, not just the repository. For example, for the illustrative tag `v0.1.0` check `islamu-release-cli-0.1.0-linux-x64.tar.gz` against `islamu-ngo/Release-Engineering/.github/workflows/release.yml` at `refs/tags/v0.1.0`. Reject a different tag or a shared provider workflow in place of the caller.
 
 ```bash
 gh attestation verify "<downloaded-artifact>" \
   --repo "islamu-ngo/<REPO>" \
   --source-ref "refs/tags/v<VERSION>" \
-  --signer-workflow "islamu-ngo/<REPO>/.github/workflows/release.yml"
+  --signer-workflow "islamu-ngo/<REPO>/.github/workflows/release.yml" \
+  --predicate-type https://slsa.dev/provenance/v1
 ```
 
-For each package paired with a `.cdx.json` in `release-packages.v1.json`, check the **package** again with the CycloneDX predicate. This is separate from checking the digest of the downloaded SBOM.
+For each package paired with a `.cdx.json` in `release-packages.v1.json`, check the **package** again with the CycloneDX predicate. Compare its contents with the paired report. Checking the downloaded SBOM digest alone does not establish that pairing.
+
+For staged CycloneDX JSON, the sealer requires `bomFormat: CycloneDX`, a nonblank `specVersion` and `metadata.component` with `type: file`, the exact package filename in `name`, and `sha256:<package digest>` in `version`. A report for another archive is rejected even when the catalog correctly hashes the report itself. This checks ownership, not whether the scanner found every runtime component.
 
 ```bash
 gh attestation verify "<downloaded-package>" \
@@ -88,7 +93,7 @@ gh attestation verify "<downloaded-package>" \
 
 ### D. Verify OCI Container Images by Digest
 
-Always pull and verify container images by the immutable `@sha256:...` digest recorded in `release-images.v1.json`, never by mutable tag alone:
+Check every expected image name, registry path and digest against `release-images.v1.json`, including any mirror. For each canonical reference verify the signature below and separately require image provenance under the same caller workflow, tag and SLSA predicate as in C, with that image name and digest as subject. Neither proof is a scan result.
 
 ```bash
 cosign verify \
@@ -105,7 +110,7 @@ Run `islamu-release verify-checksums --directory <bundle> --version <version> --
 
 > **Important Availability Note:** `SHA256SUMS.sig` is **not** created by GitHub Actions CI and is **not** included in the initial GitHub Release assets — because CI never holds the maintainer's private SSH key. After the GitHub Release publishes, the operator independently verifies `SHA256SUMS` via Cosign, signs it locally offline with `ssh-keygen -Y sign`, and commits it to the repository at `docs/internal/releases/<version>/SHA256SUMS.sig` alongside the post-release changelog sync PR.
 >
-> Until that post-release PR is merged, air-gapped environments should run Step 3A (`cosign verify-blob`) on an online verification station before transferring the verified assets.
+> Until that PR merges, the repository does not supply the new countersigned archive and verified ledger. Online checks on a connected station do not substitute for required offline approval. Wait for the complete countersigned set.
 
 Use a fresh checkout of the post-release archive, not the signed tag. Keep every member under `docs/internal/releases/<version>/` byte-for-byte, including NuGet packages, JSON and Markdown. A missing package, LFS pointer or line-ending conversion invalidates replay. New candidates are limited to 100 MiB (104,857,600 bytes) per Git archive member or a stricter repository limit. This storage policy does not change historical verification.
 
@@ -135,3 +140,5 @@ Because each repository uses its own distinct hierarchical namespace (`islamu.<r
 
 - **Container images:** Inspect Buildx SBOMs with `docker buildx imagetools inspect`. The caller signs the image digest and attests provenance separately.
 - **Binary / WASM / Linux packages:** Inspect the published `*.cdx.json` CycloneDX SBOMs generated by `Syft` and listed in `release-packages.v1.json` and `SHA256SUMS`.
+
+Compare required components, versions and target against independent expectations for the exact payload. Two historical macOS arm64 rehearsal reports matched their checksums but lacked `components`. A nonempty report can also describe the wrong version. Hold required evidence on either discrepancy. The self tool `.nupkg` declares `sbom: none`; its file provenance is not a CycloneDX claim.

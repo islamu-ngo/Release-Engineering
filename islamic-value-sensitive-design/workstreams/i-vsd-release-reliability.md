@@ -1,17 +1,17 @@
 # Release reliability: what an operator can responsibly claim
 
-Last Updated: 2026-12-15
+Last Updated: 2026-12-20
 
 ## Review Metadata
 
-- Mode: planning consistency
-- Subject: Release Engineering evidence, offline operation and C# automation
+- Mode: implementation traceability and planning consistency
+- Subject: Release Engineering evidence, offline operation and trusted automation
 - Workstream: release-reliability
-- Report kind: planning-consistency
+- Report kind: implementation-traceability
 - Report status: current
-- Disposition: plan-aligned
-- Evidence cutoff: 2026-12-15
-- Reviewed input: `release-reliability` design revision RR1, Release-Engineering `2630485bf560e3f29b5fc32ec21d3fd32d273e63`
+- Disposition: local evidence only; hosted acceptance open
+- Evidence cutoff: 2026-12-20
+- Reviewed input: RR2 local automation candidate based on `a8be43cf96919776b9889989310cb03fff894728`; historical RR1 review at `2630485bf560e3f29b5fc32ec21d3fd32d273e63`
 - Supersedes: none; complements [the original shared platform assessment](i-vsd-shared-release-platform.md)
 
 ## Executive Summary
@@ -27,6 +27,20 @@ Self-release, consumer configuration, offline verification, notes, package and i
 ## Claim Boundary
 
 Level 2: design analysis. Level 3: implementation traceability to this baseline, including local observations. No independent stakeholder study, hosted operational validation, scholarly determination or certification. The provider is responsible for clear limitations even where GitHub and NuGet control remote behavior.
+
+## RR2 implementation assessment
+
+This update evaluates the local implementation, not a deployment. No finding is closed by a passing fixture. RR2 retains the earlier obligations below but does not require migrating every launcher to C#. The [required checks](../../docs/internal/TESTING.md#required-check-inventory) and [operating procedure](../../docs/internal/RELEASE_RUNBOOK.md) identify who can establish the remaining evidence.
+
+The [local conformance cases](../../docs/internal/TESTING.md#consumer-conformance) now exercise three two-version histories. The offline suite passed 484 cases without skips against the local patch on `a8be43c`. This includes the signed notes control, not an additional release shape. A separately reviewed baseline detects loss of an archive even when both public projections were regenerated. A valid checksum alone did not establish the right SBOM or a meaningful inventory. The sealer now checks the embedded subject, while the tests check actual payloads and publish-derived components, including the macOS inventory. These checks do not establish native macOS behavior or independent builder provenance.
+
+| Obligation | Evidence at the local boundary | Remaining responsibility |
+|---|---|---|
+| F101 / M101 | Real local-feed installation and signed archive replay in fresh workspaces; changed notes rejected without changing the public ledger. | CLI maintainer checks the final candidate and archive capacity. |
+| F102 / M102 | Public projection tests and handle-only credits; malformed and ambiguous responses cannot replace a body. Successful tag verification does not print the signer in hosted preflight. | Policy owner reviews disclosure and actual hosted logs. |
+| F103 / M103 | Independent expectations distinguish disabled, compared and changed inputs; narrowing and version controls remain in the offline CLI. | Consumers validate their actual sources before enabling comparisons. |
+| F104 / M104 | Reviewed producer identity and archive/executable checks; exact caller signing subjects. A lost response and same-size replacement produce no GitHub write in the disposable store. | Steward verifies protected settings, hosted caller certificates, original-attempt recovery and authority over independent pins. |
+| F105 / M105 | Serial SDK builds, native Linux execution, four-target dependency closure, bounded job entry points and disposable hook checks. No new helper or library. | Build owner verifies native runs on remaining targets and operator burden before adoption. |
 
 ## Findings
 
@@ -88,7 +102,7 @@ No disputed religious-legal issue identified. Qualified authorities, not this do
 
 - E1: RR1 baseline; local review `dev/report/release-engineering-review.md` R01–R16 and `dev/report/release-engineering-verification.md` §4. Local files, not public evidence.
 - E2: [runbook](../../docs/internal/RELEASE_RUNBOOK.md), [ignore rules](../../.gitignore), [workflow](../../.github/workflows/release.yml), [release requirements](../../docs/internal/RELEASE_CHECKLIST.md).
-- E3: [public configuration](../../docs/public/configuration-reference.md), [input policy](../../src/Release.Cli/Policy/ReleaseInputValidator.cs), [projection](../../src/Release.Cli/Policy/GitCliffContextEnricher.cs) and [comparison pipeline](../../src/Release.Cli/Differs/ContractDiffPipeline.cs) at the named revision.
+- E3: [public configuration](../../docs/public/configuration-reference.md), [input policy](../../src/Release.Infrastructure/Yaml/ReleaseInputValidator.cs), [projection](../../src/Release.Application/Operations/GitCliffContextEnricher.cs) and [comparison pipeline](../../src/Release.Application/Strategies/ContractDiffPipeline.cs) at the RR2 baseline.
 - E4: [security model](../../docs/internal/SECURITY_MODEL.md), [caller identity decision](../../docs/internal/adr/ADR-003-composite-actions-oidc-identity-isolation.md), architecture review and maintainer choice of one-command CI launch.
 
 ## Missing Evidence
@@ -99,7 +113,7 @@ No real credentials, production archive, remote publication experiment, consumer
 
 Internal open-source CLI, contributor inputs, release metadata and policy, local Git and SSH, immutable release assets, hosted Actions and optional public handles. The work does not introduce customer accounts or long-lived signing secrets.
 
-## Planning Handoff
+## Historical RR1 planning handoff
 
 RR1 consistency check covers the local `release-reliability` triad at the named revision. All five mitigations have owners and evidence requirements. They are **planned**, not delivered. The local ledger is not required to interpret the obligations here.
 
@@ -119,3 +133,5 @@ The early evidence PR handles immediate risks without waiting for the engine reo
 |---|---|---|---|---|
 | 2026-12-15 | none | draft | Planning intake and launch decision | E1–E4 |
 | 2026-12-15 | draft | current | RR1 consistency check against plan, ledger and handoff | E1–E4 and mapping above; plan-aligned, implementation open |
+| 2026-12-15 | RR1 | RR2 | Reassess retained automation and revised S18/S19 | Local evidence above; steward authorization and hosted outcomes still required |
+| 2026-12-20 | RR2 | RR2 local conformance | Signed history, component coverage and public guidance checks | Local traceability only; all five operational duties remain open |

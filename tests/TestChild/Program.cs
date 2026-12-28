@@ -1,6 +1,14 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 
+switch (Environment.GetEnvironmentVariable("RELEASE_TEST_TOOL"))
+{
+    case "curl":
+        return await GitHubTransport.RunAsync(args);
+    case "gh":
+        return TagTransport.Run(args);
+}
+
 if (args is ["stdout"] or ["stderr"])
 {
     TextWriter writer = args[0] == "stdout" ? Console.Out : Console.Error;

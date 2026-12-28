@@ -8,6 +8,19 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      drill:
+        description: Optional read-only handoff drill (interrupts before continuation)
+        type: choice
+        options: [disabled, files-first, files-last]
+        default: disabled
+      revision:
+        description: Independently reviewed full producer commit for the drill
+        type: string
+      version:
+        description: Existing release input version for the drill, without v
+        type: string
+        default: '0.1.0'
 
 permissions: {}
 
@@ -51,15 +64,31 @@ jobs:
         shell: bash
         run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
 
-      - name: Provision SHA-256-verified OSS tools (git-cliff, oasdiff)
+      - name: Provision SHA-256-verified OSS tools (git-cliff, oasdiff, nfpm, syft)
         shell: bash
         run: |
           set -euo pipefail
-          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff
-          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- ensure-tools --tools git-cliff,oasdiff,nfpm,syft
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff,nfpm,syft
+
+      - name: Verify standalone dependency closure and rooted trim probe
+        shell: bash
+        run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- runtime-closure
+
+      # Closure discards its isolated caches. Warm the producer cache without replacing the build's assets.
+      - name: Provision standalone runtime packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/linux-x64" -p:RuntimeIdentifier=linux-x64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
+          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/linux-arm64" -p:RuntimeIdentifier=linux-arm64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
+          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/osx-arm64" -p:RuntimeIdentifier=osx-arm64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
+          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/win-x64" -p:RuntimeIdentifier=win-x64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
 
       - name: Run full TUnit test suite
         shell: bash
+        env:
+          RELEASE_CONFORMANCE: full
         run: |
           set -euo pipefail
           dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
@@ -74,17 +103,6 @@ jobs:
           set -euo pipefail
           dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 
-      - name: Exercise offline action and validator contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          for script in eng/ci/*.sh eng/release/*.sh actions/*/*.sh tests/Actions/*.sh; do
-            bash -n "$script"
-          done
-          for suite in tests/Actions/*.sh; do
-            bash "$suite"
-          done
-
       - name: Validate repository commit history against self-dogfooding policy
         shell: bash
         run: |
@@ -98,33 +116,6 @@ jobs:
       - name: Verify packed consumer
         shell: bash
         run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$RUNNER_TEMP"/nupkg/ISLAMU.Release.*.nupkg
-
-      - name: Verify standalone dependency closure and rooted trim probe
-        shell: bash
-        run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- runtime-closure
-
-      - name: Smoke test trimmed self-contained single-file linux-x64 binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          SMOKE_DIR="$(mktemp -d)"
-          trap 'rm -rf "$SMOKE_DIR"' EXIT
-          dotnet publish src/Release.Cli/Release.Cli.csproj \
-            --configuration Release \
-            -r linux-x64 \
-            --self-contained true \
-            -p:PublishSingleFile=true \
-            -p:PublishTrimmed=true \
-            -p:PackAsTool=false \
-            -m:1 \
-            -nr:false \
-            --output "$SMOKE_DIR/singlefile" \
-            --verbosity minimal
-          "$SMOKE_DIR/singlefile/Release.Cli" --version
-          printf 'feat(cli): verify trimmed single-file binary\n' > "$SMOKE_DIR/commit.msg"
-          "$SMOKE_DIR/singlefile/Release.Cli" preflight-commit "$SMOKE_DIR/commit.msg"
-          "$SMOKE_DIR/singlefile/Release.Cli" verify-tools --tools git-cliff,oasdiff
-          dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- binary-smoke "$SMOKE_DIR/singlefile/Release.Cli"
 
   native:
     name: Native smoke (${{ matrix.rid }})
@@ -162,3 +153,170 @@ jobs:
         env:
           TARGET_RID: ${{ matrix.rid }}
         run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- native-smoke "$TARGET_RID"
+
+  candidate:
+    name: Seal a nonpublishing candidate
+    if: github.event_name == 'workflow_dispatch' && inputs.drill != 'disabled'
+    needs: [build-and-test, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      proof: ${{ steps.pack.outputs.proof }}
+      seal: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+      - run: dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+      - run: dotnet src/Release.Cli/bin/Release/net10.0/Release.Cli.dll ensure-tools --tools git-cliff,oasdiff,syft
+      - id: pack
+        env:
+          APPROVED_REVISION: ${{ inputs.revision }}
+          DRILL_VERSION: ${{ inputs.version }}
+          DRILL_ORDER: ${{ inputs.drill }}
+          SEAL_DIRECTORY: ${{ runner.temp }}/candidate
+          TMPDIR: ${{ runner.temp }}
+        run: dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll drill-pack
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-seal
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  transfer:
+    name: Verify transferred payload (${{ matrix.leg }})
+    needs: candidate
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        leg: ${{ fromJSON(needs.candidate.outputs.proof).Legs }}
+    runs-on: ${{ matrix.leg == 'osx-arm64' && 'macos-15' || matrix.leg == 'win-x64' && 'windows-2025' || matrix.leg == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      bundle: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      bound: ${{ steps.upload.outcome == 'success' && needs.candidate.outputs.seal || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.candidate.outputs.seal || '0' }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Verify original before launching a member
+        env:
+          APPROVED_REVISION: ${{ inputs.revision }}
+          DRILL_VERSION: ${{ inputs.version }}
+          DRILL_ORDER: ${{ inputs.drill }}
+          DRILL_LEG: ${{ matrix.leg }}
+          PRODUCER_PROOF: ${{ needs.candidate.outputs.proof }}
+          SEAL_ID: ${{ needs.candidate.outputs.seal }}
+          SEAL_DIGEST: ${{ needs.candidate.outputs.digest }}
+          SEAL_DIRECTORY: ${{ runner.temp }}/candidate
+          BUNDLE_DIRECTORY: ${{ runner.temp }}/witness
+        run: dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll drill-leg
+      - id: upload
+        if: matrix.leg == 'files'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-witness
+          path: ${{ runner.temp }}/witness/witness.json
+          if-no-files-found: error
+          retention-days: 7
+
+  record:
+    name: Retain original transfer identities
+    needs: [candidate, transfer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      record: ${{ steps.capture.outputs.record }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.transfer.outputs.bundle || '0' }}
+          path: ${{ runner.temp }}/witness
+          digest-mismatch: error
+      - id: capture
+        env:
+          APPROVED_REVISION: ${{ inputs.revision }}
+          DRILL_VERSION: ${{ inputs.version }}
+          DRILL_ORDER: ${{ inputs.drill }}
+          PRODUCER_PROOF: ${{ needs.candidate.outputs.proof }}
+          SEAL_ID: ${{ needs.candidate.outputs.seal }}
+          SEAL_DIGEST: ${{ needs.candidate.outputs.digest }}
+          BOUND_SEAL: ${{ needs.transfer.outputs.bound }}
+          BUNDLE_ID: ${{ needs.transfer.outputs.bundle }}
+          BUNDLE_DIGEST: ${{ needs.transfer.outputs.digest }}
+          BUNDLE_DIRECTORY: ${{ runner.temp }}/witness
+        run: dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll drill-record
+
+  continuation:
+    name: Interrupt once and recover original transfers
+    needs: [candidate, transfer, record]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.transfer.outputs.bundle || '0' }}
+          path: ${{ runner.temp }}/witness
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.candidate.outputs.seal || '0' }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Require retained outputs and original artifacts
+        env:
+          APPROVED_REVISION: ${{ inputs.revision }}
+          DRILL_VERSION: ${{ inputs.version }}
+          DRILL_ORDER: ${{ inputs.drill }}
+          PRODUCER_PROOF: ${{ needs.candidate.outputs.proof }}
+          SEAL_ID: ${{ needs.candidate.outputs.seal }}
+          SEAL_DIGEST: ${{ needs.candidate.outputs.digest }}
+          SEAL_DIRECTORY: ${{ runner.temp }}/candidate
+          BOUND_SEAL: ${{ needs.transfer.outputs.bound }}
+          BUNDLE_ID: ${{ needs.transfer.outputs.bundle }}
+          BUNDLE_DIGEST: ${{ needs.transfer.outputs.digest }}
+          BUNDLE_DIRECTORY: ${{ runner.temp }}/witness
+          ORIGINAL_RECORD: ${{ needs.record.outputs.record }}
+        run: dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll drill-resume

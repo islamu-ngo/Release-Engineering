@@ -73,6 +73,66 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - Existing draft release with mismatched `.tag_name`, `.prerelease`, or stale extra asset → **fails closed**.
    - Untrusted tag/input containing shell metacharacters (`$(id)`, `; rm -rf`) → **treated as literal data via `env:` quoting**.
 
-After a Release build, run `for suite in tests/Actions/*.sh; do bash "$suite" || exit 1; done` on Linux. `preflight.sh` creates a disposable repository and SSH identity, tests the real CLI and simulates GitHub responses. `validators.sh` checks both YAML surfaces, Dockerfile stages and permissions. `sign-and-attest.sh` checks caller identity, sealed subject membership and tampering. `publication.sh` replaces curl only, records writes and stores uploaded binary bytes independently for download. It exercises tag movement, paginated collisions, exact draft resume, asset substitution, checksum and bundle corruption, and handle-only body updates under API failure. No credentials or live repository are required.
+Build the CLI, tests and `Release.Build` serially in Release and provision all four pinned tools as described [below](#consumer-conformance), then run the full project on Linux x64. To focus on Action behavior, use `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build -- --treenode-filter '/*/Release.Cli.Tests.Actions/*/*'`. No credentials or live repository are required. The initial SDK restore and trimmed publish may need network access; warm those caches before testing offline.
+
+- `PreflightTests` exercises the real trimmed Linux CLI, source launch, archive and mode checks, signed tag, simulated GitHub reads and byte-for-byte preparation parity. The SDK-free test removes `dotnet` from the launch path, not from the machine.
+- `WorkflowPolicyTests` covers nested Actions, workflows, Dockerfile stages and unsigned audit/build permissions. `SigningSubjectTests` checks caller identity and resealed catalog mismatches even on unrelated matrix legs.
+- `PublicationRegistryTests` drives the built registry verifier with disposable one-byte A and B packages and a no-replacement store. `TestChild` stands in for `gh` or `curl` only inside a fixture. It records writes and retains upload bytes independently for download. Require no GitHub writes after lost or duplicate acknowledgement or a same-size substitution. Only confirmed A can continue with one promotion and no second push. `PublicationTests` exercises tag movement, paginated collisions, partial drafts, asset substitution, checksum and bundle corruption, and handle-only credits under ambiguous or failed responses.
 
 The test assumes the caller has verified the bundle and serialized publication per tag. Rechecking the draft, asset IDs and remote tag immediately before `PATCH` narrows but cannot eliminate concurrent edits by other writers. The fixture does not test GitHub permissions, HTTP redirects or server-side immutability.
+
+## Consumer conformance
+
+**Linux x64, local evidence only.** A local fixture can see a write attempt, but cannot prove a hosted identity. Running CI in the provider can prove native execution, but cannot show whether a consumer signs as itself.
+
+Keep the laboratory in `tests/Release.Cli.Tests/Conformance/` with reviewed data under `tests/fixtures/`. Use the existing TUnit project, real CLI, disposable Git histories and offline trust fixtures. Require both the first release and a later release anchored to the first signed tag:
+
+| Shape | Independent expectations at the release boundary |
+|---|---|
+| `ToolDistribution` | One installed NuGet tool, four standalone archives, executable modes, four SBOM pairs and five signing subjects. |
+| `ContainerPlatform` | Four images with two immutable references each, no binary packages, nine subjects and expected OpenAPI, configuration and migration changes. |
+| `HybridApplication` | Browser and CLI archives, a Debian package, three SBOM pairs, an image, five subjects and expected schema and Definition Store changes. |
+
+Review expected notes, comparisons, inventory, subject bindings and ledger entries independently. Observe variable object IDs from Git and digests from original inputs, not from the output under test. Reject equal-count substitutions, incomplete archives and tampered bytes. Keep recovery decisions in the existing transport tests. The full replay must work after provisioning from this checkout alone, with no private rehearsal files, outside repositories or remote NuGet feed.
+
+Use the SDK in `global.json`, Git with OpenSSH signing, `ssh-keygen`, Bash, GNU tar, gzip, binutils (`ar`), jq and coreutils. Start at the repository root with the [constrained environment](DEVELOPER_GUIDE.md#constrained-net-environment). Use a fresh HOME, a private TMPDIR and fresh NuGet package and HTTP caches for a cold replay. Provision online first:
+
+```text
+dotnet build src/Release.Cli/Release.Cli.csproj -c Release -m:1 -nr:false -p:RestoreLockedMode=true
+dotnet build eng/automation/Release.Build/Release.Build.csproj -c Release -m:1 -nr:false -p:RestoreLockedMode=true
+dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release -m:1 -nr:false -p:RestoreLockedMode=true
+src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --tools git-cliff,oasdiff,nfpm,syft
+src/Release.Cli/bin/Release/net10.0/Release.Cli verify-tools --tools git-cliff,oasdiff,nfpm,syft
+```
+
+Run the four `Provision standalone runtime packs` restores from [CI](../../.github/workflows/ci.yml) serially with `RUNNER_TEMP` set to an empty temporary directory. The closure gate exercises separate cold and warm caches. Then disconnect. On Linux with user namespaces the following commands provide network isolation:
+
+```text
+unshare -Urn dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build -- --treenode-filter '/*/Release.Cli.Tests.Conformance/NotesTests/*'
+RELEASE_CONFORMANCE=compact unshare -Urn dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build -- --treenode-filter '/*/Release.Cli.Tests.Conformance/*/*'
+RELEASE_CONFORMANCE=full unshare -Urn dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build
+```
+
+`NotesTests` is a setup control, not a seventh release. Compact mode tests transport with inert tool-package contents, not installation or standalone coverage. Both levels build real hybrid payloads. Full mode also runs the producer in two private, independently tagged clones at HEAD, installs each exact package through a fresh folder-only feed and checks all four executable archives against the reviewed component list. Commit the reviewed inputs before treating a qualification result as evidence for a revision. The Linux executable runs here; extraction alone says nothing about native execution elsewhere. CI selects full mode for the unfiltered suite. A full history selection must finish all six version observations, not just discover three test names.
+
+Each history verifies the signed tag, direct and Action preparation, all subject outputs, the countersigned index export and the public ledger. The two-version comparison uses the retained first export, not the new projection as its own baseline. `LedgerUpdateTests` separates historical verification from current signing rights. Require a nonzero result for missing tools, tampering, missing members, stale metadata and wrong ownership. Temporary repositories and keys belong to the test process and are removed on disposal. Keep only the test report and non-sensitive measurements. Use producer CI for transfers and native execution; reserve the [persistent caller](HOSTED_ACCEPTANCE.md) for independent permissions and identity. No protected signing or publishing on PRs.
+
+Inspect `tests/Release.Cli.Tests/bin/Release/net10.0/conformance-census.txt` only alongside the matching successful test run. Each row records producer revision, fixture commit, level, stage and archive bytes, cumulative `.git` bytes, case time, non-local clone time and ledger replay time. The first compact publish may include shared setup cost. These are local measurements, not hosted traffic or capacity guarantees. Never transfer an earlier result to different bytes. For a separate local package handoff, set `ISLAMU_TOOL_APPROVAL` to the independently retained `ISLAMU.Release:<version>:<40-character-revision>:<length>:<lowercase-sha256>` before `consumer-smoke`. Without it the check covers a freshly packed local original at HEAD, not independent authorization of an external package.
+
+## Required check inventory
+
+Both `CI` and `Workflow security` run for pull requests and pushes to `main` and on dispatch. These are **expected** check names; the repository owner must check branch protection separately. CI builds the reviewed checkout with read-only permissions. The reusable audit instead executes policy from the defining workflow SHA against a separate caller directory; it never runs the caller's build or hooks.
+
+| Job / check | Invocation or owner | Negative drill | Positive evidence |
+|---|---|---|---|
+| Build, Test, Format & Packaging Smoke | Serial locked CLI, test and `Release.Build` builds; `ensure-tools`, `verify-tools`, full `dotnet test` | Wrong test project, skipped job, bad lock, altered cached tool | `RequiredGateTests`, `ToolchainStoreTests`, full test count and architecture census |
+| Same | `sync-public-changelog --check`, `dotnet format whitespace`, `preflight-range --target 5250ba3 --head HEAD` | Stale ledger, formatting drift, invalid commit | Unchanged projections, zero diff, accepted range |
+| Same | TUnit `Actions` namespace, including `bash -n` on runner entry points | Removed suite, rejected hook message, wrong tag, incomplete subjects or ambiguous transport | CLI preflight, exact signing outputs, disposable write transcript |
+| Same | `dotnet pack`, `consumer-smoke`, `runtime-closure`, Linux trimmed `binary-smoke` | Wrong feed, missing RID/assembly, changed resource | Exact package digest, eight cold/warm results, rooted probe and real embedded rendering |
+| Native smoke (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`) | `native-smoke` on each matching runner | Remove a matrix row or request a foreign RID | One successful execution **on each** native platform |
+| Authorized CI dispatch only | `drill-pack`, `drill-leg`, `drill-record`, `drill-resume` in `Release.Build` | Changed archive or executable, extra member, lost mode, stale run, missing original, divergent bundle | Four exact transferred members on matching runners, one witness and an interrupted then resumed continuation in each order |
+| security / Audit caller workflows and actions | `workflow-security.yml` → `_workflow-security.yml`, `Release.Build validate ../source`, verified actionlint and offline strict zizmor | Redirect policy checkout, remove a validator or linter, allow mutable nested Actions, unpinned `FROM` or audit OIDC | `RequiredGateTests` mutates parsed workflow copies and checks the intact workflow; `WorkflowPolicyTests` uses the actual policy executable |
+
+The full test project owns archive, comparison, privacy, process lifetime, version, architecture and recovery drills. Tag-only jobs never replace the PR checks. Rerun `RequiredGateTests` after changing any invocation. `CommitHookTests` uses a disposable Git repository and does not change your `core.hooksPath`.
+
+`TransferDrillTests` invokes the built host with disposable local transfers and a traced substitute executable. It checks refusal before launch and requires both original identity and original bytes on retry. `RequiredGateTests` mutates the dispatch guard, permissions, leg selection, witness owner, required dependencies and immutable downloads. These tests are not hosted evidence. Use the [authorized drill procedure](HOSTED_ACCEPTANCE.md#nonpublishing-producer-drill) to observe runner scheduling and retained outputs.

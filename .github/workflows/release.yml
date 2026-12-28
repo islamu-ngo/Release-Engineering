@@ -50,9 +50,10 @@ jobs:
         with:
           token: ${{ github.token }}
           cli-mode: source
+          cli-revision: ${{ vars.RELEASE_ENGINEERING_SHA }}
 
   build:
-    name: Pack the tool and four standalone binaries
+    name: Pack the tool and four standalone binaries with publish-derived SBOMs
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -60,7 +61,6 @@ jobs:
       contents: read
     outputs:
       packages: ${{ steps.upload.outputs.artifact-id }}
-      sboms: ${{ steps.package.outputs.sboms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,20 +70,15 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      - name: Build release automation
+        run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
       - id: package
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           STAGE: ${{ runner.temp }}/stage
+          TMPDIR: ${{ runner.temp }}
           TAG_OBJECT: ${{ needs.preflight.outputs.tag-object }}
-        run: |
-          set -euo pipefail
-          [[ $(git rev-parse --verify "$GITHUB_REF") == "$TAG_OBJECT" ]]
-          bash eng/release/package-cli.sh
-          {
-            echo 'sboms<<EOF'
-            cat "$RUNNER_TEMP/sbom-files"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
+        run: dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll package
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -93,7 +88,7 @@ jobs:
           compression-level: 0
 
   prepare-and-seal:
-    name: Generate SBOMs, render notes and seal
+    name: Render notes and seal packages with their SBOMs
     needs: [preflight, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -122,11 +117,11 @@ jobs:
         uses: $/actions/prepare-and-seal
         with:
           cli-mode: source
+          cli-revision: ${{ vars.RELEASE_ENGINEERING_SHA }}
           version: ${{ needs.preflight.outputs.version }}
           commit: ${{ needs.preflight.outputs.commit }}
           directory: ${{ runner.temp }}/stage
           release-dir: eng/release/inputs/${{ needs.preflight.outputs.version }}
-          sbom-files: ${{ needs.build.outputs.sboms }}
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

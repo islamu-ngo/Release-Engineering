@@ -1,6 +1,6 @@
 # Security & Threat Model
 
-Because **`islamu-ngo/Release-Engineering`** is consumed by every ISLAMU repository during release builds, a single vulnerability here would amplify across the entire organization. Every design decision below assumes hostile inputs, fallible CI runners, and strict cryptographic verification.
+A shared release defect could affect every caller using the affected revision. Assume hostile inputs, fallible CI runners and independent review of trust settings.
 
 ---
 
@@ -22,13 +22,15 @@ Because **`islamu-ngo/Release-Engineering`** is consumed by every ISLAMU reposit
 
 ## 2. Per-Repo OIDC Identity Isolation (`ADR-003`)
 
-Sigstore Fulcio issues short-lived X.509 signing certificates containing the GitHub Actions OIDC `job_workflow_ref` claim as the certificate Subject Alternative Name (SAN).
+Require the exact certificate identity below and issuer `https://token.actions.githubusercontent.com`. Inspect the actual certificate during caller qualification.
 
-- **Unsafe pattern (rejected):** Placing `cosign sign-blob` inside a cross-repo reusable workflow (`uses: islamu-ngo/Release-Engineering/.github/workflows/_release.yml@...`) causes Fulcio to emit `job_workflow_ref = islamu-ngo/Release-Engineering/.github/workflows/_release.yml@...` rather than the consumer repository's workflow. Verifiers checking `--certificate-identity` can no longer distinguish an `Event` release from a `Configurator` release without complex custom claim checks.
+- **Rejected:** Moving signing into a cross-repository reusable workflow changes the executing workflow identity. Other caller context does not replace the exact caller workflow required by this policy.
 - **Required pattern (enforced):** `actions/sign-and-attest` is a **Composite Action** executed directly inside the calling repository's job. Fulcio binds the certificate directly to:
   ```text
   https://github.com/islamu-ngo/<CONSUMER-REPO>/.github/workflows/release.yml@refs/tags/v<VERSION>
   ```
+
+`files` signs `SHA256SUMS` and requests provenance for the listed files and the checksum file itself. Each image leg signs a canonical digest reference and requests image provenance. Require `https://slsa.dev/provenance/v1` for the expected name and digest. A package leg instead binds `https://cyclonedx.org/bom` to the **package** digest. Compare the paired predicate and expected components independently. The Action checks correspondence, not inventory completeness, reproducibility or a SLSA level. See the [verification procedure](../public/verification-and-trust.md).
 
 ---
 
@@ -45,6 +47,12 @@ Sigstore Fulcio issues short-lived X.509 signing certificates containing the Git
 ---
 
 ## 4. Workflow Hardening Checklist
+
+The CLI must be trusted **before** it interprets a caller's policy. Preflight and preparation are read-only jobs. Self-release binds the steward's `RELEASE_ENGINEERING_SHA` to a pristine matching checkout, Action repository and workflow SHA, then builds with locked restore. Consumer Actions require a SHA-pinned producer and two independently approved hashes. Capture and verify the Linux archive before inspecting its single executable member; stream that member into private storage while verifying its own digest. Require the embedded revision to match. Never use an executable from the release stage, infer approval from a matching filename or restore a caller tool manifest as a trust root.
+
+The authorization boundary is external: protect repository settings, required checks, tags, environments and workflow reviews independently. A workflow cannot prove its own review or stop an administrator from replacing both policy and expected values. In particular, do not grant publication or identity rights to jobs evaluating MSBuild, hooks or consumer configuration.
+
+Treat `_container-build.yml` as a registry writer. Buildx pushes by digest to GHCR and any mirror **before** remote GHCR scans. Trivy blocks on HIGH or CRITICAL vulnerabilities or errors, checking `linux/amd64` then `linux/arm64`. A failure can leave a platform unchecked and writes at either destination despite missing outputs. Record destinations, digests, scanner version, policy, database freshness and each result or unknown. Hold unresolved digests and reconcile read-only. Do not infer rollback, mirror scanning or automatic collection of this evidence.
 
 Every workflow under `.github/workflows/` and every Composite Action under `actions/` must satisfy:
 
