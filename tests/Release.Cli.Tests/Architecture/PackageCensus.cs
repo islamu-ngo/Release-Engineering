@@ -27,7 +27,7 @@ internal static class PackageCensus
         JsonElement root = document.RootElement;
         const string framework = ".NETCoreApp,Version=v10.0";
         const string command = "System.CommandLine/2.0.0";
-        const string yaml = "YamlDotNet/18.1.0";
+        const string yaml = "YamlDotNet/18.1.2";
         string cli = $"Release.Cli/{version}";
         string[] libraries = [cli, "Release.Application/1.0.0", "Release.Core/1.0.0", "Release.Infrastructure/1.0.0", command, yaml];
         RequireKeys(root, "libraries", libraries);

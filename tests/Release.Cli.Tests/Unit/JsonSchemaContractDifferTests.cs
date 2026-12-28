@@ -57,7 +57,7 @@ public sealed class JsonSchemaContractDifferTests
         reader.AddFile(HeadOid, "schemas/input.json", after);
         return new JsonSchemaContractDiffer(reader).DiffAsync(new ContractDiffRequest(
             "/virtual", BaseOid, HeadOid, IsInitialRelease: false,
-            DifferConfig: new ContractDifferConfig("json-schemas", [], Root: new SafeRelativePath("schemas"))));
+            Targets: new FileSelection([], new SafeRelativePath("schemas"), 1)));
     }
 
     [Test]
@@ -97,7 +97,7 @@ public sealed class JsonSchemaContractDifferTests
             BaseOid,
             HeadOid,
             false,
-            new ContractDifferConfig("json-schemas", [], Root: new SafeRelativePath("schemas"))));
+            new FileSelection([], new SafeRelativePath("schemas"), 1)));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e => e.Kind == "schema-required-added" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();

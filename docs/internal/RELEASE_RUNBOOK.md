@@ -139,7 +139,12 @@ After the GitHub Release is live:
    ```
 
 3. **Sync the public changelog ledger offline and open the post-release sync PR:**
-   Compare every old version and member digest with the independently retained prior inventory. Stop on removal or change, even if both generated files agree. `--check` verifies discovered archives, not historical completeness. Record an explicit empty baseline for the first release.
+
+   Use one writer in a private checkout. Compare every old version and member digest with the independently retained prior inventory. Stop on removal or change, even if both generated files agree. Record an explicit empty baseline for the first release.
+
+   The CLI refuses to empty a populated ledger, but `--check` verifies only discovered archives. It cannot infer that an individual version is missing from a nonempty snapshot. An override only changes the verification location, not the public link root.
+
+   Each replacement is atomic, not the pair. `public_changelog_changed` means a destination no longer matched its snapshot. On `public_changelog_partial` or interruption, do not stage either output. Run the read-only check below, inspect both destinations and preserve any competing edit. Restore both reviewed files together or regenerate from unchanged, independently verified archives, then require a fresh successful check. Stop and involve the archive steward if history cannot be recovered.
 
    ```bash
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog

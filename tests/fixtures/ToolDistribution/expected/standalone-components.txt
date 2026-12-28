@@ -1,4 +1,4 @@
 pkg:nuget/Release.Cli@{version}
 pkg:nuget/System.CommandLine@2.0.0
-pkg:nuget/YamlDotNet@18.1.0
+pkg:nuget/YamlDotNet@18.1.2
 pkg:nuget/runtimepack.Microsoft.NETCore.App.Runtime.{rid}@10.0.15

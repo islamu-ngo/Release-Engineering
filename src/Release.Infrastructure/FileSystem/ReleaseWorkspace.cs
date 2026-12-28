@@ -35,13 +35,10 @@ public sealed class ReleaseWorkspace : IArtifactStore, IArchiveReader
 
             return OperationResult.Ok<IReadOnlyList<string>>(Directory.GetDirectories(archiveRoot).Order(StringComparer.Ordinal).ToArray());
         }
-        catch (DirectoryNotFoundException)
-        {
-            return OperationResult.Ok<IReadOnlyList<string>>([]);
-        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail<IReadOnlyList<string>>(DiagnosticCodes.ArtifactMissing, "Cannot enumerate the sealed archive.");
+            return OperationResult.Fail<IReadOnlyList<string>>(DiagnosticCodes.ChangelogUnavailable,
+                "Cannot enumerate the selected release archive.", FailureKind.NotConfigured);
         }
     }
 

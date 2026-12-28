@@ -66,9 +66,9 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
         OperationResult<IReadOnlyList<string>> visibleTypes = StrictYamlParser.GetStringList(root, "releaseVisibleTypes", "policy", required: true);
         OperationResult<IReadOnlyList<string>> internalTypes = StrictYamlParser.GetStringList(root, "internalTypes", "policy", required: true);
         OperationResult<BreakingSignalsPolicy> breakingSignals = ParseBreakingSignals(root);
-        OperationResult<string> skipTrailer = StrictYamlParser.GetRequiredString(root, "skipTrailer", "policy");
-        OperationResult<string> skipValue = StrictYamlParser.GetRequiredString(root, "skipValue", "policy");
-        OperationResult<string> skipReasonTrailer = StrictYamlParser.GetRequiredString(root, "skipReasonTrailer", "policy");
+        OperationResult<string> skipTrailer = TrailerField(root, "skipTrailer");
+        OperationResult<string> skipValue = TrailerField(root, "skipValue");
+        OperationResult<string> skipReasonTrailer = TrailerField(root, "skipReasonTrailer");
         OperationResult<IReadOnlyList<string>> embargoKeywords = StrictYamlParser.GetStringList(root, "embargoKeywords", "policy", required: false);
         OperationResult<IReadOnlyList<string>> requiredImpacts = StrictYamlParser.GetStringList(root, "requiredBreakingImpacts", "policy", required: false);
 
@@ -94,15 +94,6 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
             return OperationResult.FailFrom<ReleasePolicy>(typeCheck);
         }
 
-        string[] trailers = [skipTrailer.Value!, skipReasonTrailer.Value!, "Change-Id"];
-        if (trailers.Any(name => !CommitVocabulary.TrailerPattern().IsMatch(name))
-            || trailers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != trailers.Length
-            || !CommitVocabulary.TrailerPattern().IsMatch(skipValue.Value!))
-        {
-            return OperationResult.Fail<ReleasePolicy>(
-                DiagnosticCodes.PolicyInvalid, "Use distinct trailer keys and a nonempty skip token made of letters, digits or hyphens.");
-        }
-
         int effectiveMaxBytes = maxBytes.Value ?? DefaultMaxCommitBytes;
         if (effectiveMaxBytes < 256)
         {
@@ -113,7 +104,7 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
             ? embargoKeywords.Value
             : DefaultEmbargoKeywords;
 
-        return OperationResult.Ok<ReleasePolicy>(new ReleasePolicy(
+        ReleasePolicy policy = new(
             schema.Value,
             effectiveMaxBytes,
             visibleTypes.Value!,
@@ -123,8 +114,15 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
             skipValue.Value!,
             skipReasonTrailer.Value!,
             effectiveEmbargo,
-            requiredImpacts.Value!));
+            requiredImpacts.Value!);
+        var vocabulary = TrailerVocabulary.Create(policy);
+        return vocabulary.IsSuccess ? OperationResult.Ok(policy) : OperationResult.FailFrom<ReleasePolicy>(vocabulary);
     }
+
+    private static OperationResult<string> TrailerField(StrictYamlMapping mapping, string key) =>
+        mapping.Entries.TryGetValue(key, out var node) && node is StrictYamlScalar { IsNullLiteral: false, Value: { } value }
+            ? OperationResult.Ok(value)
+            : OperationResult.Fail<string>(DiagnosticCodes.PolicyInvalid, "A required trailer policy field is missing or invalid.");
 
     public OperationResult<ScopeRegistry> ParseScopeRegistry(string yamlContent, string sourceName = "scope-registry.yaml")
     {
@@ -209,7 +207,7 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
         }
 
         OperationResult<bool> bang = StrictYamlParser.GetRequiredBool(section.Value!, "bang", "requiredBreakingSignals");
-        OperationResult<string> footer = StrictYamlParser.GetRequiredString(section.Value!, "footer", "requiredBreakingSignals");
+        OperationResult<string> footer = TrailerField(section.Value!, "footer");
         if (!bang.IsSuccess)
         {
             return OperationResult.FailFrom<BreakingSignalsPolicy>(bang);

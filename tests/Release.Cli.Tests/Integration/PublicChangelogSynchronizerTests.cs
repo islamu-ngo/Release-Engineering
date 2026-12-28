@@ -8,7 +8,7 @@ using TUnit.Core;
 
 namespace Release.Cli.Tests.Integration;
 
-public sealed class PublicChangelogSynchronizerTests
+public sealed partial class PublicChangelogSynchronizerTests
 {
     private const string SampleCommit = "9d1588801234567890abcdef1234567890abcdef";
 
@@ -23,9 +23,7 @@ public sealed class PublicChangelogSynchronizerTests
             slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums");
         string signers = await steward.WriteAllowedSignersAsync("allowed-signers", config.Trust.ChecksumNamespace.Value);
         ReleaseArtifactSealer sealer = new(config);
-        ReleaseWorkspace workspace = new();
-        RepositoryFiles files = new();
-        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(new ProcessRunner()), files), files, new PublicChangelogSynchronizer());
+        SyncLedger sync = Ledger();
         if (withReleases)
         {
             foreach (string version in new[] { "0.2.0", "0.10.0" })
@@ -74,6 +72,21 @@ public sealed class PublicChangelogSynchronizerTests
         var rejected = await sync.SynchronizeAsync(config, root, allowedSignersOverridePath: signers, checkOnly: true);
         await Assert.That(rejected.DiagnosticCode).IsEqualTo(DiagnosticCodes.ChangelogOutOfSync);
         await Assert.That(Snapshot(root)).IsEqualTo(stale);
+
+        if (withReleases)
+        {
+            string moved = Path.Combine(root, "independent");
+            Directory.Move(Path.Combine(root, "docs/internal/releases"), moved);
+            string prior = Snapshot(root);
+            var lost = await sync.SynchronizeAsync(config, root, allowedSignersOverridePath: signers);
+            await Assert.That(lost.DiagnosticCode).IsEqualTo("public_changelog_layout_invalid");
+            await Assert.That(Snapshot(root)).IsEqualTo(prior);
+
+            var repaired = await sync.SynchronizeAsync(config, root, moved, signers);
+            await Assert.That(repaired.IsSuccess).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(ledger.PublicPagePath)).IsEqualTo(page);
+            await Assert.That((await sync.SynchronizeAsync(config, root, moved, signers, checkOnly: true)).IsSuccess).IsTrue();
+        }
     }
 
     private static string Snapshot(string root) =>
@@ -130,7 +143,7 @@ public sealed class PublicChangelogSynchronizerTests
         SshBlobSignatureVerifier sigVerifier = new(new ProcessRunner());
         ReleaseWorkspace workspace = new();
         RepositoryFiles files = new();
-        SyncLedger syncer = new(workspace, new VerifyRelease(workspace, sigVerifier, files), files, new PublicChangelogSynchronizer());
+        SyncLedger syncer = new(workspace, new VerifyRelease(workspace, sigVerifier, files), new PublicChangelogSynchronizer());
 
         // --check fails before sync
         OperationResult<PublicChangelogSyncResult> beforeSync = await syncer.SynchronizeAsync(config, repoRoot, checkOnly: true);

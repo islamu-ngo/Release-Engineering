@@ -32,6 +32,34 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
 
+### Commit trailer roles
+
+Give `requiredBreakingSignals.footer`, `skipTrailer`, `skipReasonTrailer` and the reserved `Change-Id` four distinct names, even ignoring case. Names and `skipValue` start with an ASCII letter followed by letters, digits or hyphens. Only the breaking footer can instead use the exact spelling `BREAKING CHANGE`. Do not include a colon in the configured key. Invalid vocabularies fail with `policy_invalid` even on an empty range.
+
+Use the configured spelling exactly in commits. Include each instruction at most once. `Changelog: skip` requires a nonempty `Changelog-Reason:` under the default policy, and cannot hide a breaking change. Repeated instructions return `commit_trailer_duplicate` unless a specific change-ID, breaking-skip or missing-reason error applies.
+
+### Migration coverage
+
+For `ef-migrations`, overlapping directory selectors such as `paths: [db, db/Migrations]` count a migration only once. Every selector must contain a matching migration in at least one selected commit. `db/MigrationsOld` does not satisfy `db/Migrations`. Coverage counts distinct repository-relative source paths across both commits, including unchanged and removed files, not the number of findings. Equal filenames in different directories remain distinct. Without a baseline, discovery still validates the selectors but reports `no-baseline` and no comparisons.
+
+### Image catalog
+
+`release-images.v1.json` requires exactly `schemaVersion` (integer `1`), `version` and `commitOid` (strings matching the release), and `images` (array). Each image requires exactly `imageName`, `digest` and `canonicalReferences`, a nonempty array of strings. Supply one entry per configured image. An empty array is valid only when no images are configured.
+
+Field names are case-sensitive. Missing, unknown, repeated, null or wrongly typed values are invalid, including null array elements and duplicate names expressed with JSON escapes. Both `prepare` and `seal-artifacts` reject malformed catalogs with `image_manifest_invalid` (exit 2) without promoting output.
+
+Use `registry/repository@sha256:` followed by the same 64 lowercase hexadecimal digits as `digest`. Start the registry with a lowercase ASCII letter or digit and use only lowercase letters, digits, dots and hyphens. Each path segment consists of lowercase ASCII letters or digits separated by a period, one or two underscores, or one or more hyphens. No empty segments, ports, tags, whitespace or automatic case conversion. For example, `ghcr.io/sample/web__app` and `ghcr.io/sample/web--app` are supported names; `ghcr.io/sample/App` is not.
+
+List each registry once per image and cover the same set of registries for every image. Different names may share a digest, but each full reference must occur exactly once across the catalog.
+
+### Changelog destinations
+
+Run `sync-public-changelog` in a private checkout with one writer. The page and inventory must be separate, unlinked files. Neither may contain the other or overlap the configured archive or `--sealed-artifacts-root`, even if only letter case differs. Siblings such as `docs/a` and `docs/ab` are valid. A relative override starts at the working directory, must exist and never changes published links. Only an absent default archive can bootstrap a new ledger without an archive directory.
+
+An existing page needs exactly one ordered pair of release markers. Keep manual text outside that pair. Each file must be valid UTF-8 within 16 MiB. An update preserves surrounding text and skips identical files. `--check` compares both files without writing, including the inventory's exact bytes. A stale pair returns `public_changelog_out_of_sync` (2). Invalid layout or an attempt to clear previous releases returns `public_changelog_layout_invalid` (2); inaccessible storage returns `public_changelog_unavailable` (1).
+
+If the command detects another edit, stop and inspect both files. `public_changelog_partial` means the inventory changed but the page did not complete. Run `sync-public-changelog --check`, reconcile with your last reviewed inventory, then restore the reviewed pair or regenerate from unchanged trusted archives and check again. Never clear a ledger to work around missing history.
+
 ---
 
 ### Example A: Self-Dogfooding CLI Repository (`islamu-ngo/Release-Engineering`)

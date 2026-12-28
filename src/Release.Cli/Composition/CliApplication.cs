@@ -44,7 +44,7 @@ internal sealed class CliApplication
         SshBlobSignatureVerifier blobVerifier = new(processRunner);
 
         VerifyRelease verify = new(workspace, blobVerifier, files);
-        SyncLedger sync = new(workspace, verify, files, new PublicChangelogSynchronizer());
+        SyncLedger sync = new(workspace, verify, new PublicChangelogSynchronizer());
 
         _rootCommand = new RootCommand("ISLAMU Release Engineering — offline-first release governance, contract diffing, sealing, and verification CLI.");
         _rootCommand.Options.Add(globalOptions.ConfigPath);

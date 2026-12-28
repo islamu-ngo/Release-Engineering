@@ -6,6 +6,10 @@ Governs how **`islamu-ngo/Release-Engineering`** versions, publishes, and rolls 
 
 ## 1. Versioning Strategy (SemVer 2.0 + `MinVer`)
 
+Validate the trailer vocabulary before interpreting any commit, including a merge or an empty range. The breaking footer, omission key, reason and `Change-Id` must be distinct ignoring case. Match actual instructions ordinally. Only the breaking footer permits the special spelling `BREAKING CHANGE`. YAML and direct evaluation use the same `TrailerVocabulary` factory.
+
+Never resolve repeated instructions by choosing the last line. An invalid or repeated change identifier, an attempt to omit a breaking change, and a skip without a reason retain their specific errors, in that order. Otherwise repeated recognized instructions fail with `commit_trailer_duplicate`. Verify single-message and range preflight, then check that prepared notes exclude legitimately omitted content and retain the visible companion.
+
 Compare numeric prerelease identifiers by digit count and then ordinal digits, without integer conversion. Numeric identifiers cannot contain leading zeros. Build metadata never changes precedence, but the version and tag must identify exactly the same build.
 
 The release identity is not a normalized NuGet package version. Keep major, minor and patch in `0..2147483647`. Compare nonnumeric identifiers using ordinal case-sensitive ordering. The release parser itself imposes no 1,024-character limit; filesystem and registry limits are separate.

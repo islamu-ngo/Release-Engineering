@@ -25,7 +25,7 @@ public sealed class ConfigurationContractDifferTests
             BaseOid,
             HeadOid,
             false,
-            new ContractDifferConfig("configuration", [new SafeRelativePath(".env.example")])));
+            new FileSelection([new SafeRelativePath(".env.example")], null, 1)));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e => e.Target == "LEGACY_FLAG" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();

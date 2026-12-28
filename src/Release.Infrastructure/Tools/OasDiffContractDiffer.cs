@@ -20,7 +20,7 @@ public sealed class OasDiffContractDiffer(
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.DifferConfig.Paths.Count == 0)
+        if (request.Targets is not FileSelection files || files.Paths.Count == 0)
         {
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
@@ -42,7 +42,7 @@ public sealed class OasDiffContractDiffer(
         }
 
         List<ContractDiffEntry> allFindings = [];
-        foreach (SafeRelativePath specPath in request.DifferConfig.Paths)
+        foreach (SafeRelativePath specPath in files.Paths)
         {
             OperationResult<IReadOnlyList<ContractDiffEntry>> specFindings = await DiffSingleSpecAsync(
                 binary.Value!.ExecutablePath,

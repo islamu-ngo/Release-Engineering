@@ -9,6 +9,7 @@ namespace Release.Core.Rules;
 public sealed class CommitPolicyEvaluator
 {
     private readonly ReleasePolicy _policy;
+    private readonly OperationResult<TrailerVocabulary> _vocabulary;
     private readonly HashSet<string> _releaseVisibleTypes;
     private readonly HashSet<string> _internalTypes;
     private readonly HashSet<string> _publicScopes;
@@ -17,6 +18,7 @@ public sealed class CommitPolicyEvaluator
     public CommitPolicyEvaluator(ReleasePolicy policy, ScopeRegistry scopeRegistry)
     {
         _policy = policy;
+        _vocabulary = TrailerVocabulary.Create(policy);
         _releaseVisibleTypes = new HashSet<string>(policy.ReleaseVisibleTypes, StringComparer.Ordinal);
         _internalTypes = new HashSet<string>(policy.InternalTypes, StringComparer.Ordinal);
         _publicScopes = new HashSet<string>(scopeRegistry.PublicScopes, StringComparer.Ordinal);
@@ -25,6 +27,11 @@ public sealed class CommitPolicyEvaluator
 
     public OperationResult<CommitEvaluation> EvaluateMessage(string rawMessage, GitOid? oid = null)
     {
+        if (!_vocabulary.IsSuccess)
+        {
+            return OperationResult.FailFrom<CommitEvaluation>(_vocabulary);
+        }
+
         if (string.IsNullOrWhiteSpace(rawMessage))
         {
             return OperationResult.Fail<CommitEvaluation>(DiagnosticCodes.CommitMessageEmpty, "Commit message must not be empty.");
@@ -47,7 +54,7 @@ public sealed class CommitPolicyEvaluator
         string[] lines = normalized.Split('\n');
         string header = lines[0];
         bool isMerge = header.StartsWith("Merge ", StringComparison.Ordinal);
-        OperationResult<ParsedCommitTrailers> trailersResult = ParseTrailers(lines.AsSpan(1), isMerge);
+        var trailersResult = _vocabulary.Value!.Parse(lines.AsSpan(1), isMerge);
         if (!trailersResult.IsSuccess)
         {
             return OperationResult.FailFrom<CommitEvaluation>(trailersResult);
@@ -114,6 +121,11 @@ public sealed class CommitPolicyEvaluator
 
     public OperationResult<IReadOnlyList<CommitEvaluation>> EvaluateRange(IReadOnlyList<GitCommitRecord> commits)
     {
+        if (!_vocabulary.IsSuccess)
+        {
+            return OperationResult.FailFrom<IReadOnlyList<CommitEvaluation>>(_vocabulary);
+        }
+
         List<CommitEvaluation> results = new(commits.Count);
         foreach (GitCommitRecord commit in commits)
         {
@@ -144,82 +156,6 @@ public sealed class CommitPolicyEvaluator
         }
 
         return OperationResult.Ok();
-    }
-
-    private OperationResult<ParsedCommitTrailers> ParseTrailers(ReadOnlySpan<string> bodyLines, bool isMerge)
-    {
-        bool hasBreakingFooter = false;
-        string? breakingDescription = null;
-        bool explicitSkip = false;
-        string? skipReason = null;
-        ChangeId? changeId = null;
-
-        string breakingPrefix = _policy.RequiredBreakingSignals.Footer + ":";
-        string skipPrefix = _policy.SkipTrailer + ":";
-        string skipReasonPrefix = _policy.SkipReasonTrailer + ":";
-
-        foreach (string rawLine in bodyLines)
-        {
-            string line = rawLine.TrimEnd();
-            if (!isMerge && line.StartsWith(breakingPrefix, StringComparison.Ordinal))
-            {
-                hasBreakingFooter = true;
-                breakingDescription = line[breakingPrefix.Length..].Trim();
-                continue;
-            }
-
-            if (line.StartsWith(skipPrefix, StringComparison.Ordinal))
-            {
-                string val = line[skipPrefix.Length..].Trim();
-                explicitSkip |= string.Equals(val, _policy.SkipValue, StringComparison.Ordinal);
-                continue;
-            }
-
-            if (line.StartsWith(skipReasonPrefix, StringComparison.Ordinal))
-            {
-                skipReason = line[skipReasonPrefix.Length..].Trim();
-                continue;
-            }
-
-            if (!isMerge && line.StartsWith("Change-Id:", StringComparison.Ordinal))
-            {
-                if (changeId.HasValue)
-                {
-                    return OperationResult.Fail<ParsedCommitTrailers>(
-                        DiagnosticCodes.ChangeIdInvalid, "Only one Change-Id trailer is allowed per commit.");
-                }
-
-                string rawId = line["Change-Id:".Length..].Trim();
-                OperationResult<ChangeId> parsedId = ChangeId.Parse(rawId);
-                if (!parsedId.IsSuccess)
-                {
-                    return OperationResult.FailFrom<ParsedCommitTrailers>(parsedId);
-                }
-
-                changeId = parsedId.Value;
-            }
-        }
-
-        if (explicitSkip && hasBreakingFooter)
-        {
-            return OperationResult.Fail<ParsedCommitTrailers>(
-                DiagnosticCodes.CommitBreakingCannotSkip,
-                "Breaking commits cannot be omitted with a skip trailer.");
-        }
-
-        if (explicitSkip && string.IsNullOrWhiteSpace(skipReason))
-        {
-            return OperationResult.Fail<ParsedCommitTrailers>(
-                DiagnosticCodes.CommitSkipReasonMissing,
-                $"'{_policy.SkipTrailer}: {_policy.SkipValue}' requires a non-empty '{_policy.SkipReasonTrailer}:' trailer.");
-        }
-
-        return OperationResult.Ok<ParsedCommitTrailers>(new ParsedCommitTrailers(
-            hasBreakingFooter,
-            breakingDescription,
-            explicitSkip,
-            skipReason,
-            changeId));
     }
 
     private OperationResult ValidateBreakingSignals(bool hasBang, ParsedCommitTrailers trailers)
