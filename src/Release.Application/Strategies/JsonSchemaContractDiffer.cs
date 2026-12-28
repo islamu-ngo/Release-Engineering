@@ -18,9 +18,14 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
-        string? prefix = request.DifferConfig.Root?.Value;
-        OperationResult<IReadOnlyList<GitTreeFile>> baseFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, prefix, request.DifferConfig.Paths, cancellationToken);
-        OperationResult<IReadOnlyList<GitTreeFile>> headFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.HeadCommitOid, prefix, request.DifferConfig.Paths, cancellationToken);
+        if (request.Targets is not FileSelection files)
+        {
+            return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected schema files.");
+        }
+
+        string? prefix = files.Root?.Value;
+        OperationResult<IReadOnlyList<GitTreeFile>> baseFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, prefix, files.Paths, cancellationToken);
+        OperationResult<IReadOnlyList<GitTreeFile>> headFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.HeadCommitOid, prefix, files.Paths, cancellationToken);
         if (!baseFiles.IsSuccess)
         {
             return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseFiles);

@@ -32,6 +32,10 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
 
+### Migration coverage
+
+For `ef-migrations`, overlapping directory selectors such as `paths: [db, db/Migrations]` count a migration only once. Every selector must contain a matching migration in at least one selected commit. `db/MigrationsOld` does not satisfy `db/Migrations`. Coverage counts distinct repository-relative source paths across both commits, including unchanged and removed files, not the number of findings. Equal filenames in different directories remain distinct. Without a baseline, discovery still validates the selectors but reports `no-baseline` and no comparisons.
+
 ### Image catalog
 
 `release-images.v1.json` requires exactly `schemaVersion` (integer `1`), `version` and `commitOid` (strings matching the release), and `images` (array). Each image requires exactly `imageName`, `digest` and `canonicalReferences`, a nonempty array of strings. Supply one entry per configured image. An empty array is valid only when no images are configured.

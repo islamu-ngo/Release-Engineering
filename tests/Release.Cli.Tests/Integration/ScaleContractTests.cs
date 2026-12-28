@@ -53,7 +53,7 @@ public sealed class ScaleContractTests
         DirectoryInfo repository = Directory.CreateTempSubdirectory("migrations-");
         try
         {
-            string root = Directory.CreateDirectory(Path.Combine(repository.FullName, "db")).FullName;
+            string root = Directory.CreateDirectory(Path.Combine(repository.FullName, "db", "Migrations")).FullName;
             await GitAsync(repository, ["init", "--quiet"]);
             const int count = 64;
             for (int index = count - 1; index >= 0; index--)
@@ -68,16 +68,26 @@ public sealed class ScaleContractTests
             await GitAsync(repository, ["commit", "--quiet", "-am", "fix(cli): change one migration"]);
             var head = GitOid.Parse(await GitAsync(repository, ["rev-parse", "HEAD"])).Value;
             CountingRunner runner = new();
-            EfMigrationContractDiffer differ = new(new GitProcessObjectReader(runner));
+            GitProcessObjectReader reader = new(runner);
+            EfMigrationContractDiffer differ = new(reader);
             Stopwatch clock = Stopwatch.StartNew();
-            var result = await differ.DiffAsync(new ContractDiffRequest(repository.FullName, baseline, head, false,
-                new ContractDifferConfig("ef-migrations", [], Root: SafeRelativePath.Parse("db").Value)));
+            var targets = await MigrationSelection.DiscoverAsync(reader, repository.FullName,
+                new ContractDifferConfig("ef-migrations", [new("db/Migrations"), new("db")]),
+                baseline, head, CancellationToken.None);
+            await Assert.That(targets.IsSuccess).IsTrue();
+            await Assert.That(targets.Value!.Count).IsEqualTo(64);
+            var result = await differ.DiffAsync(new ContractDiffRequest(repository.FullName, baseline, head, false, targets.Value));
             await RecordAsync("migrations", clock, runner, count * 14);
             await Assert.That(result.IsSuccess).IsTrue();
             var finding = result.Value!.Single();
             await Assert.That(finding.Target).IsEqualTo("20260101000013_Change");
             await Assert.That(finding.Kind).IsEqualTo("migration-modified");
             await Assert.That(runner.Processes).IsLessThanOrEqualTo(4);
+            CountingRunner endpoints = new();
+            GitProcessObjectReader validation = new(endpoints);
+            await Assert.That((await validation.RequireCommitAsync(repository.FullName, baseline, CancellationToken.None)).IsSuccess).IsTrue();
+            await Assert.That((await validation.RequireCommitAsync(repository.FullName, head, CancellationToken.None)).IsSuccess).IsTrue();
+            await Assert.That(endpoints.Processes).IsEqualTo(2);
         }
         finally
         {

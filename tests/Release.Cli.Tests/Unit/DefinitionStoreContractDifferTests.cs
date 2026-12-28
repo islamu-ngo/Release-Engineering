@@ -28,7 +28,7 @@ public sealed class DefinitionStoreContractDifferTests
             BaseOid,
             HeadOid,
             false,
-            new ContractDifferConfig("definition-store", [], Root: new SafeRelativePath("store"))));
+            new FileSelection([], new SafeRelativePath("store"), 3)));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e => e.Kind == "store-entry-removed" && e.Severity == ContractDiffSeverity.Breaking && e.Target == "sample-app/v1")).IsTrue();
