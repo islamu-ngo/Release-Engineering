@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Release.Cli.Tests.Actions;
+using static Release.Cli.Tests.Conformance.StandaloneBundle;
 
 namespace Release.Cli.Tests.Conformance;
 
@@ -10,8 +11,8 @@ internal static class StandaloneInventory
 {
     private const string Subject = "Wrong archive subject.";
     private const string Coverage = "Unexpected standalone components.";
-    private const string Stale = "Publish metadata differs from the executable.";
     private const string Prefix = "islamu:publish:";
+    private static readonly string[] Rids = ["linux-x64", "linux-arm64", "osx-arm64", "win-x64"];
 
     public static async Task VerifyAsync(string packages, string sboms, string version, string revision)
     {
@@ -19,7 +20,7 @@ internal static class StandaloneInventory
         string[] expected = await File.ReadAllLinesAsync(Path.Combine(work.Root, "tests/fixtures/ToolDistribution/expected/standalone-components.txt"));
         string? attempt = null;
         JsonNode? previous = null;
-        foreach (string rid in new[] { "linux-x64", "linux-arm64", "osx-arm64", "win-x64" })
+        foreach (string rid in Rids)
         {
             string name = Archive(version, rid);
             byte[] archive = await File.ReadAllBytesAsync(Path.Combine(packages, name));
@@ -37,7 +38,7 @@ internal static class StandaloneInventory
 
             string digest = Hash(archive);
             CheckSubject(report, name, digest);
-            CheckManifest(report, member, version, rid);
+            CheckManifest(report, member, version, rid, checkControls: true);
             string[] libraries = expected.Select(line => line.Replace("{version}", version, StringComparison.Ordinal)
                 .Replace("{rid}", rid, StringComparison.Ordinal)).ToArray();
             CheckComponents(report, libraries);
@@ -57,6 +58,11 @@ internal static class StandaloneInventory
 
     public static async Task VerifyTransitionAsync(string packages, string sboms, string previousSboms, string revision)
     {
+        foreach (string target in Rids)
+        {
+            await CheckDecoyAsync(previousSboms, sboms, target);
+        }
+
         const string rid = "osx-arm64";
         string name = Archive(FixtureRepository.Next, rid);
         var current = await ReadAsync(sboms, name);
@@ -88,7 +94,29 @@ internal static class StandaloneInventory
         Refuse(() => CheckManifest(stale, member, FixtureRepository.Next, rid), Stale);
     }
 
-    private static void CheckManifest(JsonNode report, byte[] member, string version, string rid)
+    private static async Task CheckDecoyAsync(string previousStage, string currentStage, string rid)
+    {
+        string name = Archive(FixtureRepository.First, rid);
+        var earlier = await ReadAsync(previousStage, name);
+        var current = await ReadAsync(currentStage, Archive(FixtureRepository.Next, rid));
+        byte[] archive = await File.ReadAllBytesAsync(Path.Combine(previousStage, name));
+        CheckSubject(earlier, name, Hash(archive));
+        byte[] original = await MemberAsync(archive, rid);
+        var prior = Properties(earlier);
+        var next = Properties(current);
+        byte[] designated = Convert.FromBase64String(prior["deps-base64"]);
+        byte[] incidental = Convert.FromBase64String(next["deps-base64"]);
+        if (Hash(original) != prior["member-sha256"] || Hash(designated) != prior["deps-sha256"]
+            || Hash(incidental) != next["deps-sha256"] || prior["deps-sha256"] == next["deps-sha256"]
+            || prior["rid"] != rid || next["rid"] != rid)
+        {
+            throw new InvalidDataException("Invalid decoy inputs.");
+        }
+
+        StandaloneBundle.CheckDecoy(original, designated, incidental);
+    }
+
+    private static void CheckManifest(JsonNode report, byte[] member, string version, string rid, bool checkControls = false)
     {
         var properties = Properties(report);
         byte[] manifest = Convert.FromBase64String(properties["deps-base64"]);
@@ -100,18 +128,7 @@ internal static class StandaloneInventory
             throw new InvalidDataException("Publish manifest digest mismatch.");
         }
 
-        // Qualification only: compare the entire captured input, never parse a bundle or assume an offset.
-        if (member.AsSpan().IndexOf(manifest.AsSpan()) < 0)
-        {
-            throw new InvalidDataException(Stale);
-        }
-
-        var deps = JsonNode.Parse(manifest)!;
-        if ((string?)deps["runtimeTarget"]?["name"] != $".NETCoreApp,Version=v10.0/{rid}"
-            || deps["libraries"]?[$"Release.Cli/{version}"] is null)
-        {
-            throw new InvalidDataException("Wrong SDK publish target.");
-        }
+        StandaloneBundle.Verify(member, manifest, version, rid, checkControls);
     }
 
     private static void CheckSubject(JsonNode report, string name, string digest)
@@ -134,20 +151,6 @@ internal static class StandaloneInventory
         {
             throw new InvalidDataException(Coverage);
         }
-    }
-
-    private static void Refuse(Action check, string reason)
-    {
-        try
-        {
-            check();
-        }
-        catch (InvalidDataException error) when (error.Message == reason)
-        {
-            return;
-        }
-
-        throw new InvalidOperationException($"Expected refusal: {reason}");
     }
 
     private static string Archive(string version, string rid) =>
