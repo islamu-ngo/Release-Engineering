@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using Release.Cli.Tests.Actions;
+using Release.Cli.Tests.Architecture;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 
@@ -15,6 +16,12 @@ internal static class ToolPayload
         await producer.RunAsync("git", ["clone", "--quiet", "--no-local", "--no-tags", "--no-checkout", work.Root, source]);
         string revision = (await producer.RunAsync("git", ["rev-parse", "HEAD"])).StandardOut.Trim();
         await producer.RunAsync("git", ["checkout", "--detach", revision], source);
+        if ((await producer.RunAsync("git", ["rev-parse", "--verify", "HEAD"], source)).StandardOut.Trim() != revision)
+        {
+            throw new InvalidDataException("producer revision");
+        }
+
+        var inputs = ProductImagePolicy.Inputs.Read(source);
         await producer.RunAsync("git", ["-c", "user.name=Publisher", "-c", "user.email=producer@example.invalid",
             "tag", "-a", $"v{version}", "-m", "Private build context"], source);
         string tag = $"refs/tags/v{version}";
@@ -23,6 +30,7 @@ internal static class ToolPayload
         producer.Env["RELEASE_VERSION"] = version;
         producer.Env["STAGE"] = repo.Stage;
         await producer.RunAsync("dotnet", [work.BuildHost, "package"], source);
+        var expected = PackageCensus.Expectations.Read(source, inputs);
         await StandaloneInventory.VerifyAsync(repo.Stage, repo.Stage, version, revision);
         if (version == FixtureRepository.Next)
         {
@@ -31,7 +39,7 @@ internal static class ToolPayload
         }
 
         string package = Path.Combine(repo.Stage, $"ISLAMU.Release.{version}.nupkg");
-        await ToolInstall.VerifyAsync(package, version, revision);
+        await ToolInstall.VerifyAsync(package, version, revision, expected);
         await Assert.That((await producer.RunAsync("git", ["status", "--porcelain"], source)).StandardOut).IsEmpty();
         string archive = Path.Combine(repo.Stage, $"islamu-release-cli-{version}-linux-x64.tar.gz");
         await producer.RunAsync("tar", ["-xzf", archive], repo.Output);

@@ -22,7 +22,7 @@ Use permissively licensed specialists for commodity mechanisms. Pin downloaded t
 | Container CVE scanning | **`Trivy`** | Apache-2.0 | Ad-hoc scanner wiring |
 | Keyless signing & SLSA provenance | **`cosign`** & **`actions/attest`** | Apache-2.0 / MIT | Custom signing/provenance plumbing |
 | Workflow linting & security auditing | **`actionlint`** & **`zizmor`** | MIT | Manual YAML review |
-| Compiled reference inspection (tests only) | **`Mono.Cecil`** (`0.11.6`) | MIT | Hand-decoded IL operands and signature grammar; project, package, public string and PDB checks stay separate |
+| Compiled reference inspection (tests only) | **`AsmResolver.DotNet`** (`6.1.0`) | MIT | Decodes IL and typed signatures without loading the inspected assembly. Platform metadata, string and PDB evidence stay independent. |
 
 `ISLAMU.Release` retains **only** what no third-party tool provides: SHA-256 binary verification (`toolchain.lock.json`), ISLAMU commit/scope/embargo/fragment policy & zero-PII projection, narrow repo-specific differs (`.env.example`, JSON Schema, EF migrations, Configurator Definition Store), single-read `TOCTOU`-free sealing (`SHA256SUMS`, `release-images.v1.json`, `release-packages.v1.json`), offline OpenSSH namespace verification, and offline changelog sync.
 
@@ -34,6 +34,8 @@ Use permissively licensed specialists for commodity mechanisms. Pin downloaded t
 - **`GitVersion`:** Heavy GitFlow branch-calculation heuristics unnecessary when offline-signed `v*` Git tags + `MinVer` are the single source of truth.
 
 ## Consequences
+
+- **Reader ownership:** AsmResolver replaces the archived direct Cecil dependency. The test project privately references `AsmResolver.DotNet` and locks `AsmResolver.PE`, `AsmResolver.PE.File` and `AsmResolver` at the same version. Coverage and ILLink can still supply Cecil as a tool file. Verify the compiled test references and packed CLI separately. Do not recover from a parser error by falling back to another reader.
 
 - **Automation ownership:** Use the SDK for restore, pack, publish and tool installation. Keep the existing read-only verifier for closure, consumer smoke and original-attempt receipts. The Linux smoke shares its trimmed executable with the Action rehearsal. Keep repository policy adapters for Dockerfile digests, local Action paths and unsigned audit/build lanes: syntax linting and general-purpose audits alone did not reject all three cases. No additional build framework, distributed helper or CI provider is needed.
 - **Positive:** Maintainers can change release policy without maintaining the OpenAPI comparison algorithm, Linux package formats, IL decoder or SBOM generator. Compare the maintenance cost of each replacement, not line counts across unrelated repositories.

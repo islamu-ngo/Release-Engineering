@@ -36,9 +36,15 @@ The non-packable `tests/TrimProbe` roots all three libraries to surface trim war
 
 Run `ArchitectureBoundaryTests` from the Release test build. Its serial distribution check evaluates each project and packs the CLI with `--no-build`. A successful run writes `architecture-census.txt` next to the test assembly with UTC time, checkout HEAD, roles, compile counts, declarations, assembly references and packed subjects. HEAD identifies the checkout, not a digest of uncommitted changes. Inspect the census again after merging.
 
-`CompiledReferences` uses Mono.Cecil only in the test project to read signatures and instruction operands. It attributes nested state machines to their enclosing type, including generic calls after `await`. `AssemblyIlInspector` separately reads the user-string heap and embedded PDB. Keep these checks independent of the project and package census. When upgrading TUnit or Cecil, verify the resolved `Mono.Cecil.dll` in the test output matches the direct package: the coverage extension also supplies a copy. Neither the reader nor the test host belongs in the CLI package.
+`AssemblyIlInspector` captures a single-module assembly once. Platform metadata supplies identities, the full user-string heap and embedded PDB evidence. `CompiledReferences` uses private `AsmResolver.DotNet` 6.1.0 with a throwing listener and no runtime context. Its visitor distinguishes a direct member from its generic arguments. A generated `MoveNext` keeps its own token and instruction offset under the enclosing policy owner. Run `CompiledReferenceTests` for decorated signatures, malformed late operands, cycle rejection, sidecar refusal and same-name isolation.
+
+Check `Release.Cli.Tests.dll` assembly references, not just filenames: require `AsmResolver.DotNet`, reject Cecil. Review `project.assets.json`, the test `.deps.json` and the selected files together. Coverage can supply `Mono.Cecil.dll` to the test output; ILLink carries a separate tool copy. Neither belongs in the CLI package. After changing these dependencies, run `PrimitivesTests` with `--coverage --coverage-output-format cobertura` and check for covered product lines.
 
 The gate compares first-party project and assembly identities, not arbitrary reflection targets, runtime plugin behavior or third-party dependency safety. The embedded PDB check includes methodless types, but does not attribute generated `.g.cs` code to authored files. Inspect the actual published and trimmed executables separately.
+
+Keep the platform `CustomAttribute.DecodeValue` provider limited to `InternalsVisibleTo`, `AssemblyMetadata`, `JsonSerializable` and the reviewed `JsonSourceGenerationOptions` shapes. It interprets type names locally and knows the underlying types of the selected JSON enums. A new named option needs an explicit case and fixture. Other attribute constructor dependencies do not imply their payloads were decoded.
+
+Use the ordinary `src/Release.Cli/bin/Release/net10.0/publish` produced by the same pack for byte comparisons. Capture both source inputs from the detached producer before invoking `package`. Keep those expectations unchanged when mutating the ZIP. A wrong assembly behind a valid filename must fail identity; changing bytes without changing identity must fail the publish comparison. Neither case is covered by an installed-file comparison alone.
 
 The pinned zizmor action forwards its token input to `GH_TOKEN`, even with online audits disabled. An empty value fails argument parsing. Reproduce the credential-free invocation with `GH_TOKEN=offline ZIZMOR_OFFLINE=true zizmor --strict-collection --no-online-audits -- .github/workflows actions` in addition to the pedantic scan. The literal `offline` is not a credential.
 
@@ -82,6 +88,10 @@ Build the CLI, tests and `Release.Build` serially in Release and provision all f
 The test assumes the caller has verified the bundle and serialized publication per tag. Rechecking the draft, asset IDs and remote tag immediately before `PATCH` narrows but cannot eliminate concurrent edits by other writers. The fixture does not test GitHub permissions, HTTP redirects or server-side immutability.
 
 ## Consumer conformance
+
+`StandaloneInventory` checks the archive subject, member digest, Syft components and captured SDK manifest. `StandaloneBundle` uses AsmResolver's directory on the same member bytes, not a byte search. Require unique `DepsJson` and `RuntimeConfigJson` entries at `Release.Cli.deps.json` and `Release.Cli.runtimeconfig.json`, the expected runtime, the trimmed SDK target's managed and satellite inventory and the four embedded product identities. Inspect the trimmed entry points without applying untrimmed friend or reference rules. Fail on compressed selected content, unreadable entries or inconsistent sizes rather than falling back.
+
+The full two-version test appends the newer manifest to a private copy of each earlier executable. On that same copy, require the earlier manifest to match and the newer one to fail the selector. Never run this copy. Keep the independent stale-SBOM transition, wrong roles, duplicate paths, missing entries, truncated directory, tooling and identity controls. This fixture covers our pinned SDK outputs, not arbitrary binaries or native execution on the other three hosts.
 
 **Linux x64, local evidence only.** A local fixture can see a write attempt, but cannot prove a hosted identity. Running CI in the provider can prove native execution, but cannot show whether a consumer signs as itself.
 

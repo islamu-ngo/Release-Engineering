@@ -24,6 +24,42 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-26 Europe/Brussels] — Presence does not identify a bundle manifest
+
+**Context**: The standalone qualification fixture builds two versions for Linux x64 and arm64, macOS arm64 and Windows x64.
+
+**Symptom / Observation**: For every RID, appending the 0.1.1 dependency manifest to a private copy of the 0.1.0 executable fooled the old byte search. The bundle directory on that same copy still selected 0.1.0.
+
+**Root Cause**: Containment has no notion of path, role or uniqueness. An unrelated digest mismatch could also mask an ineffective selector test.
+
+**Resolution**: Select the single designated uncompressed entry, compare it to the captured SDK bytes, and reject the incidental manifest specifically as stale. Keep the independent transition and SBOM controls. Run `RELEASE_CONFORMANCE=full unshare -Urn dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build` after provisioning.
+
+**Why This Matters for Future Work**: A structured match on our SDK outputs does not establish native execution or authenticate a host. Do not execute the decoy.
+
+**References**: `tests/Release.Cli.Tests/Conformance/StandaloneBundle.cs`, `docs/internal/TESTING.md`.
+
+**Promotion Consideration**: Keep this counterexample in the journal and the verification scope in the testing guide.
+
+---
+
+[2026-12-26 Europe/Brussels] — A bundled reader is not a direct dependency
+
+**Context**: Replacing the compiled architecture reader changed the supplier of `Mono.Cecil.dll` without removing the file from test output.
+
+**Symptom / Observation**: Before the swap the output SHA-256 started `831dca77470d` (direct 0.11.6). Afterwards it started `ad49c49262c3` (coverage 18.9.0). ILLink 10.0.15 shipped a third file starting `e163a5ed9f28`.
+
+**Root Cause**: NuGet assets include files owned by other packages. A filename search cannot say whether the compiler used that assembly, and a lock graph cannot enumerate every file.
+
+**Resolution**: Compare `sha256sum` on the selected output and the files listed by `obj/project.assets.json`. Inspect `Release.Cli.Tests.deps.json` and run `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build -- --treenode-filter '/*/*/*CompiledReferenceTests/*'` to check the compiled reference table independently.
+
+**Why This Matters for Future Work**: Removing just a package pin can leave old code compiling via a coverage asset. Check the packed consumer separately.
+
+**References**: `tests/Release.Cli.Tests/Architecture/CompiledReferenceTests.cs`, `docs/internal/TESTING.md`.
+
+**Promotion Consideration**: Selection checks belong in the testing guide; the measured hashes stay here.
+
+---
+
 [2026-12-15 Europe/Brussels] — A successful restore is not a consumer check
 
 **Context**: Rehearsal and CI both exercise the tool outside this checkout.
