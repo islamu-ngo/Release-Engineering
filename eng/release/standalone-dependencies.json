@@ -17,9 +17,9 @@
       "contentHash": "Bjklzc5NoxqAGFi7BcGlY2TWAdB06Bq3a5sfRr3ubMRU80Mf98eyq3Y2UgR6xRV0TLznZmfe5T7mUjOunRNcdA==",
       "archiveSha512": "DIbb6qLJt0eF3zezmWv/T2QOv2sspkwkJKhl6TWSJNAPqr3pIG1LasE52Dr6zyh5KKOL4+25nS1Uzxca5qsKMg=="
     },
-    "YamlDotNet/18.1.0": {
-      "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw==",
-      "archiveSha512": "uexuIxt7kIGaWlp+Kj5VTtEAEiBflxLokLafpX9XDQKb2jaTddiolLlHbFcXZrmFxe6va0dLrpu51HtZQnSrzg=="
+    "YamlDotNet/18.1.2": {
+      "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w==",
+      "archiveSha512": "lR1zX7HbKlNMyjGXZ83oNhqdIBh7GsGw7TZi0O6SSmUty/AESi+xWmUeTKryX03ZWA+mlwm0+aPs/nc46/JURQ=="
     }
   },
   "targets": {
