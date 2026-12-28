@@ -153,7 +153,7 @@ public sealed partial class CliEndToEndTests
         await AssertCommandOkAsync(["--repo", repoRoot, "sync-public-changelog", "--check"], "sync_public_changelog_ok: releases=1");
     }
 
-    private static async Task InitializeSyntheticRepoAsync(EphemeralSshTrustFixture steward, string repoRoot, bool createFragment = false)
+    internal static async Task InitializeSyntheticRepoAsync(EphemeralSshTrustFixture steward, string repoRoot, bool createFragment = false)
     {
         await steward.RunGitAsync(repoRoot, "init", "-q");
         await steward.RunGitAsync(repoRoot, "config", "user.name", "ISLAMU Steward");

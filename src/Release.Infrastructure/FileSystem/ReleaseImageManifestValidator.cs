@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Release.Infrastructure.FileSystem;
@@ -13,25 +12,13 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
         SemVerVersion expectedVersion,
         GitOid expectedCommitOid)
     {
-        ReleaseImageManifestDocument? document;
-        try
+        var catalog = ImageCatalogReader.Read(jsonContent);
+        if (!catalog.IsSuccess)
         {
-            document = JsonSerializer.Deserialize(jsonContent, ReleaseJsonContext.Default.ReleaseImageManifestDocument);
-        }
-        catch (JsonException ex)
-        {
-            return OperationResult.Fail<ReleaseImageManifestDocument>(
-                DiagnosticCodes.ImageManifestInvalid,
-                $"Failed to parse release-images.v1.json: {ex.Message}");
+            return catalog;
         }
 
-        if (document is null || document.SchemaVersion != 1 || document.Images is null)
-        {
-            return OperationResult.Fail<ReleaseImageManifestDocument>(
-                DiagnosticCodes.ImageManifestInvalid,
-                "release-images.v1.json must declare schemaVersion 1 and a non-null images array.");
-        }
-
+        ReleaseImageManifestDocument document = catalog.Value!;
         if (!string.Equals(document.Version, expectedVersion.Value, StringComparison.Ordinal)
             || !string.Equals(document.CommitOid, expectedCommitOid.Value, StringComparison.Ordinal))
         {
@@ -64,21 +51,21 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Undeclared container image '{entry.ImageName}' in release-images.v1.json.");
+                    "The catalog contains an undeclared image.");
             }
 
             if (!seenNames.Add(entry.ImageName))
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Duplicate container image '{entry.ImageName}' in release-images.v1.json.");
+                    "The catalog contains a duplicate image.");
             }
 
             if (!OciDigestRegex().IsMatch(entry.Digest))
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Container image '{entry.ImageName}' has invalid OCI digest '{entry.Digest}'.");
+                    "Each image needs a lowercase SHA-256 digest.");
             }
 
             OperationResult<HashSet<string>> registriesResult = ValidateImageReferences(entry);
@@ -95,23 +82,22 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Container image '{entry.ImageName}' does not have uniform multi-registry coverage.");
+                    "All configured images must cover the same registries.");
             }
         }
 
-        string? missing = expectedNames.FirstOrDefault(name => !seenNames.Contains(name));
-        return missing is not null
-            ? OperationResult.Fail(DiagnosticCodes.ImageManifestInvalid, $"Configured container image '{missing}' is missing from release-images.v1.json.")
+        return seenNames.Count != expectedNames.Count
+            ? OperationResult.Fail(DiagnosticCodes.ImageManifestInvalid, "A configured image is missing from the catalog.")
             : OperationResult.Ok();
     }
 
     private static OperationResult<HashSet<string>> ValidateImageReferences(ReleaseImageEntry entry)
     {
-        if (entry.CanonicalReferences is null || entry.CanonicalReferences.Count == 0)
+        if (entry.CanonicalReferences.Count == 0)
         {
             return OperationResult.Fail<HashSet<string>>(
                 DiagnosticCodes.ImageManifestInvalid,
-                $"Container image '{entry.ImageName}' must list at least one canonical @sha256: reference.");
+                "Each image must list at least one canonical @sha256: reference.");
         }
 
         HashSet<string> registries = new(StringComparer.Ordinal);
@@ -123,7 +109,7 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
             {
                 return OperationResult.Fail<HashSet<string>>(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Reference '{reference}' for image '{entry.ImageName}' must be digest-pinned with '{requiredSuffix}'.");
+                    "Each image reference must match the declared digest.");
             }
 
             string repositoryPart = reference[..^requiredSuffix.Length];
@@ -132,7 +118,7 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
             {
                 return OperationResult.Fail<HashSet<string>>(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Reference '{reference}' must include a registry host and zero mutable tags.");
+                    "Image references must include a registry host and no mutable tags.");
             }
 
             string registryHost = repositoryPart[..slashIndex];
@@ -140,7 +126,7 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
             {
                 return OperationResult.Fail<HashSet<string>>(
                     DiagnosticCodes.ImageManifestInvalid,
-                    $"Duplicate registry '{registryHost}' for image '{entry.ImageName}'.");
+                    "An image cannot repeat a registry.");
             }
         }
 

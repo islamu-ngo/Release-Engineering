@@ -32,6 +32,12 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
 
+### Image catalog
+
+`release-images.v1.json` requires exactly `schemaVersion` (integer `1`), `version` and `commitOid` (strings matching the release), and `images` (array). Each image requires exactly `imageName`, `digest` and `canonicalReferences`, a nonempty array of strings. Supply one entry per configured image. An empty array is valid only when no images are configured.
+
+Field names are case-sensitive. Missing, unknown, repeated, null or wrongly typed values are invalid, including null array elements and duplicate names expressed with JSON escapes. Both `prepare` and `seal-artifacts` reject malformed catalogs with `image_manifest_invalid` (exit 2) without promoting output.
+
 ### Changelog destinations
 
 Run `sync-public-changelog` in a private checkout with one writer. The page and inventory must be separate, unlinked files. Neither may contain the other or overlap the configured archive or `--sealed-artifacts-root`, even if only letter case differs. Siblings such as `docs/a` and `docs/ab` are valid. A relative override starts at the working directory, must exist and never changes published links. Only an absent default archive can bootstrap a new ledger without an archive directory.

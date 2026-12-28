@@ -13,6 +13,35 @@ public sealed class ReleaseImageManifestValidatorTests
     private const string DigestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     [Test]
+    [Arguments("null")]
+    [Arguments("{}")]
+    [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":null}""")]
+    [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":{}}""")]
+    [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":[null]}""")]
+    [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":[],"images":[]}""")]
+    [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":[],"im\u0061ges":[]}""")]
+    [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":[],"private-marker":0}""")]
+    public async Task InvalidEnvelope_RejectsEvenWhenNoImagesAreConfigured(string json)
+    {
+        ReleaseImageManifestValidator validator = new(new([], []));
+        var result = validator.ParseAndValidate(json.Replace("HEAD", SampleCommit, StringComparison.Ordinal),
+            SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
+        await Assert.That(result.DiagnosticCode).IsEqualTo("image_manifest_invalid");
+        await Assert.That(result.Message!).DoesNotContain("private-marker");
+    }
+
+    [Test]
+    public async Task EmptyCatalog_WithNoConfiguredImages_IsValid()
+    {
+        ReleaseImageManifestValidator validator = new(new([], []));
+        var result = validator.ParseAndValidate(
+            $$"""{"schemaVersion":1,"version":"0.1.0","commitOid":"{{SampleCommit}}","images":[]}""",
+            SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value!.Images).IsEmpty();
+    }
+
+    [Test]
     public async Task ParseAndValidate_WhenAllConfiguredImagesHaveUniformMultiRegistryDigestRefs_SucceedsAsync()
     {
         DeliverablesConfig deliverables = new(["api", "web"], []);
