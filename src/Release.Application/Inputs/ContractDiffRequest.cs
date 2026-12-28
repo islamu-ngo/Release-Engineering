@@ -5,6 +5,6 @@ public sealed record ContractDiffRequest(
     GitOid? BaseCommitOid,
     GitOid HeadCommitOid,
     bool IsInitialRelease,
-    ContractDifferConfig DifferConfig,
+    ComparisonTargets Targets,
     string? ToolchainCacheDirectory = null,
     string? OverrideToolchainLockPath = null);

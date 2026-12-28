@@ -10,12 +10,17 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.BaseCommitOid is null || request.DifferConfig.Root is null)
+        if (request.Targets is not FileSelection { Root: { } root })
+        {
+            return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected a definition store root.");
+        }
+
+        if (request.BaseCommitOid is null)
         {
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
-        string storeRoot = request.DifferConfig.Root.Value.Value;
+        string storeRoot = root.Value;
         OperationResult<IReadOnlyList<GitTreeFile>> baseFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, storeRoot, cancellationToken);
         OperationResult<IReadOnlyList<GitTreeFile>> headFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.HeadCommitOid, storeRoot, cancellationToken);
         if (!baseFiles.IsSuccess)

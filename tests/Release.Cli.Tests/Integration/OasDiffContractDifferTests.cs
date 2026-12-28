@@ -73,7 +73,7 @@ public sealed class OasDiffContractDifferTests
             BaseCommitOid: BaseOid,
             HeadCommitOid: HeadOid,
             IsInitialRelease: false,
-            DifferConfig: new ContractDifferConfig("oasdiff", [new SafeRelativePath("docs/openapi/v1.json")]));
+            Targets: new FileSelection([new SafeRelativePath("docs/openapi/v1.json")], null, 1));
 
         OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(request);
 
@@ -100,7 +100,7 @@ public sealed class OasDiffContractDifferTests
             BaseCommitOid: BaseOid,
             HeadCommitOid: HeadOid,
             IsInitialRelease: false,
-            DifferConfig: new ContractDifferConfig("oasdiff", [new SafeRelativePath("docs/openapi/v1.json")]));
+            Targets: new FileSelection([new SafeRelativePath("docs/openapi/v1.json")], null, 1));
 
         OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(request);
 

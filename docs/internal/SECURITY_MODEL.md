@@ -66,4 +66,5 @@ The public changelog verifies the OpenSSH principal locally. Neither its Markdow
 
 - Anchor all strict identifier, SemVer, tag, digest, and namespace regexes with `\A...\z` (never `^...$` where `.NET` `$` matches before a trailing `\n`).
 - Set explicit regex match timeouts on every compiled/generated regex to prevent catastrophic backtracking (`ReDoS`).
+- Treat the complete immutable image reference as the signing identity, not merely its digest. `ImmutableImageReference` enforces the supported lowercase host and segmented repository grammar before preparation or sealing. Require the exact declared digest, one owner per reference and uniform registry coverage. Keep the caller's `subjects.sh` independent: exercise its image leg with literal valid and invalid names and a complete offline inventory, never with signing credentials.
 - Reject relative path traversal (`..`), symlinks escaping staging directories, and non-normalized path separators when hashing or unpacking artifacts.

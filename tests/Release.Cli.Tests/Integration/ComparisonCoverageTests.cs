@@ -10,6 +10,35 @@ namespace Release.Cli.Tests.Integration;
 public sealed class ComparisonCoverageTests
 {
     [Test]
+    [Arguments("paths: [db, db/Migrations]")]
+    [Arguments("paths: [db/Migrations, db]")]
+    [Arguments("root: db")]
+    public async Task Diff_OneRealMigrationHasOneFindingAndOneComparedPath(string selector)
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        var (repo, _, baseline) = await InitializeAsync(fixture, $"\n    - kind: ef-migrations\n      {selector}");
+        const string migration = "db/Migrations/20261215000000_Index.cs";
+        Directory.CreateDirectory(Path.Combine(repo, "db/Migrations"));
+        await File.WriteAllTextAsync(Path.Combine(repo, migration), "class Index {}\n");
+        await fixture.RunGitAsync(repo, "add", migration);
+        await fixture.RunGitAsync(repo, "commit", "-m", "fix(cli): index the selected table");
+        string head = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        string destination = Path.Combine(repo, "migrations.json");
+        var result = await InvokeAsync(repo, ["diff-contracts", "--base", baseline, "--head", head, "--output", destination]);
+        await Assert.That(result.Exit).IsEqualTo(0);
+        using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(destination));
+        var row = document.RootElement.GetProperty("coverage").EnumerateArray().Single(
+            item => item.GetProperty("family").GetString() == "migrations");
+        await Assert.That(row.GetProperty("state").GetString()).IsEqualTo("compared");
+        await Assert.That(row.GetProperty("targetCount").GetInt32()).IsEqualTo(1);
+        var changes = document.RootElement.GetProperty("changes");
+        await Assert.That(changes.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(changes[0].GetProperty("kind").GetString()).IsEqualTo("migration-added");
+        await Assert.That(changes[0].GetProperty("path").GetString()).IsEqualTo(migration);
+        await Assert.That(changes[0].GetProperty("target").GetString()).IsEqualTo("20261215000000_Index");
+    }
+
+    [Test]
     public async Task Diff_IdenticalSelectedFileReportsOneComparedTargetAndNoFindings()
     {
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();

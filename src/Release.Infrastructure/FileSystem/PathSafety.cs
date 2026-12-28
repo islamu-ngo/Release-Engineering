@@ -5,13 +5,12 @@ public static class PathSafety
     public static bool Overlap(string first, string second) =>
         Contains(first, second) || Contains(second, first);
 
-    private static bool Contains(string root, string candidate)
-    {
-        string relative = Path.GetRelativePath(root, candidate);
-        return !Path.IsPathRooted(relative)
-            && relative != ".."
-            && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
-    }
+    private static bool Contains(string root, string candidate) =>
+        !EscapesRoot(Path.GetRelativePath(root, candidate));
+
+    private static bool EscapesRoot(string relative) =>
+        Path.IsPathRooted(relative) || relative == ".."
+        || relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
 
     public static OperationResult EnsureNoLinkedAncestor(string path)
     {
@@ -45,7 +44,7 @@ public static class PathSafety
             return OperationResult.Ok();
         }
 
-        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+        if (EscapesRoot(relative))
         {
             return OperationResult.Fail(
                 "path_escape_rejected",
@@ -114,8 +113,6 @@ public static class PathSafety
             return OperationResult.Fail("path_invalid", $"Destination '{destinationPath}' has no parent directory.");
         }
 
-        Directory.CreateDirectory(directory);
-
         if (!overwrite && File.Exists(fullDestination))
         {
             return OperationResult.Fail(
@@ -123,43 +120,56 @@ public static class PathSafety
                 $"Refusing to overwrite existing sealed output file '{fullDestination}'.");
         }
 
-        string tempPath = Path.Combine(directory, $".islamu-tmp-{Guid.NewGuid():N}");
         try
         {
-            await using (FileStream stream = new(
-                tempPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 81920,
-                useAsync: true))
+            return await StageFileAsync(fullDestination, content, temporary =>
             {
-                await stream.WriteAsync(content, cancellationToken);
-                await stream.FlushAsync(cancellationToken);
-            }
-
-            if (!overwrite && File.Exists(fullDestination))
-            {
-                File.Delete(tempPath);
-                return OperationResult.Fail(
-                    "output_exists_no_clobber",
-                    $"Refusing to overwrite existing sealed output file '{fullDestination}'.");
-            }
-
-            File.Move(tempPath, fullDestination, overwrite);
-            return OperationResult.Ok();
+                File.Move(temporary, fullDestination, overwrite);
+                return Task.FromResult(OperationResult.Ok());
+            }, cancellationToken);
         }
         catch (IOException ex) when (!overwrite && File.Exists(fullDestination))
         {
-            TryDeleteTempFile(tempPath);
             return OperationResult.Fail(
                 "output_exists_no_clobber",
                 $"Refusing to overwrite existing output '{fullDestination}': {ex.Message}");
         }
         catch (IOException ex)
         {
-            TryDeleteTempFile(tempPath);
             return OperationResult.Fail("io_write_failed", $"Failed writing '{fullDestination}': {ex.Message}");
+        }
+    }
+
+    internal static async Task<OperationResult> StageFileAsync(
+        string destination, ReadOnlyMemory<byte> content, Func<string, Task<OperationResult>> promote,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string parent = Path.GetDirectoryName(destination)!;
+        Directory.CreateDirectory(parent);
+        string temporary = Path.Combine(parent, $".islamu-tmp-{Guid.NewGuid():N}");
+        FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            bufferSize: 81920, useAsync: true);
+        bool promoted = false;
+        try
+        {
+            await using (stream)
+            {
+                await stream.WriteAsync(content, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await promote(temporary);
+            promoted = result.IsSuccess;
+            return result;
+        }
+        finally
+        {
+            if (!promoted)
+            {
+                TryDeleteTempFile(temporary);
+            }
         }
     }
 
@@ -196,7 +206,7 @@ public static class PathSafety
                 File.Delete(tempPath);
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best-effort cleanup of abandoned staging temp file.
         }

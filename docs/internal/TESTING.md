@@ -54,6 +54,7 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - Valid signature from an unenrolled or revoked key → **rejected**.
    - Tag name containing a trailing newline (`v0.1.0\n`) → **rejected** (`\z` anchor).
 2. **Artifact Sealing (`Contracts/`):**
+   - `ReleaseImageManifestValidatorTests` supplies literal malformed envelopes and checks the empty catalog. `ImageCatalogTests` runs both commands as child processes against the same malformed entries and a valid control. Require exit 2, one safe `image_manifest_invalid` diagnostic, no success output, no stage or destination and no reflected fields. An abort is a failed test. Strict decoding belongs only to `ImageCatalogReader`, not the shared generated context's defaults.
    - Single-byte tamper in any sealed file after `SHA256SUMS` generation → **detected & rejected**.
    - Path traversal (`../escape.txt`) or symlink escaping staging directory → **rejected**.
    - Non-deterministic map/file ordering across platforms → **normalized & identical bytes**.

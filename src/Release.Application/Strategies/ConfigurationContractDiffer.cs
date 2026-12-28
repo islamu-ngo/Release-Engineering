@@ -16,8 +16,13 @@ public sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
-        IReadOnlyList<SafeRelativePath> targets = request.DifferConfig.Paths.Count > 0
-            ? request.DifferConfig.Paths
+        if (request.Targets is not FileSelection files)
+        {
+            return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected configuration files.");
+        }
+
+        IReadOnlyList<SafeRelativePath> targets = files.Paths.Count > 0
+            ? files.Paths
             : [DefaultEnvExamplePath];
 
         List<ContractDiffEntry> entries = [];

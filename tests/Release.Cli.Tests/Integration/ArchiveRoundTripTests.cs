@@ -64,7 +64,7 @@ public sealed class ArchiveRoundTripTests
 
         ReleaseWorkspace workspace = new();
         RepositoryFiles files = new();
-        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(new ProcessRunner()), files), files, new PublicChangelogSynchronizer());
+        SyncLedger sync = new(workspace, new VerifyRelease(workspace, new SshBlobSignatureVerifier(new ProcessRunner()), files), new PublicChangelogSynchronizer());
         var verified = await sync.SynchronizeAsync(Config, checkout, allowedSignersOverridePath: signers);
         await Assert.That(verified.IsSuccess).IsTrue();
         await Assert.That(verified.Value!.ReleaseCount).IsEqualTo(1);
