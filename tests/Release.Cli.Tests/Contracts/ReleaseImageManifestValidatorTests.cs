@@ -31,6 +31,54 @@ public sealed class ReleaseImageManifestValidatorTests
     }
 
     [Test]
+    [Arguments("one", "one", false)]
+    [Arguments("one", "two", true)]
+    public async Task SameDigest_RequiresDistinctReferencesAcrossConfiguredImages(string first, string second, bool accepted)
+    {
+        ReleaseImageManifestValidator validator = new(new(["first", "second"], []));
+        string json = $$"""
+            {"schemaVersion":1,"version":"0.1.0","commitOid":"{{SampleCommit}}","images":[
+              {"imageName":"second","digest":"{{DigestA}}","canonicalReferences":["ghcr.io/{{second}}@{{DigestA}}"]},
+              {"imageName":"first","digest":"{{DigestA}}","canonicalReferences":["ghcr.io/{{first}}@{{DigestA}}"]}
+            ]}
+            """;
+
+        var result = validator.ParseAndValidate(json, SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
+        await Assert.That(result.IsSuccess).IsEqualTo(accepted);
+        if (accepted)
+        {
+            await Assert.That(result.Value!.Images[0].ImageName).IsEqualTo("first");
+            await Assert.That(result.Value.Images[1].ImageName).IsEqualTo("second");
+        }
+        else
+        {
+            await Assert.That(result.DiagnosticCode).IsEqualTo("image_manifest_invalid");
+        }
+    }
+
+    [Test]
+    [Arguments("mismatch")]
+    [Arguments("newline")]
+    [Arguments("same-host")]
+    public async Task NonCanonicalReferenceSet_IsRejected(string scenario)
+    {
+        ReleaseImageManifestValidator validator = new(new(["app"], []));
+        string other = scenario switch
+        {
+            "newline" => $"registry/app@{DigestA}\\n",
+            "same-host" => $"ghcr.io/other@{DigestA}",
+            _ => $"registry/app@{DigestB}",
+        };
+        string json = $$"""
+            {"schemaVersion":1,"version":"0.1.0","commitOid":"{{SampleCommit}}","images":[
+              {"imageName":"app","digest":"{{DigestA}}","canonicalReferences":["ghcr.io/app@{{DigestA}}","{{other}}"]}
+            ]}
+            """;
+        var result = validator.ParseAndValidate(json, SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
+        await Assert.That(result.DiagnosticCode).IsEqualTo("image_manifest_invalid");
+    }
+
+    [Test]
     public async Task EmptyCatalog_WithNoConfiguredImages_IsValid()
     {
         ReleaseImageManifestValidator validator = new(new([], []));

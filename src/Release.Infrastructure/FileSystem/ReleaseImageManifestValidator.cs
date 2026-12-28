@@ -1,10 +1,7 @@
-using System.Text.RegularExpressions;
-
 namespace Release.Infrastructure.FileSystem;
 
-internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig deliverables)
+internal sealed class ReleaseImageManifestValidator(DeliverablesConfig deliverables)
 {
-    private const int RegexTimeoutMs = 100;
     private readonly DeliverablesConfig _deliverables = deliverables;
 
     public OperationResult<ReleaseImageManifestDocument> ParseAndValidate(
@@ -43,6 +40,7 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
     {
         HashSet<string> expectedNames = _deliverables.Images.ToHashSet(StringComparer.Ordinal);
         HashSet<string> seenNames = new(StringComparer.Ordinal);
+        HashSet<ImmutableImageReference> references = [];
         HashSet<string>? baselineRegistries = null;
 
         foreach (ReleaseImageEntry entry in images)
@@ -61,14 +59,7 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
                     "The catalog contains a duplicate image.");
             }
 
-            if (!OciDigestRegex().IsMatch(entry.Digest))
-            {
-                return OperationResult.Fail(
-                    DiagnosticCodes.ImageManifestInvalid,
-                    "Each image needs a lowercase SHA-256 digest.");
-            }
-
-            OperationResult<HashSet<string>> registriesResult = ValidateImageReferences(entry);
+            OperationResult<HashSet<string>> registriesResult = ValidateImageReferences(entry, references);
             if (!registriesResult.IsSuccess)
             {
                 return registriesResult;
@@ -91,7 +82,8 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
             : OperationResult.Ok();
     }
 
-    private static OperationResult<HashSet<string>> ValidateImageReferences(ReleaseImageEntry entry)
+    private static OperationResult<HashSet<string>> ValidateImageReferences(
+        ReleaseImageEntry entry, HashSet<ImmutableImageReference> references)
     {
         if (entry.CanonicalReferences.Count == 0)
         {
@@ -101,28 +93,23 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
         }
 
         HashSet<string> registries = new(StringComparer.Ordinal);
-        string requiredSuffix = "@" + entry.Digest;
 
         foreach (string reference in entry.CanonicalReferences)
         {
-            if (!reference.EndsWith(requiredSuffix, StringComparison.Ordinal))
+            var parsed = ImmutableImageReference.Parse(reference, entry.Digest);
+            if (!parsed.IsSuccess)
+            {
+                return OperationResult.FailFrom<HashSet<string>>(parsed);
+            }
+
+            if (!references.Add(parsed.Value))
             {
                 return OperationResult.Fail<HashSet<string>>(
                     DiagnosticCodes.ImageManifestInvalid,
-                    "Each image reference must match the declared digest.");
+                    "Each immutable reference must belong to exactly one catalog entry.");
             }
 
-            string repositoryPart = reference[..^requiredSuffix.Length];
-            int slashIndex = repositoryPart.IndexOf('/', StringComparison.Ordinal);
-            if (slashIndex <= 0 || repositoryPart.Contains(':', StringComparison.Ordinal))
-            {
-                return OperationResult.Fail<HashSet<string>>(
-                    DiagnosticCodes.ImageManifestInvalid,
-                    "Image references must include a registry host and no mutable tags.");
-            }
-
-            string registryHost = repositoryPart[..slashIndex];
-            if (!registries.Add(registryHost))
+            if (!registries.Add(parsed.Value.Registry))
             {
                 return OperationResult.Fail<HashSet<string>>(
                     DiagnosticCodes.ImageManifestInvalid,
@@ -132,7 +119,4 @@ internal sealed partial class ReleaseImageManifestValidator(DeliverablesConfig d
 
         return OperationResult.Ok<HashSet<string>>(registries);
     }
-
-    [GeneratedRegex(@"\Asha256:[0-9a-f]{64}\z", RegexOptions.CultureInvariant, RegexTimeoutMs)]
-    private static partial Regex OciDigestRegex();
 }

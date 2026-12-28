@@ -38,6 +38,10 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 
 Field names are case-sensitive. Missing, unknown, repeated, null or wrongly typed values are invalid, including null array elements and duplicate names expressed with JSON escapes. Both `prepare` and `seal-artifacts` reject malformed catalogs with `image_manifest_invalid` (exit 2) without promoting output.
 
+Use `registry/repository@sha256:` followed by the same 64 lowercase hexadecimal digits as `digest`. Start the registry with a lowercase ASCII letter or digit and use only lowercase letters, digits, dots and hyphens. Each path segment consists of lowercase ASCII letters or digits separated by a period, one or two underscores, or one or more hyphens. No empty segments, ports, tags, whitespace or automatic case conversion. For example, `ghcr.io/sample/web__app` and `ghcr.io/sample/web--app` are supported names; `ghcr.io/sample/App` is not.
+
+List each registry once per image and cover the same set of registries for every image. Different names may share a digest, but each full reference must occur exactly once across the catalog.
+
 ### Changelog destinations
 
 Run `sync-public-changelog` in a private checkout with one writer. The page and inventory must be separate, unlinked files. Neither may contain the other or overlap the configured archive or `--sealed-artifacts-root`, even if only letter case differs. Siblings such as `docs/a` and `docs/ab` are valid. A relative override starts at the working directory, must exist and never changes published links. Only an absent default archive can bootstrap a new ledger without an archive directory.
