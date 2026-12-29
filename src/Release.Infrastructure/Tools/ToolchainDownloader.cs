@@ -8,7 +8,6 @@ namespace Release.Infrastructure.Tools;
 public sealed class ToolchainDownloader : IToolchainDownloader
 {
     private const long MaximumArchiveBytes = 256L * 1024 * 1024;
-    private const long MaximumExecutableBytes = 256L * 1024 * 1024;
     private const int StreamBufferBytes = 80 * 1024;
 
     private readonly ToolchainStore _store;
@@ -224,163 +223,111 @@ public sealed class ToolchainDownloader : IToolchainDownloader
         }
     }
 
-    private static Task<OperationResult> ExtractExecutableSafelyAsync(
+    private static async Task<OperationResult> ExtractExecutableSafelyAsync(
         ResolvedToolLockEntry entry,
         string archivePath,
         string destinationExePath,
         CancellationToken cancellationToken)
     {
-        if (entry.ArchiveName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
-            || entry.ArchiveName.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+        ExecutableSelection selection = new(entry.ExecutableName, destinationExePath);
+        try
         {
-            return ExtractFromTarGzAsync(entry.ExecutableName, archivePath, destinationExePath, cancellationToken);
-        }
+            if (entry.ArchiveName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
+                || entry.ArchiveName.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+            {
+                return await ExtractFromTarGzAsync(selection, archivePath, cancellationToken);
+            }
 
-        if (entry.ArchiveName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            if (entry.ArchiveName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                return await ExtractFromZipAsync(selection, archivePath, cancellationToken);
+            }
+
+            return OperationResult.Fail("toolchain_archive_unsupported", "Unsupported tool archive extension.");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
-            return ExtractFromZipAsync(entry.ExecutableName, archivePath, destinationExePath, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ExecutableSelection.InvalidArchive();
         }
-
-        return Task.FromResult(OperationResult.Fail(
-            "toolchain_archive_unsupported",
-            $"Unsupported archive extension for '{entry.ArchiveName}'."));
     }
 
     private static async Task<OperationResult> ExtractFromTarGzAsync(
-        string executableName,
+        ExecutableSelection selection,
         string archivePath,
-        string destinationExePath,
         CancellationToken cancellationToken)
     {
         await using FileStream fileStream = File.OpenRead(archivePath);
         await using GZipStream gzipStream = new(fileStream, CompressionMode.Decompress);
         await using TarReader reader = new(gzipStream);
 
-        bool foundExecutable = false;
         TarEntry? tarEntry;
         while ((tarEntry = await reader.GetNextEntryAsync(copyData: false, cancellationToken)) is not null)
         {
             if (IsForbiddenTarEntryType(tarEntry.EntryType))
             {
-                return OperationResult.Fail(
-                    "toolchain_archive_unsafe_entry",
-                    $"Tar archive contains forbidden entry type '{tarEntry.EntryType}' at '{tarEntry.Name}'.");
+                return ExecutableSelection.UnsafeEntry();
             }
 
-            OperationResult pathCheck = ValidateArchiveEntryName(tarEntry.Name);
-            if (!pathCheck.IsSuccess)
+            var selected = selection.Select(tarEntry.Name,
+                tarEntry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile);
+            if (!selected.IsSuccess)
             {
-                return pathCheck;
+                return selected;
             }
 
-            if (tarEntry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
-            {
-                continue;
-            }
-
-            string normalized = NormalizeArchivePath(tarEntry.Name);
-            string baseName = normalized.Contains('/', StringComparison.Ordinal)
-                ? normalized[(normalized.LastIndexOf('/') + 1)..]
-                : normalized;
-
-            if (!string.Equals(baseName, executableName, StringComparison.Ordinal))
+            if (!selected.Value)
             {
                 continue;
             }
 
-            if (foundExecutable)
-            {
-                return OperationResult.Fail(
-                    "toolchain_archive_ambiguous",
-                    $"Archive contains multiple entries named '{executableName}'.");
-            }
-
-            if (tarEntry.DataStream is null)
-            {
-                return OperationResult.Fail(
-                    "toolchain_archive_invalid",
-                    $"Tar entry '{tarEntry.Name}' has no data stream.");
-            }
-
-            OperationResult copyResult = await CopyStreamBoundedAsync(tarEntry.DataStream, destinationExePath, cancellationToken);
+            OperationResult copyResult = await selection.CopyAsync(tarEntry.DataStream, tarEntry.Length, cancellationToken);
             if (!copyResult.IsSuccess)
             {
                 return copyResult;
             }
-
-            foundExecutable = true;
         }
 
-        return foundExecutable
-            ? OperationResult.Ok()
-            : OperationResult.Fail(
-                "toolchain_executable_not_found",
-                $"Executable '{executableName}' was not found in archive '{Path.GetFileName(archivePath)}'.");
+        return selection.Complete();
     }
 
     private static async Task<OperationResult> ExtractFromZipAsync(
-        string executableName,
+        ExecutableSelection selection,
         string archivePath,
-        string destinationExePath,
         CancellationToken cancellationToken)
     {
         await using FileStream fileStream = File.OpenRead(archivePath);
         using ZipArchive archive = new(fileStream, ZipArchiveMode.Read);
 
-        bool foundExecutable = false;
         foreach (ZipArchiveEntry zipEntry in archive.Entries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             uint unixMode = (uint)(zipEntry.ExternalAttributes >> 16);
             if ((unixMode & 0xF000) == 0xA000)
             {
-                return OperationResult.Fail(
-                    "toolchain_archive_unsafe_entry",
-                    $"Zip archive contains forbidden symlink entry '{zipEntry.FullName}'.");
+                return ExecutableSelection.UnsafeEntry();
             }
 
-            OperationResult pathCheck = ValidateArchiveEntryName(zipEntry.FullName);
-            if (!pathCheck.IsSuccess)
+            var selected = selection.Select(zipEntry.FullName, !zipEntry.FullName.EndsWith('/'));
+            if (!selected.IsSuccess)
             {
-                return pathCheck;
+                return selected;
             }
 
-            if (zipEntry.FullName.EndsWith('/'))
+            if (!selected.Value)
             {
                 continue;
-            }
-
-            string normalized = NormalizeArchivePath(zipEntry.FullName);
-            string baseName = normalized.Contains('/', StringComparison.Ordinal)
-                ? normalized[(normalized.LastIndexOf('/') + 1)..]
-                : normalized;
-
-            if (!string.Equals(baseName, executableName, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (foundExecutable)
-            {
-                return OperationResult.Fail(
-                    "toolchain_archive_ambiguous",
-                    $"Zip archive contains multiple entries named '{executableName}'.");
             }
 
             await using Stream entryStream = await zipEntry.OpenAsync(cancellationToken);
-            OperationResult copyResult = await CopyStreamBoundedAsync(entryStream, destinationExePath, cancellationToken);
+            OperationResult copyResult = await selection.CopyAsync(entryStream, zipEntry.Length, cancellationToken);
             if (!copyResult.IsSuccess)
             {
                 return copyResult;
             }
-
-            foundExecutable = true;
         }
 
-        return foundExecutable
-            ? OperationResult.Ok()
-            : OperationResult.Fail(
-                "toolchain_executable_not_found",
-                $"Executable '{executableName}' was not found in archive '{Path.GetFileName(archivePath)}'.");
+        return selection.Complete();
     }
 
     private static bool IsForbiddenTarEntryType(TarEntryType type) =>
@@ -389,79 +336,6 @@ public sealed class ToolchainDownloader : IToolchainDownloader
             or TarEntryType.BlockDevice
             or TarEntryType.CharacterDevice
             or TarEntryType.Fifo;
-
-    private static OperationResult ValidateArchiveEntryName(string rawName)
-    {
-        if (string.IsNullOrEmpty(rawName)
-            || rawName.StartsWith('/')
-            || rawName.Contains('\\', StringComparison.Ordinal)
-            || rawName.Contains(':', StringComparison.Ordinal))
-        {
-            return OperationResult.Fail(
-                "toolchain_archive_unsafe_entry",
-                $"Archive entry '{rawName}' uses an unsafe absolute or platform-specific path.");
-        }
-
-        string trimmed = NormalizeArchivePath(rawName);
-        if (string.IsNullOrEmpty(trimmed))
-        {
-            return OperationResult.Ok();
-        }
-
-        string[] segments = trimmed.Split('/');
-        if (segments.Any(s => string.Equals(s, "..", StringComparison.Ordinal) || s.Any(c => c < 0x20 || c == 0x7F)))
-        {
-            return OperationResult.Fail(
-                "toolchain_archive_unsafe_entry",
-                $"Archive entry '{rawName}' contains path traversal or control characters.");
-        }
-
-        return OperationResult.Ok();
-    }
-
-    private static string NormalizeArchivePath(string rawName)
-    {
-        string normalized = rawName;
-        while (normalized.StartsWith("./", StringComparison.Ordinal))
-        {
-            normalized = normalized[2..];
-        }
-
-        return normalized.TrimEnd('/');
-    }
-
-    private static async Task<OperationResult> CopyStreamBoundedAsync(
-        Stream source,
-        string destinationPath,
-        CancellationToken cancellationToken)
-    {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(StreamBufferBytes);
-        try
-        {
-            await using FileStream destination = new(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, StreamBufferBytes, useAsync: true);
-            long totalBytes = 0;
-            int bytesRead;
-            while ((bytesRead = await source.ReadAsync(buffer.AsMemory(0, StreamBufferBytes), cancellationToken)) > 0)
-            {
-                totalBytes += bytesRead;
-                if (totalBytes > MaximumExecutableBytes)
-                {
-                    return OperationResult.Fail(
-                        "toolchain_executable_too_large",
-                        $"Extracted executable exceeded {MaximumExecutableBytes} byte ceiling.");
-                }
-
-                await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
-            }
-
-            await destination.FlushAsync(cancellationToken);
-            return OperationResult.Ok();
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
 
     private static void TryDeleteDirectory(string directoryPath)
     {

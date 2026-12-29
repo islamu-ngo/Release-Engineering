@@ -65,6 +65,8 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - Path traversal (`../escape.txt`) or symlink escaping staging directory → **rejected**.
    - Non-deterministic map/file ordering across platforms → **normalized & identical bytes**.
 3. **Binary Toolchain Verification (`Integration/`):**
+   - `ToolchainStoreTests` pins the exact synthetic ZIP or compressed tar bytes so extraction, not download verification, decides the outcome. Require `toolchain_archive_invalid` for a corrupt ZIP local header or a truncated tar member. Put traversal and forbidden links **after** a valid candidate and require `toolchain_archive_unsafe_entry` without the private entry name. Rejections must leave the fresh cache empty.
+   - Two matching basenames in distinct directories must fail as ambiguous. A case-only decoy must leave the expected installed bytes intact, and a directory alone must not qualify. The ZIP boundary cases deliberately pin a different executable: at 256 MiB expect `toolchain_sha256_mismatch`, one byte over expect `toolchain_executable_too_large`. Allow space for a 256 MiB staging file.
    - `ProcessLifetimeTests` starts the non-packable `tests/TestChild` peer. A named pipe reports the ready PID, including a descendant that inherits redirected streams. Check exit after cancellation and timeout, not just the runner diagnostic. Exercise independent stdout and stderr budgets. No shell is required.
    - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
    - Missing lockfile entry for requested platform/architecture → **fails closed**.

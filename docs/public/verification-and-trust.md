@@ -34,6 +34,19 @@ Provision a fresh cache rather than replacing the suspect file. For `oasdiff_spe
 check both input specifications. For `oasdiff_execution_failed`, check the pinned tool and its
 output privately. Neither error publishes partial findings or raw tool diagnostics.
 
+## Provisioning the release tools
+
+`ensure-tools` checks the downloaded archive against its SHA-256 pin before extraction. A ZIP,
+`.tar.gz` or `.tgz` must contain exactly one file whose final name matches the pinned executable
+case-sensitively. A second match in another directory is ambiguous. Unsafe paths or forbidden
+links anywhere in the archive disqualify it, even after a match.
+
+The download and the extracted executable each have a separate 256 MiB limit. The selected
+bytes must match the declared member length and the executable SHA-256 pin before installation.
+If extraction reports `toolchain_archive_invalid`, `toolchain_archive_unsafe_entry` or
+`toolchain_archive_ambiguous`, check the upstream archive and reviewed pin together.
+Do not manually install the first matching file.
+
 ## Step 1: Establish an Independent Trust Root
 
 Use the exact release version and its lowercase `v` tag. For example, `1.2.3+one` must match `v1.2.3+one`, not `v1.2.3+two`, even though both have equal version precedence. Do not normalize these values through a package manager. Prerelease text is case-sensitive, and each of the three core numbers must fit in the range `0..2147483647`.

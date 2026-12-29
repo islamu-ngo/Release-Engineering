@@ -371,6 +371,171 @@ public sealed class ToolchainStoreTests
     }
 
     [Test]
+    [Arguments("demo.zip", "../private-entry")]
+    [Arguments("demo.tgz", "../private-entry")]
+    [Arguments("demo.zip", "private-entry")]
+    [Arguments("demo.tar.gz", "private-entry")]
+    public async Task EnsureTool_RejectsUnsafeEntriesAfterThePinnedMember(string archiveName, string name)
+    {
+        bool link = name == "private-entry";
+        byte[] archive;
+        if (archiveName == "demo.zip")
+        {
+            archive = WriteZip(zip =>
+            {
+                using (Stream candidate = zip.CreateEntry("demo-tool").Open())
+                {
+                    candidate.Write("candidate"u8);
+                }
+
+                ZipArchiveEntry trailing = zip.CreateEntry(name);
+                if (link)
+                {
+                    trailing.ExternalAttributes = unchecked((int)0xA1FF0000);
+                }
+            });
+        }
+        else
+        {
+            archive = WriteTar(writer =>
+            {
+                WriteMember(writer, "demo-tool", "candidate"u8.ToArray());
+                if (link)
+                {
+                    writer.WriteEntry(new PaxTarEntry(TarEntryType.HardLink, name) { LinkName = "demo-tool" });
+                }
+                else
+                {
+                    WriteMember(writer, name, [1]);
+                }
+            });
+        }
+
+        await CheckArchive(archiveName, archive, "toolchain_archive_unsafe_entry");
+    }
+
+    [Test]
+    [Arguments("demo.zip")]
+    [Arguments("demo.tar.gz")]
+    public async Task EnsureTool_RejectsMalformedPinnedMember(string archiveName)
+    {
+        byte[] archive;
+        if (archiveName == "demo.zip")
+        {
+            archive = CreateZipArchive(("demo-tool", "candidate"u8.ToArray()));
+            archive[0] = 0; // Keep the central directory intact but corrupt the local header.
+        }
+        else
+        {
+            using MemoryStream tar = new();
+            using MemoryStream data = new("candidate"u8.ToArray());
+            using (TarWriter writer = new(tar, TarEntryFormat.Ustar, leaveOpen: true))
+            {
+                await writer.WriteEntryAsync(new UstarTarEntry(TarEntryType.RegularFile, "demo-tool") { DataStream = data });
+            }
+
+            using MemoryStream compressed = new();
+            using (GZipStream gzip = new(compressed, CompressionMode.Compress, leaveOpen: true))
+            {
+                // Valid gzip containing the full tar header but only two bytes of the promised payload.
+                await gzip.WriteAsync(tar.GetBuffer().AsMemory(0, 512 + 2));
+            }
+
+            archive = compressed.ToArray();
+        }
+
+        await CheckArchive(archiveName, archive, "toolchain_archive_invalid");
+    }
+
+    [Test]
+    [Arguments("demo.zip", "other/demo-tool", "toolchain_archive_ambiguous")]
+    [Arguments("demo.tar.gz", "other/demo-tool", "toolchain_archive_ambiguous")]
+    [Arguments("demo.zip", "other/DEMO-TOOL", null)]
+    [Arguments("demo.tgz", "other/DEMO-TOOL", null)]
+    public async Task EnsureTool_RequiresOneOrdinalBasename(string archiveName, string second, string? diagnostic)
+    {
+        const string first = "./bin/demo-tool";
+        byte[] candidate = "candidate"u8.ToArray();
+        byte[] archive = archiveName == "demo.zip"
+            ? CreateZipArchive((first, candidate), (second, [2]))
+            : WriteTar(writer =>
+            {
+                WriteMember(writer, first, candidate);
+                WriteMember(writer, second, [2]);
+            });
+
+        await CheckArchive(archiveName, archive, diagnostic);
+    }
+
+    [Test]
+    [Arguments("demo.zip")]
+    [Arguments("demo.tar.gz")]
+    public async Task EnsureTool_DirectoryIsNotAnExecutable(string archiveName)
+    {
+        byte[] archive = archiveName == "demo.zip"
+            ? WriteZip(zip => zip.CreateEntry("demo-tool/"))
+            : WriteTar(writer => writer.WriteEntry(new PaxTarEntry(TarEntryType.Directory, "demo-tool")));
+
+        await CheckArchive(archiveName, archive, "toolchain_executable_not_found");
+    }
+
+    [Test]
+    [Arguments(false, "toolchain_sha256_mismatch")]
+    [Arguments(true, "toolchain_executable_too_large")]
+    [NotInParallel]
+    public async Task EnsureTool_OnlyWithinLimitReachesExecutableDigestCheck(bool extraByte, string diagnostic)
+    {
+        // A deliberately different pin distinguishes a complete 256 MiB copy from a size refusal.
+        byte[] archive = WriteZip(zip =>
+        {
+            using Stream output = zip.CreateEntry("demo-tool", CompressionLevel.Fastest).Open();
+            byte[] block = new byte[1024 * 1024];
+            for (int i = 0; i < 256; i++)
+            {
+                output.Write(block);
+            }
+
+            if (extraByte)
+            {
+                output.WriteByte(1);
+            }
+        });
+
+        await CheckArchive("demo.zip", archive, diagnostic);
+    }
+
+    private static async Task CheckArchive(string archiveName, byte[] archive, string? diagnostic)
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("selection-");
+        try
+        {
+            string cache = Path.Combine(root.FullName, "cache");
+            string path = WriteSyntheticLockfile(root.FullName, "demo-tool", "1.0.0", "linux-x64",
+                "demo-tool", "candidate"u8.ToArray(), archive, archiveName);
+            using StubHttpMessageHandler handler = new(archive);
+            ToolchainDownloader downloader = new(new ToolchainStore(), handler);
+
+            var result = await downloader.EnsureToolAsync(LoadPin(path, "demo-tool", "linux-x64"), cache);
+            if (diagnostic is null)
+            {
+                await Assert.That(result.IsSuccess).IsTrue();
+                byte[] installed = await File.ReadAllBytesAsync(result.Value!.ExecutablePath);
+                await Assert.That(installed.AsSpan().SequenceEqual("candidate"u8)).IsTrue();
+                return;
+            }
+
+            await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
+            await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
+            await Assert.That(Directory.GetFileSystemEntries(cache).Length).IsEqualTo(0);
+            await Assert.That(result.Message!.Contains("private-entry", StringComparison.Ordinal)).IsFalse();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task ProcessRunner_WhenStdoutExceedsByteCeiling_KillsProcessTreeAndFailsClosedAsync()
     {
         ProcessRunner runner = new();
@@ -429,10 +594,8 @@ public sealed class ToolchainStoreTests
         return lockPath;
     }
 
-    private static byte[] CreateZipArchive(params (string Name, byte[] Data)[] entries)
-    {
-        using MemoryStream memory = new();
-        using (ZipArchive archive = new(memory, ZipArchiveMode.Create, leaveOpen: true))
+    private static byte[] CreateZipArchive(params (string Name, byte[] Data)[] entries) =>
+        WriteZip(archive =>
         {
             foreach ((string name, byte[] data) in entries)
             {
@@ -440,32 +603,42 @@ public sealed class ToolchainStoreTests
                 using Stream entryStream = entry.Open();
                 entryStream.Write(data, 0, data.Length);
             }
+        });
+
+    private static byte[] WriteZip(Action<ZipArchive> write)
+    {
+        using MemoryStream memory = new();
+        using (ZipArchive archive = new(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            write(archive);
         }
 
         return memory.ToArray();
     }
 
-    private static byte[] CreateValidTarGz(string entryPath, byte[] data)
+    private static byte[] CreateValidTarGz(string entryPath, byte[] data) =>
+        WriteTar(writer => WriteMember(writer, entryPath, data));
+
+    private static void WriteMember(TarWriter writer, string entryPath, byte[] data)
+    {
+        using MemoryStream payload = new(data);
+        writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, entryPath) { DataStream = payload });
+    }
+
+    private static byte[] WriteTar(Action<TarWriter> write)
     {
         using MemoryStream memory = new();
         using (GZipStream gzip = new(memory, CompressionMode.Compress, leaveOpen: true))
         using (TarWriter writer = new(gzip, TarEntryFormat.Pax, leaveOpen: false))
         {
-            PaxTarEntry entry = new(TarEntryType.RegularFile, entryPath)
-            {
-                DataStream = new MemoryStream(data),
-            };
-            writer.WriteEntry(entry);
+            write(writer);
         }
 
         return memory.ToArray();
     }
 
-    private static byte[] CreateTarGzWithSymlink(string exeName, byte[] data)
-    {
-        using MemoryStream memory = new();
-        using (GZipStream gzip = new(memory, CompressionMode.Compress, leaveOpen: true))
-        using (TarWriter writer = new(gzip, TarEntryFormat.Pax, leaveOpen: false))
+    private static byte[] CreateTarGzWithSymlink(string exeName, byte[] data) =>
+        WriteTar(writer =>
         {
             PaxTarEntry link = new(TarEntryType.SymbolicLink, "evil-link")
             {
@@ -473,13 +646,6 @@ public sealed class ToolchainStoreTests
             };
             writer.WriteEntry(link);
 
-            PaxTarEntry entry = new(TarEntryType.RegularFile, exeName)
-            {
-                DataStream = new MemoryStream(data),
-            };
-            writer.WriteEntry(entry);
-        }
-
-        return memory.ToArray();
-    }
+            WriteMember(writer, exeName, data);
+        });
 }
