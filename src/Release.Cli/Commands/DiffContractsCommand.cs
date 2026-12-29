@@ -83,7 +83,9 @@ internal sealed class DiffContractsCommand(
                 return _contextLoader.EmitFailure(write);
             }
 
-            _output.WriteLine($"contract_diff_ok: baseline={diffResult.Value!.BaselineStatus} changes={diffResult.Value.Changes.Count} breaking={diffResult.Value.HasBreakingChanges} {diffResult.Value.DescribeRange()} output={outPath}");
+            var diff = diffResult.Value!;
+            string baseline = ContractDiffVocabulary.OriginName(diff.Origin);
+            _output.WriteLine($"contract_diff_ok: baseline={baseline} changes={diff.Changes.Count} breaking={diff.HasBreakingChanges} {diff.DescribeRange()} output={outPath}");
             return ExitCodes.Success;
         });
 

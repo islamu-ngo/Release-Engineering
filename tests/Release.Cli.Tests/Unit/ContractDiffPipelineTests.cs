@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Release.Core.Values;
 using Release.Cli.Tests.Fixtures;
 using TUnit.Assertions;
@@ -98,7 +100,7 @@ public sealed class ContractDiffPipelineTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         var document = result.Value ?? throw new InvalidOperationException("Missing configuration comparison.");
-        await Assert.That(document.Coverage.Single(c => c.Family == "configuration").TargetCount).IsEqualTo(3);
+        await Assert.That(document.Coverage.Single(c => c.Family == ContractDiffFamily.Configuration).TargetCount).IsEqualTo(3);
         await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Path}:{c.Target}").SequenceEqual([
             "config-key-removed:old.env:PORT",
             "config-default-changed:shared.env:PORT",
@@ -127,7 +129,7 @@ public sealed class ContractDiffPipelineTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         var document = result.Value ?? throw new InvalidOperationException("Missing schema comparison.");
-        await Assert.That(document.Coverage.Single(c => c.Family == "json-schemas").TargetCount).IsEqualTo(3);
+        await Assert.That(document.Coverage.Single(c => c.Family == ContractDiffFamily.JsonSchemas).TargetCount).IsEqualTo(3);
         await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Target}").SequenceEqual([
             "schema-removed:schemas/A.json",
             "schema-required-added:schemas/input.json#$.mode",
@@ -157,7 +159,7 @@ public sealed class ContractDiffPipelineTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         var document = result.Value ?? throw new InvalidOperationException("Missing store comparison.");
-        await Assert.That(document.Coverage.Single(c => c.Family == "definition-store").TargetCount).IsEqualTo(3);
+        await Assert.That(document.Coverage.Single(c => c.Family == ContractDiffFamily.DefinitionStore).TargetCount).IsEqualTo(3);
         await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Target}").SequenceEqual([
             "store-entry-removed:app/v1",
             "store-curation-changed:curation/group/a.json",
@@ -181,11 +183,95 @@ public sealed class ContractDiffPipelineTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         var document = result.Value ?? throw new InvalidOperationException("Missing OpenAPI comparison.");
-        await Assert.That(document.Coverage.Single(c => c.Family == "openapi").TargetCount).IsEqualTo(2);
+        await Assert.That(document.Coverage.Single(c => c.Family == ContractDiffFamily.OpenApi).TargetCount).IsEqualTo(2);
         await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Path}").SequenceEqual([
             "spec-removed:old.json",
             "spec-added:new.json",
         ])).IsTrue();
+    }
+
+    [Test]
+    [Arguments("configuration", "unchanged", 1)]
+    [Arguments("configuration", "Compared", 1)]
+    [Arguments("configuration", "compared", 0)]
+    [Arguments("configuration", "compared", -1)]
+    [Arguments("configuration", "disabled", 1)]
+    [Arguments("configuration", "disabled", -1)]
+    [Arguments("configuration", "no-baseline", 1)]
+    [Arguments("configuration", "no-baseline", -1)]
+    [Arguments("oasdiff", "compared", 1)]
+    public async Task CoverageJson_RejectsUnsupportedRows(string family, string state, int count)
+    {
+        string json = $$"""
+            {"family":"{{family}}","state":"{{state}}","targetCount":{{count}}}
+            """;
+
+        await Assert.That(() => JsonSerializer.Deserialize(json, ReleaseJsonContext.Default.ComparisonCoverage))
+            .Throws<JsonException>();
+    }
+
+    [Test]
+    [Arguments("unknown-origin")]
+    [Arguments("missing-base")]
+    [Arguments("compared-without-base")]
+    [Arguments("no-baseline-with-base")]
+    [Arguments("missing-family")]
+    [Arguments("duplicate-family")]
+    [Arguments("out-of-order")]
+    [Arguments("disabled-finding")]
+    [Arguments("breaking-flag")]
+    public async Task ComparisonJson_RejectsMisalignedEvidence(string scenario)
+    {
+        InMemoryGitObjectReader reader = new();
+        reader.AddFile(BaseOid, ".env.example", "OLD=1\n");
+        reader.AddFile(HeadOid, ".env.example", scenario is "missing-base" or "no-baseline-with-base" ? "OLD=1\n" : "NEW=1\n");
+        ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)], reader);
+        ContractsConfig config = new([ContractDifferConfig.Create(DifferKind.Configuration, [new(".env.example")]).Value!]);
+        var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
+        await Assert.That(result.IsSuccess).IsTrue();
+        var metadata = ReleaseJsonContext.Default.ContractDiffDocument;
+        var document = JsonSerializer.SerializeToNode(result.Value!, metadata)!.AsObject();
+        await Assert.That(document.Deserialize(metadata)).IsNotNull();
+        var rows = document["coverage"]!.AsArray();
+        switch (scenario)
+        {
+            case "unknown-origin":
+                document["baselineStatus"] = "unknown";
+                break;
+            case "missing-base":
+                document.Remove("baseCommitOid");
+                rows[0]!["state"] = "disabled";
+                rows[0]!["targetCount"] = 0;
+                break;
+            case "compared-without-base":
+                document["baselineStatus"] = "initial-release";
+                document.Remove("baseCommitOid");
+                break;
+            case "no-baseline-with-base":
+                rows[0]!["state"] = "no-baseline";
+                rows[0]!["targetCount"] = 0;
+                break;
+            case "missing-family":
+                rows.RemoveAt(4);
+                break;
+            case "duplicate-family":
+                rows[4]!["family"] = "migrations";
+                break;
+            case "out-of-order":
+                rows[3]!["family"] = "openapi";
+                rows[4]!["family"] = "migrations";
+                break;
+            case "disabled-finding":
+                document["changes"]![0]!["family"] = "openapi";
+                break;
+            case "breaking-flag":
+                document["hasBreakingChanges"] = false;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(scenario));
+        }
+
+        await Assert.That(() => document.Deserialize(metadata)).Throws<JsonException>();
     }
 
     [Test]
@@ -209,7 +295,7 @@ public sealed class ContractDiffPipelineTests
         var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.Coverage.Single(c => c.Family == "migrations").TargetCount).IsEqualTo(2);
+        await Assert.That(result.Value!.Coverage.Single(c => c.Family == ContractDiffFamily.Migrations).TargetCount).IsEqualTo(2);
         await Assert.That(result.Value.Changes.Count).IsEqualTo(2);
         await Assert.That(result.Value.Changes[0].Path).IsEqualTo(migration);
         await Assert.That(result.Value.Changes[1].Path).IsEqualTo(sibling);
@@ -244,8 +330,17 @@ public sealed class ContractDiffPipelineTests
             origin: ComparisonOrigin.InitialRelease);
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.BaselineStatus).IsEqualTo("initial-release");
-        await Assert.That(result.Value.Coverage.Single(row => row.Family == "configuration").State).IsEqualTo("no-baseline");
+        await Assert.That(result.Value!.Origin).IsEqualTo(ComparisonOrigin.InitialRelease);
+        await Assert.That(result.Value.Coverage.Single(row => row.Family == ContractDiffFamily.Configuration).State)
+            .IsEqualTo(CoverageState.NoBaseline);
+        using var json = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(
+            result.Value, ReleaseJsonContext.Default.ContractDiffDocument));
+        await Assert.That(json.RootElement.GetProperty("baselineStatus").GetString()).IsEqualTo("initial-release");
+        await Assert.That(json.RootElement.TryGetProperty("baseCommitOid", out _)).IsFalse();
+        var first = json.RootElement.GetProperty("coverage")[0];
+        await Assert.That(first.GetProperty("family").GetString()).IsEqualTo("configuration");
+        await Assert.That(first.GetProperty("state").GetString()).IsEqualTo("no-baseline");
+        await Assert.That(first.GetProperty("targetCount").GetInt32()).IsEqualTo(0);
         await Assert.That(result.Value.HasBreakingChanges).IsFalse();
         await Assert.That(result.Value.Changes).IsEmpty();
     }
@@ -279,11 +374,26 @@ public sealed class ContractDiffPipelineTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.HasBreakingChanges).IsTrue();
-        await Assert.That(result.Value.BaselineStatus).IsEqualTo("explicit-oids");
-        await Assert.That(result.Value.Coverage.Single(row => row.Family == "migrations").TargetCount).IsEqualTo(2);
+        await Assert.That(result.Value.Origin).IsEqualTo(ComparisonOrigin.ExplicitOids);
+        await Assert.That(result.Value.Coverage.Single(row => row.Family == ContractDiffFamily.Migrations).TargetCount).IsEqualTo(2);
         await Assert.That(result.Value.Changes.Count).IsEqualTo(3);
         await Assert.That(result.Value.Changes[0].Severity).IsEqualTo(ContractDiffSeverity.Breaking);
         await Assert.That(result.Value.Changes[0].Target).IsEqualTo("OLD_KEY");
+
+        using var json = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(
+            result.Value, ReleaseJsonContext.Default.ContractDiffDocument));
+        await Assert.That(json.RootElement.GetProperty("baselineStatus").GetString()).IsEqualTo("explicit-oids");
+        var migrations = json.RootElement.GetProperty("coverage")[3];
+        await Assert.That(migrations.GetProperty("family").GetString()).IsEqualTo("migrations");
+        await Assert.That(migrations.GetProperty("state").GetString()).IsEqualTo("compared");
+        await Assert.That(migrations.GetProperty("targetCount").GetInt32()).IsEqualTo(2);
+        var changes = json.RootElement.GetProperty("changes");
+        await Assert.That(changes.GetArrayLength()).IsEqualTo(3);
+        await Assert.That(changes[0].GetProperty("severity").GetString()).IsEqualTo("breaking");
+        await Assert.That(changes[0].GetProperty("target").GetString()).IsEqualTo("OLD_KEY");
+        await Assert.That(changes[1].GetProperty("target").GetString()).IsEqualTo("NEW_KEY");
+        await Assert.That(changes[2].GetProperty("family").GetString()).IsEqualTo("migrations");
+        await Assert.That(changes[2].GetProperty("target").GetString()).IsEqualTo("20260201000000_AddIndex");
     }
 
     private sealed class SingleDiscoveryReader(InMemoryGitObjectReader git) : IGitObjectReader

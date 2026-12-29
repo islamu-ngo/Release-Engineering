@@ -79,7 +79,7 @@ public sealed class PrepareRelease(
 
         var projection = new GitCliffContextEnricher(request.Policy).BuildRenderingContext(
             context.Value!, manifest, commits.Value!,
-            new PublicationDiff(diff.BaselineStatus, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
+            new PublicationDiff(diff.Origin, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
             images.Value!, packages.Value!);
         if (!projection.IsSuccess)
         {

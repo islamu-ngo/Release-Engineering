@@ -239,8 +239,9 @@ public sealed class GitCliffRendererTests
             releaseContext,
             manifest,
             commits,
-            contractDiff: new PublicationDiff("initial-release", null, SampleOid,
-                [new("openapi", "no-baseline", 0), new("json-schemas", "disabled", 0)], []),
+            contractDiff: new PublicationDiff(ComparisonOrigin.InitialRelease, null, new GitOid(SampleOid),
+                [new(ContractDiffFamily.OpenApi, CoverageState.NoBaseline, 0),
+                    new(ContractDiffFamily.JsonSchemas, CoverageState.Disabled, 0)], []),
             images,
             packages);
 
@@ -304,10 +305,12 @@ public sealed class GitCliffRendererTests
         ];
 
         PublicationDiff contractDiff = new(
-            "tag-anchored",
-            "1111111111111111111111111111111111111111",
-            SampleOid,
-            [new("configuration", "compared", 1), new("openapi", "compared", 1), new("json-schemas", "compared", 2)],
+            ComparisonOrigin.ResolvedTag,
+            new GitOid("1111111111111111111111111111111111111111"),
+            new GitOid(SampleOid),
+            [new(ContractDiffFamily.Configuration, CoverageState.Compared, 1),
+                new(ContractDiffFamily.OpenApi, CoverageState.Compared, 1),
+                new(ContractDiffFamily.JsonSchemas, CoverageState.Compared, 2)],
             [
                 ContractDiffEntry.Create(ContractDiffFamily.OpenApi, ContractDiffSeverity.Info, "endpoint-added", "GET /v1/tickets", "Added read-only ticket endpoint"),
                 ContractDiffEntry.Create(ContractDiffFamily.Configuration, ContractDiffSeverity.Info, "key-added", "TICKET_VERIFY_MODE", "Added optional verification mode key"),

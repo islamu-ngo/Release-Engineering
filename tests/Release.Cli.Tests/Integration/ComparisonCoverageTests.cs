@@ -142,7 +142,18 @@ public sealed class ComparisonCoverageTests
             await Assert.That(projection.GetProperty("changes").GetArrayLength()).IsEqualTo(enabled ? 1 : 0);
         }
 
-        foreach (string marker in new[] { baseline, head, origin, $"configuration={state}:{(enabled ? 1 : 0)}", "openapi=disabled:0" })
+        string[] markers = [$"configuration={state}:{(enabled ? 1 : 0)}", "definition-store=disabled:0",
+            "json-schemas=disabled:0", "migrations=disabled:0", "openapi=disabled:0"];
+        await Assert.That(result.Output).Contains(string.Join(' ', markers));
+        int previous = -1;
+        foreach (string marker in markers)
+        {
+            int position = notes.IndexOf(marker, StringComparison.Ordinal);
+            await Assert.That(position).IsGreaterThan(previous);
+            previous = position;
+        }
+
+        foreach (string marker in new[] { baseline, head, origin })
         {
             await Assert.That(result.Output).Contains(marker);
             await Assert.That(notes).Contains(marker);
@@ -153,11 +164,16 @@ public sealed class ComparisonCoverageTests
 
     private static async Task AssertCoverageAsync(JsonElement document, string state, int count)
     {
-        var coverage = document.GetProperty("coverage").EnumerateArray().ToDictionary(item => item.GetProperty("family").GetString()!);
-        await Assert.That(coverage.Count).IsEqualTo(5);
-        await Assert.That(coverage["configuration"].GetProperty("state").GetString()).IsEqualTo(state);
-        await Assert.That(coverage["configuration"].GetProperty("targetCount").GetInt32()).IsEqualTo(count);
-        await Assert.That(coverage["openapi"].GetProperty("state").GetString()).IsEqualTo("disabled");
+        var coverage = document.GetProperty("coverage");
+        string[] families = ["configuration", "definition-store", "json-schemas", "migrations", "openapi"];
+        await Assert.That(coverage.GetArrayLength()).IsEqualTo(5);
+        for (int index = 0; index < families.Length; index++)
+        {
+            var row = coverage[index];
+            await Assert.That(row.GetProperty("family").GetString()).IsEqualTo(families[index]);
+            await Assert.That(row.GetProperty("state").GetString()).IsEqualTo(index == 0 ? state : "disabled");
+            await Assert.That(row.GetProperty("targetCount").GetInt32()).IsEqualTo(index == 0 ? count : 0);
+        }
     }
 
     [Test]

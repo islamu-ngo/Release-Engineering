@@ -36,7 +36,8 @@ internal static class RenderingMapper
             MaintainerSummary: projection.Summary,
             ImpactEntries: projection.Impacts,
             ContractDiff: diff is null ? null : new RenderingContractDiffSummary(
-                diff.BaselineStatus, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
+                ContractDiffVocabulary.OriginName(diff.Origin), diff.BaseCommitOid?.Value,
+                diff.HeadCommitOid.Value, diff.Coverage, diff.Changes),
             Images: projection.Images.Select(image => new RenderingImageEntry(
                 image.ImageName, image.Digest, image.CanonicalReferences)).ToArray(),
             Packages: projection.Packages.Select(package => new RenderingPackageEntry(

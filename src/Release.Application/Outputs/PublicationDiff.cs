@@ -1,5 +1,20 @@
 namespace Release.Application.Outputs;
 
-public sealed record PublicationDiff(
-    string BaselineStatus, string? BaseCommitOid, string HeadCommitOid,
-    IReadOnlyList<ComparisonCoverage> Coverage, IReadOnlyList<ContractDiffEntry> Changes);
+public sealed class PublicationDiff
+{
+    internal PublicationDiff(ComparisonOrigin origin, GitOid? baseline, GitOid head,
+        IReadOnlyList<ComparisonCoverage> coverage, IReadOnlyList<ContractDiffEntry> changes)
+    {
+        Origin = origin;
+        BaseCommitOid = baseline;
+        HeadCommitOid = head;
+        Coverage = Array.AsReadOnly(coverage.ToArray());
+        Changes = Array.AsReadOnly(changes.ToArray());
+    }
+
+    public ComparisonOrigin Origin { get; }
+    public GitOid? BaseCommitOid { get; }
+    public GitOid HeadCommitOid { get; }
+    public IReadOnlyList<ComparisonCoverage> Coverage { get; }
+    public IReadOnlyList<ContractDiffEntry> Changes { get; }
+}

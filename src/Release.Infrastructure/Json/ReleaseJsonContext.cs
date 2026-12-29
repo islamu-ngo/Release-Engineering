@@ -3,7 +3,8 @@ using System.Text.Json.Serialization;
 namespace Release.Infrastructure.Json;
 
 [JsonSourceGenerationOptions(
-    Converters = [typeof(ContractFamilyConverter), typeof(ContractSeverityConverter), typeof(BaselineConverter)],
+    Converters = [typeof(ContractFamilyConverter), typeof(ContractSeverityConverter), typeof(BaselineConverter),
+        typeof(ContractDiffDocumentConverter), typeof(CoverageConverter)],
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
@@ -13,6 +14,8 @@ namespace Release.Infrastructure.Json;
 [JsonSerializable(typeof(IReadOnlyList<ReleaseRenderingContextEntry>))]
 [JsonSerializable(typeof(ContractDiffDocument))]
 [JsonSerializable(typeof(ComparisonCoverage))]
+[JsonSerializable(typeof(ContractDiffWireDocument))]
+[JsonSerializable(typeof(CoverageRow))]
 [JsonSerializable(typeof(OasDiffChangelogItem[]))]
 [JsonSerializable(typeof(ReleaseImageManifestDocument))]
 [JsonSerializable(typeof(ReleasePackageManifestDocument))]

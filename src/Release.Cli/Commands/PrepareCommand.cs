@@ -70,7 +70,7 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
             }
 
             var prepared = result.Value!;
-            string baseline = prepared.Comparison.BaselineStatus;
+            string baseline = ContractDiffVocabulary.OriginName(prepared.Comparison.Origin);
             output.WriteLine($"prepare_ok: version={request.Version.Value} baseline={baseline} dry_run={request.DryRun} {prepared.Comparison.DescribeRange()} output_dir={prepared.Destination}");
             return ExitCodes.Success;
         });

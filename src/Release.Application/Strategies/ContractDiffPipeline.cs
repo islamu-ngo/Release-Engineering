@@ -53,9 +53,8 @@ public sealed class ContractDiffPipeline
             }
         }
 
-        Dictionary<string, ComparisonCoverage> coverage = Enum.GetValues<ContractDiffFamily>()
-            .Select(ContractDiffVocabulary.FamilyName)
-            .ToDictionary(family => family, family => new ComparisonCoverage(family, "disabled", 0), StringComparer.Ordinal);
+        var coverage = ContractDiffVocabulary.OrderedFamilies.ToDictionary(
+            family => family, family => new ComparisonCoverage(family, CoverageState.Disabled, 0));
         List<ContractDiffEntry> allEntries = [];
 
         foreach (ContractDifferConfig differConfig in contractsConfig.Differs)
@@ -74,10 +73,16 @@ public sealed class ContractDiffPipeline
                 return OperationResult.FailFrom<ContractDiffDocument>(targets);
             }
 
-            string family = ContractDiffVocabulary.FamilyName(differConfig.Family);
+            ContractDiffFamily family = differConfig.Family;
+            if (coverage[family].State != CoverageState.Disabled)
+            {
+                return OperationResult.Fail<ContractDiffDocument>(DiagnosticCodes.ConfigDifferInvalid,
+                    "A comparison family cannot be selected twice.");
+            }
+
             if (baseCommitOid is null)
             {
-                coverage[family] = new ComparisonCoverage(family, "no-baseline", 0);
+                coverage[family] = new ComparisonCoverage(family, CoverageState.NoBaseline, 0);
                 continue;
             }
 
@@ -92,24 +97,18 @@ public sealed class ContractDiffPipeline
                 return OperationResult.FailFrom<ContractDiffDocument>(diffResult);
             }
 
-            coverage[family] = new ComparisonCoverage(family, "compared", request.Targets.Count);
-            allEntries.AddRange(diffResult.Value!);
+            var findings = diffResult.Value!.ToArray();
+            if (findings.Any(entry => entry is null || entry.Family != family))
+            {
+                return OperationResult.Fail<ContractDiffDocument>(DiagnosticCodes.ContractDiffFailed,
+                    "A finding does not belong to the selected comparison family.");
+            }
+
+            coverage[family] = new ComparisonCoverage(family, CoverageState.Compared, request.Targets.Count);
+            allEntries.AddRange(findings);
         }
 
-        IReadOnlyList<ContractDiffEntry> sorted = ContractDiffVocabulary.SortDeterministically(allEntries);
-        return OperationResult.Ok<ContractDiffDocument>(new ContractDiffDocument(
-            SchemaVersion: 1,
-            BaselineStatus: origin switch
-            {
-                ComparisonOrigin.InitialRelease => "initial-release",
-                ComparisonOrigin.ExplicitOids => "explicit-oids",
-                ComparisonOrigin.ResolvedTag => "tag-anchored",
-                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
-            },
-            BaseCommitOid: baseCommitOid?.Value,
-            HeadCommitOid: headCommitOid.Value,
-            Coverage: coverage.Values.OrderBy(item => item.Family, StringComparer.Ordinal).ToArray(),
-            HasBreakingChanges: ContractDiffVocabulary.ContainsBreaking(sorted),
-            Changes: sorted));
+        return ContractDiffDocument.Create(origin, baseCommitOid, headCommitOid,
+            ContractDiffVocabulary.OrderedFamilies.Select(family => coverage[family]), allEntries);
     }
 }
