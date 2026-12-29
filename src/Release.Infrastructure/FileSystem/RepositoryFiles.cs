@@ -119,7 +119,7 @@ public sealed class RepositoryFiles : IRepositoryFiles
             DiagnosticCodes.ArtifactSizeCeilingExceeded => OperationResult.Fail<string>(DiagnosticCodes.CommitMessageTooLarge,
                 $"Commit message exceeds {maximumBytes} bytes."),
             DiagnosticCodes.ArtifactMissing => OperationResult.Fail<string>(DiagnosticCodes.CommitMessageEmpty,
-                $"Cannot read commit message file '{fullPath}'."),
+                "Cannot read the commit message file.", FailureKind.NotConfigured),
             _ => OperationResult.FailFrom<string>(capture),
         };
     }

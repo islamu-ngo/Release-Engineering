@@ -1,15 +1,12 @@
-using System.Text;
-
 namespace Release.Infrastructure.FileSystem;
 
 internal sealed class CapturedMetadata : IChecksumEvidence
 {
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     private CapturedMetadata(string path, byte[] bytes)
     {
         FilePath = path;
-        Text = StrictUtf8.GetString(bytes);
+        // Signed text must preserve every byte, including an unexpected BOM.
+        Text = BoundedText.DecodeExact(bytes);
         Digest = Sha256Digest.Compute(bytes);
         SizeBytes = bytes.Length;
     }
@@ -47,12 +44,15 @@ internal sealed class CapturedMetadata : IChecksumEvidence
                     $"Metadata '{Path.GetFileName(path)}' grew during capture.");
             }
 
-            return OperationResult.Ok<CapturedMetadata>(new CapturedMetadata(path, bytes));
+            return OperationResult.Ok(new CapturedMetadata(path, bytes));
         }
-        catch (DecoderFallbackException)
+        catch (System.Text.DecoderFallbackException)
         {
-            return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactDigestMismatch,
-                $"Metadata '{Path.GetFileName(path)}' is not valid UTF-8.");
+            return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactDigestMismatch, "Metadata is not valid UTF-8.");
+        }
+        catch (EndOfStreamException)
+        {
+            return OperationResult.Fail<CapturedMetadata>(DiagnosticCodes.ArtifactDigestMismatch, "Metadata shrank during capture.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -72,6 +72,15 @@ The public changelog verifies the OpenSSH principal locally. Neither its Markdow
 
 ## 5. Regular-Expression & Parsing Hardening
 
+Read text from a single opened stream. Check the byte ceiling before allocation, require the
+advertised bytes and probe for growth. Reject invalid UTF-8, count author inputs before trimming,
+and distinguish missing optional files from unavailable storage. Checksum evidence covers the
+original bytes, including any BOM. See [input budgets](../public/configuration-reference.md#input-size-and-encoding).
+
+The v2 lock reader accepts only `schemaVersion` and `tools` at the root, `tool`, `version` and
+`platforms` per tool, then `platform`, `executable`, `executableSha256`, `archive`, `archiveSha256`
+and `source`. Reject duplicate decoded keys and null collection elements before selecting any tool.
+
 - Anchor all strict identifier, SemVer, tag, digest, and namespace regexes with `\A...\z` (never `^...$` where `.NET` `$` matches before a trailing `\n`).
 - Set explicit regex match timeouts on every compiled/generated regex to prevent catastrophic backtracking (`ReDoS`).
 - Treat the complete immutable image reference as the signing identity, not merely its digest. `ImmutableImageReference` enforces the supported lowercase host and segmented repository grammar before preparation or sealing. Require the exact declared digest, one owner per reference and uniform registry coverage. Keep the caller's `subjects.sh` independent: exercise its image leg with literal valid and invalid names and a complete offline inventory, never with signing credentials.

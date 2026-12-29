@@ -1,10 +1,20 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Release.Infrastructure.Tools;
 
 internal static class ToolchainLockLoader
 {
     public const string EmbeddedResourceName = "Release.Cli.Resources.toolchain.lock.json";
+
+    private static readonly ReleaseJsonContext Context = new(new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+    });
 
     public static OperationResult<ToolchainLockDocument> LoadEmbedded()
     {
@@ -17,78 +27,67 @@ internal static class ToolchainLockLoader
                 FailureKind.NotConfigured);
         }
 
-        using StreamReader reader = new(stream);
-        return Parse(reader.ReadToEnd(), EmbeddedResourceName);
+        return ReadLock(BoundedText.Read(stream));
     }
 
-    public static OperationResult<ToolchainLockDocument> LoadFromFile(string path)
+    public static OperationResult<ToolchainLockDocument> LoadFromFile(string path) =>
+        ReadLock(BoundedText.ReadFile(path));
+
+    private static OperationResult<ToolchainLockDocument> ReadLock(OperationResult<BoundedText> input)
     {
-        string fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath))
+        if (input.IsSuccess)
         {
-            return OperationResult.Fail<ToolchainLockDocument>(
-                "toolchain_lock_missing",
-                $"Toolchain lockfile not found at '{fullPath}'.",
-                FailureKind.NotConfigured);
+            return Parse(input.Value!.Text);
         }
 
-        if (PathSafety.IsSymlinkOrReparsePoint(fullPath))
+        return input.Failure.Code switch
         {
-            return OperationResult.Fail<ToolchainLockDocument>(
-                "path_symlink_rejected",
-                $"Toolchain lockfile '{fullPath}' must not be a symlink.");
-        }
-
-        return Parse(File.ReadAllText(fullPath), fullPath);
+            DiagnosticCodes.ConfigNotFound => OperationResult.Fail<ToolchainLockDocument>(
+                "toolchain_lock_missing", "Toolchain lock not found.", FailureKind.NotConfigured),
+            "config_unreadable" => OperationResult.Fail<ToolchainLockDocument>(
+                "toolchain_lock_unreadable", "Cannot read toolchain lock.", FailureKind.NotConfigured),
+            DiagnosticCodes.PathSymlinkRejected => OperationResult.FailFrom<ToolchainLockDocument>(input),
+            _ => Invalid(),
+        };
     }
 
-    public static OperationResult<ToolchainLockDocument> Parse(string json, string sourceName)
+    public static OperationResult<ToolchainLockDocument> Parse(string json)
     {
+        if (!BoundedText.Check(json, BoundedText.MaximumBytes).IsSuccess)
+        {
+            return Invalid();
+        }
+
         ToolchainLockDocument? doc;
         try
         {
-            doc = JsonSerializer.Deserialize(json, ReleaseJsonContext.Default.ToolchainLockDocument);
+            doc = JsonSerializer.Deserialize(json, Context.ToolchainLockDocument);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            return OperationResult.Fail<ToolchainLockDocument>(
-                "toolchain_lock_invalid",
-                $"Failed to parse toolchain lockfile '{sourceName}': {ex.Message}");
+            return Invalid();
         }
 
-        if (doc is null || doc.SchemaVersion != 2 || doc.Tools is null || doc.Tools.Count == 0)
+        if (doc is not { SchemaVersion: 2, Tools.Count: > 0 })
         {
-            return OperationResult.Fail<ToolchainLockDocument>(
-                "toolchain_lock_invalid",
-                $"Toolchain lockfile '{sourceName}' must declare schemaVersion 2 with at least one tool entry.");
+            return Invalid();
         }
 
-        HashSet<string> seenTools = new(StringComparer.Ordinal);
-        foreach (ToolchainToolEntry tool in doc.Tools)
+        HashSet<string> tools = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var tool in doc.Tools)
         {
-            if (string.IsNullOrWhiteSpace(tool.Tool) || string.IsNullOrWhiteSpace(tool.Version) || tool.Platforms is null)
+            if (tool is not { Platforms.Count: > 0 } || !IsComponent(tool.Tool) || !tools.Add(tool.Tool)
+                || !IsComponent(tool.Version) || !SemVerVersion.Parse(tool.Version).IsSuccess || !ValidPlatforms(tool.Platforms))
             {
-                return OperationResult.Fail<ToolchainLockDocument>(
-                    "toolchain_lock_invalid",
-                    $"Invalid tool entry in '{sourceName}'.");
-            }
-
-            if (!seenTools.Add(tool.Tool))
-            {
-                return OperationResult.Fail<ToolchainLockDocument>(
-                    "toolchain_lock_invalid",
-                    $"Duplicate tool '{tool.Tool}' in '{sourceName}'.");
-            }
-
-            OperationResult platformValidation = ValidateToolPlatforms(tool, sourceName);
-            if (!platformValidation.IsSuccess)
-            {
-                return OperationResult.Fail<ToolchainLockDocument>(platformValidation.DiagnosticCode!, platformValidation.Message!);
+                return Invalid();
             }
         }
 
-        return OperationResult.Ok<ToolchainLockDocument>(doc);
+        return OperationResult.Ok(doc);
     }
+
+    private static OperationResult<ToolchainLockDocument> Invalid() =>
+        OperationResult.Fail<ToolchainLockDocument>("toolchain_lock_invalid", "Expected a valid version 2 toolchain lock.");
 
     public static OperationResult<ResolvedToolLockEntry> ResolveEntry(
         ToolchainLockDocument document,
@@ -131,48 +130,17 @@ internal static class ToolchainLockLoader
             uri));
     }
 
-    private static OperationResult ValidateToolPlatforms(ToolchainToolEntry tool, string sourceName)
+    private static bool ValidPlatforms(IReadOnlyList<ToolchainPlatformEntry> entries)
     {
-        HashSet<string> seenPlatforms = new(StringComparer.Ordinal);
-        foreach (ToolchainPlatformEntry entry in tool.Platforms)
-        {
-            if (string.IsNullOrWhiteSpace(entry.Platform) || !seenPlatforms.Add(entry.Platform))
-            {
-                return OperationResult.Fail(
-                    "toolchain_lock_invalid",
-                    $"Missing or duplicate platform entry for tool '{tool.Tool}' in '{sourceName}'.");
-            }
-
-            if (!SafeRelativePath.Parse(entry.Executable).IsSuccess || entry.Executable.Contains('/', StringComparison.Ordinal))
-            {
-                return OperationResult.Fail(
-                    "toolchain_lock_invalid",
-                    $"Invalid executable filename '{entry.Executable}' for '{tool.Tool}/{entry.Platform}'.");
-            }
-
-            if (!SafeRelativePath.Parse(entry.Archive).IsSuccess || entry.Archive.Contains('/', StringComparison.Ordinal))
-            {
-                return OperationResult.Fail(
-                    "toolchain_lock_invalid",
-                    $"Invalid archive filename '{entry.Archive}' for '{tool.Tool}/{entry.Platform}'.");
-            }
-
-            if (!Sha256Digest.Parse(entry.ExecutableSha256).IsSuccess || !Sha256Digest.Parse(entry.ArchiveSha256).IsSuccess)
-            {
-                return OperationResult.Fail(
-                    "toolchain_lock_invalid",
-                    $"Invalid SHA-256 digest for '{tool.Tool}/{entry.Platform}' in '{sourceName}'.");
-            }
-
-            if (!Uri.TryCreate(entry.Source, UriKind.Absolute, out Uri? uri)
-                || !string.Equals(uri.Scheme, "https", StringComparison.Ordinal))
-            {
-                return OperationResult.Fail(
-                    "toolchain_lock_invalid",
-                    $"Download URL for '{tool.Tool}/{entry.Platform}' must use HTTPS.");
-            }
-        }
-
-        return OperationResult.Ok();
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        return entries.All(entry => entry is not null && IsComponent(entry.Platform) && seen.Add(entry.Platform)
+            && IsComponent(entry.Executable) && IsComponent(entry.Archive)
+            && !string.Equals(entry.Executable, entry.Archive, StringComparison.OrdinalIgnoreCase)
+            && Sha256Digest.Parse(entry.ExecutableSha256).IsSuccess && Sha256Digest.Parse(entry.ArchiveSha256).IsSuccess
+            && Uri.TryCreate(entry.Source, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps);
     }
+
+    private static bool IsComponent(string value) => value is { Length: > 0 and <= 255 }
+        && char.IsAsciiLetterOrDigit(value[0]) && !value.EndsWith('.')
+        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-' or '_');
 }

@@ -99,39 +99,16 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
             return OperationResult.Fail<ReleaseConfig>("config_path_invalid", "Configuration file path must be non-empty.");
         }
 
-        string fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath))
-        {
-            return OperationResult.Fail<ReleaseConfig>(
-                "config_not_found",
-                $"Release configuration file not found at '{fullPath}'.",
-                FailureKind.NotConfigured);
-        }
-
-        if (PathSafety.IsSymlinkOrReparsePoint(fullPath))
-        {
-            return OperationResult.Fail<ReleaseConfig>("path_symlink_rejected", $"Configuration file '{fullPath}' must not be a symlink.");
-        }
-
-        FileInfo info = new(fullPath);
-        if (info.Length > _maximumConfigBytes)
-        {
-            return OperationResult.Fail<ReleaseConfig>(
-                "config_too_large",
-                $"Configuration file '{fullPath}' exceeds maximum allowed size ({_maximumConfigBytes} bytes).");
-        }
-
-        string content = File.ReadAllText(fullPath);
-        return Parse(content, fullPath);
+        var input = BoundedText.ReadFile(path, _maximumConfigBytes);
+        return input.IsSuccess ? Parse(input.Value!.Text, path) : OperationResult.FailFrom<ReleaseConfig>(input);
     }
 
     public OperationResult<ReleaseConfig> Parse(string yamlContent, string sourceName = "release.config.yaml")
     {
-        if (yamlContent.Length > _maximumConfigBytes)
+        var limit = BoundedText.Check(yamlContent, _maximumConfigBytes);
+        if (!limit.IsSuccess)
         {
-            return OperationResult.Fail<ReleaseConfig>(
-                "config_too_large",
-                $"Configuration '{sourceName}' exceeds maximum allowed size ({_maximumConfigBytes} bytes).");
+            return OperationResult.FailFrom<ReleaseConfig>(limit);
         }
 
         OperationResult<StrictYamlMapping> rootResult = StrictYamlParser.ParseMapping(yamlContent, sourceName);

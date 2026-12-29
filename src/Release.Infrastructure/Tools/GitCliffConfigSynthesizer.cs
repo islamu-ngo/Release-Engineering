@@ -23,8 +23,13 @@ internal sealed partial class GitCliffConfigSynthesizer(ReleasePolicy policy, Sc
                 FailureKind.NotConfigured);
         }
 
-        using StreamReader reader = new(stream);
-        string baseToml = reader.ReadToEnd();
+        var input = BoundedText.Read(stream);
+        if (!input.IsSuccess)
+        {
+            return OperationResult.FailFrom<string>(input);
+        }
+
+        string baseToml = input.Value!.Text;
         if (!baseToml.Contains(ParsersPlaceholder, StringComparison.Ordinal))
         {
             return OperationResult.Fail<string>(

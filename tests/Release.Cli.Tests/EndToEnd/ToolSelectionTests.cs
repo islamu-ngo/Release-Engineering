@@ -38,6 +38,10 @@ public sealed class ToolSelectionTests
         await RejectAsync(args, exit: 2, code: "path_symlink_rejected");
         File.Delete(pins);
         await RejectAsync(args, exit: 1, code: "toolchain_lock_missing");
+        await File.WriteAllBytesAsync(pins, [0xFF]);
+        await RejectAsync(args, exit: 2, code: "toolchain_lock_invalid");
+        await File.WriteAllTextAsync(pins, "{\"schemaVersion\":2,\"tools\":[null]}");
+        await RejectAsync(args, exit: 2, code: "toolchain_lock_invalid");
         await File.WriteAllTextAsync(pins, "{}");
         await RejectAsync(args, exit: 2, code: "toolchain_lock_invalid");
         await Assert.That(Path.Exists(output)).IsFalse();

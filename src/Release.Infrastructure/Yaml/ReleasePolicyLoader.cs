@@ -38,9 +38,10 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
 
     public OperationResult<ReleasePolicy> ParsePolicy(string yamlContent, string sourceName = "release-policy.yaml")
     {
-        if (yamlContent.Length > _maximumPolicyBytes)
+        var limit = BoundedText.Check(yamlContent, _maximumPolicyBytes);
+        if (!limit.IsSuccess)
         {
-            return OperationResult.Fail<ReleasePolicy>(DiagnosticCodes.ConfigTooLarge, $"Policy '{sourceName}' exceeds size ceiling.");
+            return OperationResult.FailFrom<ReleasePolicy>(limit);
         }
 
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(yamlContent, sourceName);
@@ -126,9 +127,10 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
 
     public OperationResult<ScopeRegistry> ParseScopeRegistry(string yamlContent, string sourceName = "scope-registry.yaml")
     {
-        if (yamlContent.Length > _maximumPolicyBytes)
+        var limit = BoundedText.Check(yamlContent, _maximumPolicyBytes);
+        if (!limit.IsSuccess)
         {
-            return OperationResult.Fail<ScopeRegistry>(DiagnosticCodes.ConfigTooLarge, $"Scope registry '{sourceName}' exceeds size ceiling.");
+            return OperationResult.FailFrom<ScopeRegistry>(limit);
         }
 
         OperationResult<StrictYamlMapping> parsed = StrictYamlParser.ParseMapping(yamlContent, sourceName);
@@ -173,23 +175,8 @@ public sealed class ReleasePolicyLoader(long maximumPolicyBytes = 512 * 1024)
 
     private OperationResult<T> ReadBoundedFile<T>(string path, Func<string, string, OperationResult<T>> parser)
     {
-        string fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath))
-        {
-            return OperationResult.Fail<T>(DiagnosticCodes.ConfigNotFound, $"Policy file not found at '{fullPath}'.", FailureKind.NotConfigured);
-        }
-
-        if (PathSafety.IsSymlinkOrReparsePoint(fullPath))
-        {
-            return OperationResult.Fail<T>(DiagnosticCodes.PathSymlinkRejected, $"Policy file '{fullPath}' must not be a symlink.");
-        }
-
-        if (new FileInfo(fullPath).Length > _maximumPolicyBytes)
-        {
-            return OperationResult.Fail<T>(DiagnosticCodes.ConfigTooLarge, $"Policy file '{fullPath}' exceeds size ceiling.");
-        }
-
-        return parser(File.ReadAllText(fullPath), fullPath);
+        var input = BoundedText.ReadFile(path, _maximumPolicyBytes);
+        return input.IsSuccess ? parser(input.Value!.Text, path) : OperationResult.FailFrom<T>(input);
     }
 
     private static OperationResult<BreakingSignalsPolicy> ParseBreakingSignals(StrictYamlMapping root)

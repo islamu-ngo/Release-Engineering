@@ -6,6 +6,21 @@ Every consumer repository declares its release surface in **`eng/release/release
 
 ---
 
+## Input size and encoding
+
+Save inputs as UTF-8. Limits count bytes on disk, including any UTF-8 BOM, comments and whitespace.
+The configuration, template, tool lock, release YAML, summary and each change fragment are limited to
+1 MiB each. Policy and scope registry files are limited to 512 KiB each. A release may supply up to
+4,096 fragments and 16 MiB total across release YAML, summary and fragments. Remove unused content
+rather than splitting an oversized release into more fragments. An omitted summary is allowed;
+an unreadable summary is not.
+
+Use a version 2 tool lock with unique keys, known fields, nonempty tool and platform lists and SemVer
+versions. Each cache component must be a single filename starting with an ASCII letter or digit,
+followed only by ASCII letters, digits, periods, underscores, plus signs or hyphens, with no trailing
+period. Do not rely on case alone to distinguish tools or platforms. A malformed explicit lock is a
+refusal, never a request to use embedded pins.
+
 ## 1. `eng/release/release.config.yaml`
 
 Top-level declarative manifest describing how `islamu-release` validates commits, diffs contracts, prepares 3-persona release notes, seals deliverables, and verifies offline trust roots for a single repository.
