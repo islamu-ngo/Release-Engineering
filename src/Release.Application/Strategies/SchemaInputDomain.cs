@@ -15,10 +15,10 @@ internal sealed class SchemaInputDomain
     // Supported enums contain only scalar values, so no enum can admit an object.
     public bool AcceptsObjects => _values is null && _types.Contains("object");
 
-    public SchemaInputDomain(JsonElement schema)
+    internal SchemaInputDomain(JsonElement type, JsonElement enumeration)
     {
-        _types = ReadTypes(schema);
-        if (!schema.TryGetProperty("enum", out JsonElement enumeration))
+        _types = ReadTypes(type);
+        if (enumeration.ValueKind == JsonValueKind.Undefined)
         {
             return;
         }
@@ -59,10 +59,10 @@ internal sealed class SchemaInputDomain
         });
     }
 
-    private static HashSet<string> ReadTypes(JsonElement schema)
+    private static HashSet<string> ReadTypes(JsonElement value)
     {
         HashSet<string> all = ["string", "boolean", "null", "integer", "number", "object", "array"];
-        if (!schema.TryGetProperty("type", out JsonElement value))
+        if (value.ValueKind == JsonValueKind.Undefined)
         {
             return all;
         }

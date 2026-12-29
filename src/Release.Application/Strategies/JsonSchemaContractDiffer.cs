@@ -4,7 +4,6 @@ namespace Release.Application.Strategies;
 
 public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) : IContractDiffer
 {
-    private static readonly JsonElement UnrestrictedProperty = JsonElement.Parse("{}");
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
     public DifferKind Kind => DifferKind.JsonSchemas;
@@ -73,13 +72,11 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
     {
         try
         {
-            using JsonDocument headDoc = JsonDocument.Parse(headJson);
-            ValidateSchema(headDoc.RootElement);
+            SupportedSchema head = SupportedSchema.Parse(headJson);
             if (baseJson is not null)
             {
-                using JsonDocument baseDoc = JsonDocument.Parse(baseJson);
-                ValidateSchema(baseDoc.RootElement);
-                CompareSchemaObject(schemaPath, "$", baseDoc.RootElement, headDoc.RootElement, findings);
+                var baseline = string.Equals(baseJson, headJson, StringComparison.Ordinal) ? head : SupportedSchema.Parse(baseJson);
+                new Comparison(schemaPath, findings).Compare([], baseline, head);
             }
 
             return OperationResult.Ok();
@@ -92,213 +89,81 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
         }
     }
 
-    private static void ValidateSchema(JsonElement node)
+    private sealed class Comparison(string schemaPath, List<ContractDiffEntry> findings)
     {
-        if (node.ValueKind != JsonValueKind.Object)
+        public void Compare(string[] segments, SupportedSchema before, SupportedSchema after)
         {
-            throw new JsonException();
-        }
-
-        HashSet<string> keys = new(StringComparer.Ordinal);
-        foreach (JsonProperty member in node.EnumerateObject())
-        {
-            if (!keys.Add(member.Name))
+            CompareInputs(segments, before.Domain, after.Domain);
+            bool compareObjects = before.Domain.AcceptsObjects && after.Domain.AcceptsObjects;
+            if (compareObjects)
             {
-                throw new JsonException();
+                foreach (string name in after.Required.Except(before.Required, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+                {
+                    Add([.. segments, name], ContractDiffSeverity.Breaking, "schema-required-added",
+                        $"Property '{name}' became required in '{schemaPath}'.");
+                }
             }
 
-            switch (member.Name)
+            foreach (string name in before.PropertyNames.Except(after.PropertyNames, StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
-                case "properties" when member.Value.ValueKind == JsonValueKind.Object:
-                    ValidateProperties(member.Value);
-                    break;
-                case "required" when member.Value.ValueKind == JsonValueKind.Array:
-                    if (member.Value.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))
-                    {
-                        throw new JsonException();
-                    }
+                Add([.. segments, name], ContractDiffSeverity.Breaking, "schema-property-removed",
+                    $"Removed schema property '{name}' at '{Location(segments)}' in '{schemaPath}'.");
+            }
 
-                    break;
-                case "type" or "enum" or "$schema" or "$id" or "$comment" or "title" or "description" or "default" or "examples":
-                    break;
-                default:
-                    throw new JsonException();
+            foreach (string name in after.PropertyNames.Except(before.PropertyNames, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                Add([.. segments, name], ContractDiffSeverity.Info, "schema-property-added",
+                    $"Added schema property '{name}' at '{Location(segments)}' in '{schemaPath}'.");
+            }
+
+            if (compareObjects)
+            {
+                foreach (string name in after.PropertyNames.Order(StringComparer.Ordinal))
+                {
+                    Compare([.. segments, name], before.Property(name), after.Property(name));
+                }
             }
         }
 
-        _ = new SchemaInputDomain(node);
-    }
-
-    private static void ValidateProperties(JsonElement properties)
-    {
-        HashSet<string> names = new(StringComparer.Ordinal);
-        foreach (JsonProperty property in properties.EnumerateObject())
+        private void CompareInputs(string[] segments, SchemaInputDomain before, SchemaInputDomain after)
         {
-            if (!names.Add(property.Name))
+            if (before.Values is { } previous && after.Values is { } current)
             {
-                throw new JsonException();
+                foreach (string removed in previous.Except(current).Order(StringComparer.Ordinal))
+                {
+                    Add(segments, ContractDiffSeverity.Breaking, "schema-enum-removed", $"Removed allowed enum value {removed}.");
+                }
+
+                foreach (string added in current.Except(previous).Order(StringComparer.Ordinal))
+                {
+                    Add(segments, ContractDiffSeverity.Info, "schema-enum-added", $"Added allowed enum value {added}.");
+                }
+
+                return;
             }
 
-            ValidateSchema(property.Value);
-        }
-    }
-
-    private static void CompareSchemaObject(
-        string schemaPath,
-        string pointer,
-        JsonElement baseNode,
-        JsonElement headNode,
-        List<ContractDiffEntry> findings)
-    {
-        SchemaInputDomain before = new(baseNode);
-        SchemaInputDomain after = new(headNode);
-        CompareInputs(schemaPath, pointer, before, after, findings);
-        bool compareObjectInputs = before.AcceptsObjects && after.AcceptsObjects;
-        if (compareObjectInputs)
-        {
-            CompareRequiredArrays(schemaPath, pointer, baseNode, headNode, findings);
+            string constraint = before.Values is not null || after.Values is not null ? "enum" : "type";
+            if (!before.IsSubsetOf(after))
+            {
+                Add(segments, ContractDiffSeverity.Breaking, $"schema-{constraint}-narrowed", "Previously accepted inputs are no longer valid.");
+            }
+            else if (!after.IsSubsetOf(before))
+            {
+                Add(segments, ContractDiffSeverity.Info, $"schema-{constraint}-widened", "Additional inputs are now valid.");
+            }
         }
 
-        CompareProperties(schemaPath, pointer, baseNode, headNode, findings, compareObjectInputs);
-    }
-
-    private static void CompareRequiredArrays(
-        string schemaPath,
-        string pointer,
-        JsonElement baseNode,
-        JsonElement headNode,
-        List<ContractDiffEntry> findings)
-    {
-        HashSet<string> baseReq = ExtractStringArray(baseNode, "required");
-        HashSet<string> headReq = ExtractStringArray(headNode, "required");
-
-        foreach (string newlyRequired in headReq.Where(r => !baseReq.Contains(r)).OrderBy(r => r, StringComparer.Ordinal))
-        {
+        private void Add(string[] segments, ContractDiffSeverity severity, string kind, string summary) =>
             findings.Add(ContractDiffEntry.Create(
-                ContractDiffFamily.JsonSchemas,
-                ContractDiffSeverity.Breaking,
-                "schema-required-added",
-                $"{schemaPath}#{pointer}.{newlyRequired}",
-                $"Property '{newlyRequired}' became required in '{schemaPath}'.",
-                path: schemaPath));
-        }
-    }
+                ContractDiffFamily.JsonSchemas, severity, kind, $"{schemaPath}#{Location(segments)}", summary, path: schemaPath));
 
-    private static void CompareInputs(
-        string schemaPath,
-        string pointer,
-        SchemaInputDomain before,
-        SchemaInputDomain after,
-        List<ContractDiffEntry> findings)
-    {
-        if (before.Values is { } previous && after.Values is { } current)
+        private static string Location(string[] segments) => "$" + string.Concat(segments.Select(FormatSegment));
+
+        private static string FormatSegment(string name)
         {
-            foreach (string removed in previous.Except(current).Order(StringComparer.Ordinal))
-            {
-                Add(ContractDiffSeverity.Breaking, "schema-enum-removed", $"Removed allowed enum value {removed}.");
-            }
-
-            foreach (string added in current.Except(previous).Order(StringComparer.Ordinal))
-            {
-                Add(ContractDiffSeverity.Info, "schema-enum-added", $"Added allowed enum value {added}.");
-            }
-
-            return;
+            bool simple = name.Length != 0 && (char.IsAsciiLetter(name[0]) || name[0] == '_')
+                && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+            return simple ? "." + name : $"[\"{JsonEncodedText.Encode(name)}\"]";
         }
-
-        string constraint = before.Values is not null || after.Values is not null ? "enum" : "type";
-        if (!before.IsSubsetOf(after))
-        {
-            Add(ContractDiffSeverity.Breaking, $"schema-{constraint}-narrowed", "Previously accepted inputs are no longer valid.");
-        }
-        else if (!after.IsSubsetOf(before))
-        {
-            Add(ContractDiffSeverity.Info, $"schema-{constraint}-widened", "Additional inputs are now valid.");
-        }
-
-        void Add(ContractDiffSeverity severity, string kind, string summary) =>
-            findings.Add(ContractDiffEntry.Create(
-                ContractDiffFamily.JsonSchemas, severity, kind, $"{schemaPath}#{pointer}", summary, path: schemaPath));
-    }
-
-    private static void CompareProperties(
-        string schemaPath,
-        string pointer,
-        JsonElement baseNode,
-        JsonElement headNode,
-        List<ContractDiffEntry> findings,
-        bool compareObjectInputs)
-    {
-        Dictionary<string, JsonElement> baseProps = ExtractObjectProperties(baseNode, "properties");
-        Dictionary<string, JsonElement> headProps = ExtractObjectProperties(headNode, "properties");
-
-        foreach (string removed in baseProps.Keys.Where(k => !headProps.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
-        {
-            findings.Add(ContractDiffEntry.Create(
-                ContractDiffFamily.JsonSchemas,
-                ContractDiffSeverity.Breaking,
-                "schema-property-removed",
-                $"{schemaPath}#{pointer}.{removed}",
-                $"Removed schema property '{removed}' at '{pointer}' in '{schemaPath}'.",
-                path: schemaPath));
-        }
-
-        foreach (string added in headProps.Keys.Where(k => !baseProps.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
-        {
-            findings.Add(ContractDiffEntry.Create(
-                ContractDiffFamily.JsonSchemas,
-                ContractDiffSeverity.Info,
-                "schema-property-added",
-                $"{schemaPath}#{pointer}.{added}",
-                $"Added schema property '{added}' at '{pointer}' in '{schemaPath}'.",
-                path: schemaPath));
-        }
-
-        if (!compareObjectInputs)
-        {
-            return;
-        }
-
-        // Without a declaration, even a required property previously accepted any value.
-        foreach (string name in headProps.Keys.Order(StringComparer.Ordinal))
-        {
-            JsonElement previous = baseProps.GetValueOrDefault(name, UnrestrictedProperty);
-            CompareSchemaObject(schemaPath, $"{pointer}.{name}", previous, headProps[name], findings);
-        }
-    }
-
-    private static HashSet<string> ExtractStringArray(JsonElement obj, string propertyName)
-    {
-        HashSet<string> values = new(StringComparer.Ordinal);
-        if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Array)
-        {
-            return values;
-        }
-
-        foreach (JsonElement item in prop.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } text)
-            {
-                values.Add(text);
-            }
-        }
-
-        return values;
-    }
-
-    private static Dictionary<string, JsonElement> ExtractObjectProperties(JsonElement obj, string propertyName)
-    {
-        Dictionary<string, JsonElement> map = new(StringComparer.Ordinal);
-        if (!obj.TryGetProperty(propertyName, out JsonElement prop) || prop.ValueKind != JsonValueKind.Object)
-        {
-            return map;
-        }
-
-        foreach (JsonProperty entry in prop.EnumerateObject())
-        {
-            map[entry.Name] = entry.Value;
-        }
-
-        return map;
     }
 }

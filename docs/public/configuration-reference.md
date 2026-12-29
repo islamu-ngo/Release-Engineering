@@ -333,6 +333,10 @@ embargoKeywords:
 
 When an object schema does not declare a property, its value is unrestricted, even if `required` already names it. Adding `properties.mode.enum: ["prod"]` therefore rejects a previously valid `{"mode":"dev"}` and is breaking. Adding `properties.mode: {}` alone does not narrow accepted input.
 
+Read a schema finding's `target` as a file followed by `#$` for the root and one segment per property. Simple names matching `[A-Za-z_][A-Za-z0-9_]*` keep dot notation, such as `input.json#$.mode`. **Do not split targets on dots.** `input.json#$.a.b` means `b` inside `a`, while `input.json#$["a.b"]` means one property named `a.b`.
+
+Each bracket pair contains one JSON string. After decoding the outer document, `[""]`, `["a/b"]`, `["a\\b"]` and `["a\u0022b"]` identify an empty name, a slash, a backslash and a quote respectively. Compare decoded names exactly, including case. Several rules can report the same target. Unsupported constraints fail with `contract_diff_failed` even if both commits contain the same schema blob.
+
 In `contract-diff.v1.json` and the rendering context's `extra.contractDiff`, `baselineStatus` is `explicit-oids` for direct comparison, `tag-anchored` for a resolved previous release tag, or `initial-release`. `baseCommitOid` is absent only for a direct `diff-contracts --initial-release` without a base. `headCommitOid` is always present.
 
 Read `coverage` (`family`, `state`, `targetCount`) together with `changes` for that family. The count measures distinct targets across the selected commits, not findings.

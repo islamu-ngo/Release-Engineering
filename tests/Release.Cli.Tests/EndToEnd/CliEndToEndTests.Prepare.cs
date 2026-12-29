@@ -140,6 +140,70 @@ public sealed partial class CliEndToEndTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Prepare_PreservesDistinctSchemaTargetsOrRejectsAnIdenticalUnsupportedBlob(bool unsupported)
+    {
+        using var steward = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
+        await InitializeSyntheticRepoAsync(steward, repo);
+        string config = Path.Combine(repo, "eng/release/release.config.yaml");
+        string original = await File.ReadAllTextAsync(config);
+        await File.WriteAllTextAsync(config, original.Replace("differs: []",
+            "differs:\n    - kind: json-schemas\n      root: schemas", StringComparison.Ordinal));
+        string schema = Path.Combine(Directory.CreateDirectory(Path.Combine(repo, "schemas")).FullName, "input.json");
+        const string baseline = """{"properties":{"a.b":{"type":"integer"},"a":{"properties":{"b":{"type":"integer"}}}}}""";
+        await File.WriteAllTextAsync(schema, unsupported
+            ? """{"properties":{"mode":{"pattern":"private-schema-value"}}}"""
+            : baseline);
+        await steward.RunGitAsync(repo, "add", ".");
+        await steward.RunGitAsync(repo, "commit", "-S", "-m", "chore(build): record baseline");
+        await steward.RunGitAsync(repo, "tag", "-s", "v1.1.0", "-m", "Baseline");
+        if (!unsupported)
+        {
+            await File.WriteAllTextAsync(schema, baseline.Replace("integer", "number", StringComparison.Ordinal));
+        }
+
+        await steward.RunGitAsync(repo, "commit", "-S", "--allow-empty", "-am", "fix(cli): handle numeric inputs");
+        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
+            "schemaVersion: 1\nversion: 1.1.1\nreleaseDate: 2026-12-15\npreviousPublishedTag: v1.1.0\n");
+        string output = Path.Combine(steward.RootDirectory, "prepared");
+        using BufferedCommandOutput console = new();
+        int exit = await CreateApp(console).RunAsync(["--repo", repo, "prepare", "--version", "1.1.1",
+            "--release-dir", repo, "--output-dir", output]);
+
+        if (unsupported)
+        {
+            await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
+            await Assert.That(console.ErrorText).Contains("[contract_diff_failed]");
+            await Assert.That(console.ErrorText + console.OutText).DoesNotContain("private-schema-value");
+            await Assert.That(Directory.Exists(output)).IsFalse();
+            return;
+        }
+
+        await Assert.That(exit).IsEqualTo(ExitCodes.Success);
+        using var diff = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "contract-diff.v1.json")));
+        using var rendering = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "release-rendering-context.v1.json")));
+        foreach (var projection in new[] { diff.RootElement, rendering.RootElement[0].GetProperty("extra").GetProperty("contractDiff") })
+        {
+            var coverage = projection.GetProperty("coverage").EnumerateArray().Single(row => row.GetProperty("family").GetString() == "json-schemas");
+            await Assert.That(coverage.GetProperty("state").GetString()).IsEqualTo("compared");
+            await Assert.That(coverage.GetProperty("targetCount").GetInt32()).IsEqualTo(1);
+            var changes = projection.GetProperty("changes").EnumerateArray().ToArray();
+            await Assert.That(changes.Length).IsEqualTo(2);
+            foreach (var change in changes)
+            {
+                await Assert.That(change.GetProperty("kind").GetString()).IsEqualTo("schema-type-widened");
+                await Assert.That(change.GetProperty("severity").GetString()).IsEqualTo("info");
+            }
+
+            var targets = changes.Select(change => change.GetProperty("target").GetString()).ToArray();
+            await Assert.That(targets).Contains("schemas/input.json#$.a.b");
+            await Assert.That(targets).Contains("""schemas/input.json#$["a.b"]""");
+        }
+    }
+
+    [Test]
     public async Task Prepare_UsesPreviousTagForBothDiffAndNotes()
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
