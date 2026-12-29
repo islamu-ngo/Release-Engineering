@@ -100,7 +100,7 @@ public sealed class PrepareRelease(
 
         var written = await output.WriteAsync(request, directory.Value.Selected, diff, context.Value!, rendered.Value!, cancellationToken);
         return written.IsSuccess
-            ? OperationResult.Ok(new PreparationOutcome(context.Value!, diff, written.Value!))
+            ? OperationResult.Ok(new PreparationOutcome(context.Value!, diff, written.Value))
             : OperationResult.FailFrom<PreparationOutcome>(written);
     }
 }

@@ -33,6 +33,22 @@ internal sealed class ActionWorkspace : IDisposable
         ["SSH_AUTH_SOCK"] = null,
     };
 
+    public void UsePreparationHost()
+    {
+        // The project reference builds a framework-dependent apphost. This exercises the
+        // fixed launch path without an SDK on PATH, not the runner's self-contained publish.
+        string cache = _scratch.CreateSubdirectory("runner tools").FullName;
+        string destination = Directory.CreateDirectory(IOPath.Combine(cache, "islamu")).FullName;
+        string source = IOPath.GetDirectoryName(BuildHost) ?? throw new DirectoryNotFoundException();
+        File.Copy(IOPath.Combine(source, "Release.Build"), IOPath.Combine(destination, "release-build"));
+        foreach (string file in new[] { "Release.Build.dll", "Release.Build.deps.json", "Release.Build.runtimeconfig.json", "YamlDotNet.dll" })
+        {
+            File.Copy(IOPath.Combine(source, file), IOPath.Combine(destination, file));
+        }
+
+        Env["RUNNER_TOOL_CACHE"] = cache;
+    }
+
     public void UseTransport(string command)
     {
         string peer = IOPath.Combine(Root, "tests/TestChild/bin/Release/net10.0/TestChild");

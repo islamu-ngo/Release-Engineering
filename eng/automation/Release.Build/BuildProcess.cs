@@ -15,8 +15,15 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
     [GeneratedRegex(@"\berror (?<code>[A-Z]{2,12}[0-9]{3,6})\b", RegexOptions.CultureInvariant, 100)]
     private static partial Regex BuildError();
 
-    public async Task<string> RunAsync(string operation, string executable, string[] arguments,
-        int expectedExit = 0, bool trimOutput = true, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    public Task<string> RunReceiptAsync(string operation, string executable, string[] arguments) =>
+        RunCoreAsync(operation, executable, arguments, 0, OutputFormat.Receipt, null, default);
+
+    public Task<string> RunAsync(string operation, string executable, string[] arguments,
+        int expectedExit = 0, bool trimOutput = true, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        RunCoreAsync(operation, executable, arguments, expectedExit, trimOutput ? OutputFormat.Trimmed : OutputFormat.Text, timeout, cancellationToken);
+
+    private async Task<string> RunCoreAsync(string operation, string executable, string[] arguments,
+        int expectedExit, OutputFormat format, TimeSpan? timeout, CancellationToken cancellationToken)
     {
         if (!Label().IsMatch(operation))
         {
@@ -30,7 +37,10 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
         TaskCompletionSource<string> stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using var caller = cancellationToken.Register(() => stop.TrySetResult("canceled"));
         using var timer = deadline.Token.Register(() => stop.TrySetResult("deadline"));
-        var stdout = DrainAsync(child.StandardOutput, "stdout", stop, cleanup.Token);
+        // A receipt must not silently lose a BOM or replace malformed UTF-8 before parsing.
+        using var wire = format == OutputFormat.Receipt ? new StreamReader(child.StandardOutput.BaseStream,
+            new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false, leaveOpen: true) : null;
+        var stdout = DrainAsync(wire ?? child.StandardOutput, "stdout", stop, cleanup.Token);
         var stderr = DrainAsync(child.StandardError, "stderr", stop, cleanup.Token);
         Task completed = Task.WhenAll(stdout, stderr, child.WaitForExitAsync(cleanup.Token));
         await Task.WhenAny(completed, stop.Task);
@@ -55,8 +65,10 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
             throw new InvalidOperationException($"{operation} exited {child.ExitCode}; expected {expectedExit}.{diagnostic}");
         }
 
-        return trimOutput ? output.Trim() : output;
+        return format == OutputFormat.Trimmed ? output.Trim() : output;
     }
+
+    private enum OutputFormat { Trimmed, Text, Receipt }
 
     private Process Start(string operation, string executable, string[] arguments)
     {
@@ -109,7 +121,7 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
 
             return text.ToString();
         }
-        catch (IOException)
+        catch (Exception error) when (error is IOException or DecoderFallbackException)
         {
             stop.TrySetResult("read");
             return string.Empty;
@@ -145,6 +157,11 @@ internal sealed partial class BuildProcess(string directory, IReadOnlyDictionary
 
     private static string Diagnostic(string operation, string output, string errors)
     {
+        if (operation == "prepare-tools" && errors.StartsWith("[config_yaml_invalid] ", StringComparison.Ordinal))
+        {
+            return " [config_yaml_invalid]";
+        }
+
         if (operation == "ledger-check" && errors.StartsWith("[public_changelog_out_of_sync] ", StringComparison.Ordinal))
         {
             return " [public_changelog_out_of_sync]";

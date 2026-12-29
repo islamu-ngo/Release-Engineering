@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Release.Cli.Commands;
 using Release.Cli.Tests.Fixtures;
 using TUnit.Assertions;
@@ -66,7 +69,7 @@ public sealed class ToolSelectionTests
         {
             foreach (string blank in new[] { "", "  " })
             {
-                string[] paths = command == "ensure-tools" ? ["--print-paths"] : [];
+                string[] paths = command == "ensure-tools" ? ["--json"] : [];
                 await RejectAsync(["--repo", repo, command, "--tools", "git-cliff", option, blank, .. paths],
                     exit: 64, code: "tool_override_empty");
             }
@@ -84,47 +87,105 @@ public sealed class ToolSelectionTests
     [Test]
     public async Task EnsureTools_FailedLastToolDoesNotEmitUsablePaths()
     {
-        await RejectAsync(["ensure-tools", "--print-paths", "--tools", "git-cliff,absent"], exit: 2, code: "toolchain_tool_unknown");
+        await RejectAsync(["ensure-tools", "--json", "--tools", "git-cliff,absent"], exit: 2, code: "toolchain_tool_unknown");
     }
 
     [Test]
-    public async Task OmittedTools_SelectFourCustomPinsInDeclarationIndependentOrder()
+    [Arguments("default")]
+    [Arguments("requested")]
+    [Arguments("obsolete")]
+    [Arguments("failed-last")]
+    public async Task EnsureTools_MachineOutputBindsTheSelectedCachedExecutables(string selection)
     {
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
         string repo = fixture.RootDirectory;
         await CopyConfigurationAsync(fixture, Path.Combine(repo, "selected.yaml"));
         string release = Directory.CreateDirectory(Path.Combine(repo, "eng", "release")).FullName;
-        (string Name, string Key)[] tools =
-            [("git-cliff", "GIT_CLIFF_PATH"), ("oasdiff", "OASDIFF_PATH"), ("nfpm", "NFPM_PATH"), ("syft", "SYFT_PATH")];
+        const string marker = "private marker=cache";
+        string cacheDirectory = Path.Combine(repo, marker);
+        string[] tools = ["git-cliff", "oasdiff", "nfpm", "syft"];
         List<string> entries = [];
-        List<string> paths = [];
-        foreach ((string tool, string key) in tools)
+        Dictionary<string, (string Path, string Digest)> expected = [];
+        foreach (string tool in tools)
         {
-            string directory = Directory.CreateDirectory(Path.Combine(repo, tool, "9.0.0", "linux-x64")).FullName;
+            string directory = Directory.CreateDirectory(Path.Combine(cacheDirectory, tool, "9.0.0", "linux-x64")).FullName;
             string binary = Path.Combine(directory, tool);
-            await File.WriteAllTextAsync(binary, "hello");
-            paths.Add($"{key}={binary}");
-            entries.Add(Entry(tool, "9.0.0"));
+            byte[] content = Encoding.UTF8.GetBytes(tool);
+            await File.WriteAllBytesAsync(binary, content);
+            string digest = Convert.ToHexStringLower(SHA256.HashData(content));
+            expected.Add(tool, (binary, digest));
+            entries.Add(Entry(tool, "9.0.0", digest));
         }
 
         entries.Reverse();
         await File.WriteAllTextAsync(Path.Combine(release, "toolchain.lock.json"),
             "{\"schemaVersion\":2,\"tools\":[" + string.Join(',', entries) + "]}");
         string[] options = ["--repo", repo, "--config", "selected.yaml"];
-        string[] cache = ["--cache-dir", repo, "--platform", "linux-x64"];
-        var ensured = await InvokeAsync([.. options, "ensure-tools", .. cache, "--print-paths"]);
-        await Assert.That(ensured.Exit).IsEqualTo(0);
-        await Assert.That(ensured.Output.TrimEnd()).IsEqualTo(string.Join(Environment.NewLine, paths));
+        string[] cache = ["--cache-dir", cacheDirectory, "--platform", "linux-x64"];
         var verified = await InvokeAsync([.. options, "verify-tools", .. cache]);
         await Assert.That(verified.Exit).IsEqualTo(0);
         await Assert.That(verified.Output.TrimEnd()).IsEqualTo(string.Join(Environment.NewLine,
-            tools.Select(tool => $"verified_tool: {tool.Name}@9.0.0 (linux-x64) sha256={HelloDigest}")));
+            tools.Select(tool => $"verified_tool: {tool}@9.0.0 (linux-x64) sha256={expected[tool].Digest}")));
+
+        if (selection == "failed-last")
+        {
+            await File.AppendAllTextAsync(expected["syft"].Path, "changed");
+        }
+
+        string[] mode = selection switch
+        {
+            "requested" => ["--json", "--tools", "syft, git-cliff,syft"],
+            "obsolete" => ["--print-paths"],
+            _ => ["--json"],
+        };
+        var process = await new ProcessRunner().RunAsync(new("dotnet",
+            [Path.Combine(AppContext.BaseDirectory, "Release.Cli.dll"), .. options, "ensure-tools", .. cache, .. mode], repo));
+        await Assert.That(process.IsSuccess).IsTrue();
+        var result = process.Value!;
+        await Assert.That(result.StandardError.Contains(marker, StringComparison.Ordinal)).IsFalse();
+        if (selection is "failed-last" or "obsolete")
+        {
+            await Assert.That(result.ExitCode).IsEqualTo(selection == "obsolete" ? 64 : 2);
+            await Assert.That(result.StandardOut.Length).IsEqualTo(0);
+            await Assert.That(result.StandardError).Contains(selection == "obsolete" ? "--print-paths" : "[toolchain_sha256_mismatch]");
+            return;
+        }
+
+        await Assert.That(result.ExitCode).IsEqualTo(0);
+        await Assert.That(result.StandardError).IsEmpty();
+        string[] names = selection == "requested" ? ["syft", "git-cliff"] : tools;
+        await CheckReceiptAsync(result.StandardOut, names, expected);
     }
 
-    private static string Entry(string tool, string version) => $$"""
+    private static async Task CheckReceiptAsync(string output, string[] names, Dictionary<string, (string Path, string Digest)> expected)
+    {
+        await Assert.That(output.StartsWith('{') && output.EndsWith("}\n", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(output.Count(c => c == '\n')).IsEqualTo(1);
+        using var document = JsonDocument.Parse(output);
+        var receipt = document.RootElement;
+        await Assert.That(PropertyNames(receipt)).IsEqualTo("command,schemaVersion,tools");
+        await Assert.That(receipt.GetProperty("schemaVersion").GetInt32()).IsEqualTo(1);
+        await Assert.That(receipt.GetProperty("command").GetString()).IsEqualTo("ensure-tools");
+        var received = receipt.GetProperty("tools");
+        await Assert.That(received.GetArrayLength()).IsEqualTo(names.Length);
+        for (int i = 0; i < names.Length; i++)
+        {
+            var item = received[i];
+            var pin = expected[names[i]];
+            await Assert.That(PropertyNames(item)).IsEqualTo("executableSha256,name,path");
+            await Assert.That(item.GetProperty("name").GetString()).IsEqualTo(names[i]);
+            await Assert.That(item.GetProperty("path").ValueEquals(pin.Path)).IsTrue();
+            await Assert.That(item.GetProperty("executableSha256").GetString()).IsEqualTo(pin.Digest);
+        }
+
+        static string PropertyNames(JsonElement element) =>
+            string.Join(',', element.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+    }
+
+    private static string Entry(string tool, string version, string digest = HelloDigest) => $$"""
         {"tool":"{{tool}}","version":"{{version}}","platforms":[{"platform":"linux-x64",
-        "executable":"{{tool}}","executableSha256":"{{HelloDigest}}","archive":"tool.zip",
-        "archiveSha256":"{{HelloDigest}}","source":"https://example.invalid/tool.zip"}]}
+        "executable":"{{tool}}","executableSha256":"{{digest}}","archive":"tool.zip",
+        "archiveSha256":"{{digest}}","source":"https://example.invalid/tool.zip"}]}
         """;
 
     [Test]
@@ -157,7 +218,7 @@ public sealed class ToolSelectionTests
         ToolchainStore store = new();
         CliApplication app = new(output, new ProcessRunner(), store,
             new ReplacingDownloader(new ToolchainDownloader(store, http), () => Select("2.0.0")));
-        string[] args = ["--repo", repo, "--config", "selected.yaml", "ensure-tools", "--print-paths",
+        string[] args = ["--repo", repo, "--config", "selected.yaml", "ensure-tools", "--json",
             "--cache-dir", repo, "--platform", "linux-x64", "--tools", "oasdiff, git-cliff, oasdiff"];
 
         int initial = await app.RunAsync(args);
@@ -165,8 +226,12 @@ public sealed class ToolSelectionTests
 
         await Assert.That(initial).IsEqualTo(0);
         await Assert.That(subsequent).IsEqualTo(0);
-        await Assert.That(output.OutText.TrimEnd()).IsEqualTo(string.Join(Environment.NewLine,
-            $"OASDIFF_PATH={first}", $"GIT_CLIFF_PATH={second}", $"OASDIFF_PATH={nextFirst}", $"GIT_CLIFF_PATH={nextSecond}"));
+        string[] receipts = output.OutText.Split('\n');
+        await Assert.That(receipts.Length).IsEqualTo(3);
+        await Assert.That(receipts[2]).IsEmpty();
+        string[] names = ["oasdiff", "git-cliff"];
+        await CheckReceiptAsync(receipts[0] + "\n", names, new() { ["oasdiff"] = (first, HelloDigest), ["git-cliff"] = (second, HelloDigest) });
+        await CheckReceiptAsync(receipts[1] + "\n", names, new() { ["oasdiff"] = (nextFirst, HelloDigest), ["git-cliff"] = (nextSecond, HelloDigest) });
     }
 
     private sealed class ReplacingDownloader(IToolchainDownloader inner, Action replace) : IToolchainDownloader

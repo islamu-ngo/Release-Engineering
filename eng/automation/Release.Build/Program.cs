@@ -11,6 +11,12 @@ internal static class Program
         try
         {
             string root = Directory.GetCurrentDirectory();
+            if (args is ["prepare-and-seal"])
+            {
+                await PrepareAndSeal.RunAsync(root);
+                return 0;
+            }
+
             if (!File.Exists(Path.Combine(root, "Release.slnx")))
             {
                 throw new InvalidOperationException("Run Release.Build from the repository root.");

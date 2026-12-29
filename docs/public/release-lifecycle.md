@@ -55,8 +55,9 @@ When you are ready to ship a release (`v0.1.0`, `v0.2.0-rc.1`, etc.):
 - Commit `eng/release/inputs/<version>/{release.yaml,summary.md}` and any linked `changes/CHG-*.yaml` files. Keep these out of the verified archive.
 - Retain the offline preview in a fresh directory before tagging:
   ```bash
-  dotnet tool run islamu-release -- prepare --version "0.1.0" --dry-run --output-dir preview
+  dotnet tool run islamu-release -- prepare --version "0.1.0" --output-dir preview
   ```
+- For a validation pass without files to review, replace `--output-dir preview` with `--dry-run`. Do not combine the options.
 - Review the **Contract comparison** section. Match the displayed head and base to the intended commits. An initial release with an explicit base still compares selected targets. Disabled checks and checks without a baseline are not evidence of compatibility.
 - Cut and push an **offline SSH-signed annotated tag** with your dedicated release key:
   ```bash

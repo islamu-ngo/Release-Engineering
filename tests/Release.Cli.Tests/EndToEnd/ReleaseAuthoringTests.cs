@@ -178,7 +178,7 @@ public sealed class ReleaseAuthoringTests
             "-m", "Change-Id: CHG-2026-0001");
         await WriteManifestAsync(repo, "0.1.0", baseline);
         string output = Path.Combine(repo, "prepared");
-        var prepared = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--dry-run", "--output-dir", output]);
+        var prepared = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--output-dir", output]);
         await Assert.That(prepared.Exit).IsEqualTo(0);
         string notes = await File.ReadAllTextAsync(Path.Combine(output, "release-notes.md"));
         foreach (string marker in new[] { "Settings revised", "Read the migration guide", "Restart workers" })

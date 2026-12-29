@@ -38,13 +38,9 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
 
         string revision = await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]);
         string attempt = Guid.NewGuid().ToString("N");
-        string path = await process.RunAsync("scanner-tools", "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll",
-            "ensure-tools", "--tools", "syft", "--print-paths"]);
-        const string prefix = "SYFT_PATH=";
-        if (!path.StartsWith(prefix, StringComparison.Ordinal) || !Path.IsPathFullyQualified(path[prefix.Length..]))
-        {
-            throw new InvalidDataException("Missing verified Syft.");
-        }
+        string receipt = await process.RunReceiptAsync("scanner-tools", "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll",
+            "ensure-tools", "--tools", "syft", "--json"]);
+        var syft = CliResult.ReadTools(receipt, ["syft"]).Single();
 
         BuildProcess scanner = new(scratch, new Dictionary<string, string?> { ["SYFT_CHECK_FOR_APP_UPDATE"] = "false" });
         Dictionary<string, string> members = new(StringComparer.Ordinal);
@@ -83,7 +79,7 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
             }
 
             var inventory = new PublishInventory(revision, attempt, version, rid, digest);
-            await inventory.WriteAsync(scanner, path[prefix.Length..], destination, deps);
+            await inventory.WriteAsync(scanner, syft, destination, deps);
             members.Add(rid, digest);
         }
 

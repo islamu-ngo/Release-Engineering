@@ -48,6 +48,14 @@ Require the exact certificate identity below and issuer `https://token.actions.g
 
 ## 4. Workflow Hardening Checklist
 
+Preparation trusts the independently provisioned [runner host](RELEASE_RUNBOOK.md#provision-preparation-independently),
+not the archive it inspects. This is a separate trust root from the Action pin and the product pin.
+Keep the runner image and tool-cache binding outside the caller's write authority. The C# host
+checks captured archive bytes before extraction, the extracted executable before launch and the
+reported revision before preparation. Build consumes the entire ordered v1 tool receipt, rejects
+extra properties and duplicate keys, and verifies the selected tool's bytes again before each
+nFPM or Syft launch. The host is not shipped in the CLI package and holds no signing authority.
+
 The CLI must be trusted **before** it interprets a caller's policy. Preflight and preparation are read-only jobs. Self-release binds the steward's `RELEASE_ENGINEERING_SHA` to a pristine matching checkout, Action repository and workflow SHA, then builds with locked restore. Consumer Actions require a SHA-pinned producer and two independently approved hashes. Capture and verify the Linux archive before inspecting its single executable member; stream that member into private storage while verifying its own digest. Require the embedded revision to match. Never use an executable from the release stage, infer approval from a matching filename or restore a caller tool manifest as a trust root.
 
 The authorization boundary is external: protect repository settings, required checks, tags, environments and workflow reviews independently. A workflow cannot prove its own review or stop an administrator from replacing both policy and expected values. In particular, do not grant publication or identity rights to jobs evaluating MSBuild, hooks or consumer configuration.

@@ -2,6 +2,7 @@ using System.CommandLine;
 using Release.Cli.Commands;
 using Release.Infrastructure.FileSystem;
 using Release.Infrastructure.Git;
+using Release.Infrastructure.Json;
 using Release.Infrastructure.OpenSsh;
 using Release.Infrastructure.Processes;
 using Release.Infrastructure.Tools;
@@ -53,7 +54,7 @@ internal sealed class CliApplication
         _rootCommand.Subcommands.Add(new PreflightCommitCommand(contextLoader, files, output).Build());
         _rootCommand.Subcommands.Add(new PreflightRangeCommand(contextLoader, gitValidator, output).Build());
         _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, new CreateChange(inputs, changeStore), output).Build());
-        _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, output).Build());
+        _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, MachineResultWriter.EnsureTools, output).Build());
         _rootCommand.Subcommands.Add(new VerifyToolsCommand(contextLoader, toolchainStore, output).Build());
         _rootCommand.Subcommands.Add(new VerifyReleaseTagCommand(contextLoader, tagVerifier, output).Build());
         _rootCommand.Subcommands.Add(new DiffContractsCommand(contextLoader, diffPipeline, workspace, output).Build());

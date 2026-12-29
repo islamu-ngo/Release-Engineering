@@ -8,6 +8,32 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 ## 1. Prerequisites
 
+### Provision preparation independently
+
+The runner steward publishes Release.Build from an independently reviewed checkout on a **build**
+machine with the pinned SDK. Use a fresh private output directory and keep the RID restore lock
+outside the checkout. For Linux x64:
+
+```bash
+dotnet publish eng/automation/Release.Build/Release.Build.csproj -c Release -r linux-x64 --self-contained true \
+  -p:PublishSingleFile=true -m:1 -nr:false --artifacts-path "$PRIVATE/artifacts" \
+  -p:NuGetLockFilePath="$PRIVATE/trusted.lock.json" --output "$PRIVATE/publish"
+```
+
+Compare the resolved dependencies and runtime packs with the reviewed Build lock and standalone
+closure. Record the producer revision, SDK, RID and executable digest outside the release checkout.
+Before an untrusted job can run, install the independently approved `Release.Build` executable as
+`$RUNNER_TOOL_CACHE/islamu/release-build`. Protect the file, the tool-cache binding and all parent
+directories from job writes. Start from a clean runner image on each run. Ordinary hosted images do
+not provide this host. Self-release targets the dedicated `islamu-release-preparation` runner group.
+Use only single-use, freshly provisioned Linux x64 runners. Do not reuse runners or writable caches
+across jobs. A group name does not prove isolation: the auditor-level `self-hosted-runner` warning
+requires steward verification of the runner lifecycle. Restrict group access to the authorized
+release workflow, never pull-request jobs. Confirm actual access with the steward before activation.
+Without an eligible group member, preparation cannot run. There is no stock-runner fallback.
+If the host is missing, incompatible or has changed, halt and restore the reviewed image. Never
+bootstrap it from the candidate or use the caller checkout as a fallback.
+
 If tool verification fails, preserve the cache and inspect the failing entry and permissions.
 Do not overwrite a mismatch or follow a link. Provision into a fresh private directory with
 `ensure-tools --cache-dir DIR`, then run `verify-tools --cache-dir DIR` offline with the same pins.
@@ -24,7 +50,9 @@ Do not overwrite a mismatch or follow a link. Provision into a fresh private dir
 
 ## 2. Pre-Tag Verification
 
-After provisioning, preview `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --dry-run --output-dir preview` with `preview` absent. Without the output directory only a status line survives. Inspect [visibility, both contexts, Markdown and comparison coverage](../public/configuration-reference.md#preview-visibility). Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
+After provisioning, run `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --output-dir preview` with `preview` absent. Inspect [visibility, both contexts, Markdown and comparison coverage](../public/configuration-reference.md#preview-visibility). Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
+
+For validation without review files, replace `--output-dir preview` with `--dry-run`. Only the status line survives. Both options together, neither option or a blank directory return `64` before repository discovery. Rehearsal needs retained output for sealing, so it uses `--output-dir` alone in its private workspace. Retention does not authorize signing or publication.
 
 Reject build metadata before self-tagging. Independently verify the predecessor tag and its selection, or audit the initial base. `ReleaseRange` resolves one base; it does not establish a cumulative stable baseline across multiple candidates.
 
@@ -44,7 +72,7 @@ Provision the four runtime targets per [consumer conformance](TESTING.md#consume
 actionlint
 zizmor --offline --pedantic .github/workflows actions
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
-src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
+src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --json
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 RELEASE_CONFORMANCE=full dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build

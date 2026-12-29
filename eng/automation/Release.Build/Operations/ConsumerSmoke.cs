@@ -192,7 +192,7 @@ internal static partial class ConsumerSmoke
         await process.RunAsync("consumer-help", command[0], [.. prefix, "--help"]);
         await process.RunAsync("consumer-tools", command[0], [.. prefix, "verify-tools", "--tools", "git-cliff,oasdiff"]);
         await process.RunAsync("consumer-prepare", command[0], [.. prefix, "prepare", "--version", "0.1.0",
-            "--dry-run", "--output-dir", "prepared"]);
+            "--output-dir", "prepared"]);
         string notes = await File.ReadAllTextAsync(Path.Combine(directory, "prepared", "release-notes.md"));
         if (!notes.Contains("External consumer proof", StringComparison.Ordinal)
             || !notes.Contains("restore local notes", StringComparison.Ordinal))

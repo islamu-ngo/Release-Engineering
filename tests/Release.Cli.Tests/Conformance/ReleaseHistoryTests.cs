@@ -56,6 +56,7 @@ public sealed class ReleaseHistoryTests
     private static async Task ObserveAsync(string shape, string fix)
     {
         using ActionWorkspace work = new();
+        work.UsePreparationHost();
         using var signer = await EphemeralSshTrustFixture.CreateAsync();
         FixtureRepository repo = new(work, shape);
         await repo.InitializeAsync(signer);

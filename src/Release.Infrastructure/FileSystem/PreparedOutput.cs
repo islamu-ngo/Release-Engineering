@@ -6,28 +6,23 @@ namespace Release.Infrastructure.FileSystem;
 
 public sealed class PreparedOutput : IPreparedOutput
 {
-    public async Task<OperationResult<string>> WriteAsync(
+    public async Task<OperationResult<string?>> WriteAsync(
         PreparationRequest request, string releaseDirectory, ContractDiffDocument comparison,
         ReleaseContextDocument context, RenderedPublication publication, CancellationToken cancellationToken)
     {
-        bool dryRun = request.DryRun;
-        string? outputDir = request.OutputDirectory;
-        bool previewOnly = dryRun && outputDir is null;
-        if (previewOnly)
-        {
-            outputDir = Path.Combine(Path.GetTempPath(), $"islamu-preview-{Guid.NewGuid():N}");
-        }
+        string? retained = request.Destination.RetainedDirectory;
+        string outputDir = retained ?? Path.Combine(Path.GetTempPath(), $"islamu-preview-{Guid.NewGuid():N}");
 
         List<string> inputs = [releaseDirectory];
         string?[] paths = [request.PackageManifest, request.ImageManifest];
         inputs.AddRange(paths.Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => Path.GetDirectoryName(Path.GetFullPath(path!))!));
 
-        var staged = StagedDirectory.TryCreate(outputDir ?? string.Empty, out var created, [.. inputs]);
+        var staged = StagedDirectory.TryCreate(outputDir, out var created, [.. inputs]);
         using StagedDirectory? workspace = created;
         if (workspace is null)
         {
-            return OperationResult.FailFrom<string>(staged);
+            return OperationResult.FailFrom<string?>(staged);
         }
 
         OperationResult writeResult = await WritePreparedArtifactsAsync(
@@ -40,20 +35,18 @@ public sealed class PreparedOutput : IPreparedOutput
             cancellationToken);
         if (!writeResult.IsSuccess)
         {
-            return OperationResult.FailFrom<string>(writeResult);
+            return OperationResult.FailFrom<string?>(writeResult);
         }
 
-        if (!previewOnly)
+        if (retained is null)
         {
-            OperationResult promoted = workspace.Promote(cancellationToken);
-            if (!promoted.IsSuccess)
-            {
-                return OperationResult.FailFrom<string>(promoted);
-            }
+            return OperationResult.Ok<string?>(null);
         }
 
-        string destination = previewOnly ? "preview-only" : workspace.Destination;
-        return OperationResult.Ok(destination);
+        OperationResult promoted = workspace.Promote(cancellationToken);
+        return promoted.IsSuccess
+            ? OperationResult.Ok<string?>(workspace.Destination)
+            : OperationResult.FailFrom<string?>(promoted);
     }
 
     private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>

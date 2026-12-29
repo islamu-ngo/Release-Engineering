@@ -90,7 +90,8 @@ jobs:
   prepare-and-seal:
     name: Render notes and seal packages with their SBOMs
     needs: [preflight, build]
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: islamu-release-preparation
     timeout-minutes: 20
     permissions:
       contents: read

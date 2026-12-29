@@ -4,6 +4,18 @@ namespace Release.Cli.Tests.Architecture;
 
 public sealed partial class RequiredGateTests
 {
+    [Test]
+    public async Task PreparationTargetsOnlyTheDedicatedReadOnlyRunnerGroup()
+    {
+        var job = (YamlMappingNode)ReadWorkflow("release.yml")["jobs"]["prepare-and-seal"];
+        await Assert.That(job["runs-on"]).IsTypeOf<YamlMappingNode>();
+        var target = (YamlMappingNode)job["runs-on"];
+        await Assert.That(target.Children.Count).IsEqualTo(1);
+        await Assert.That(target["group"].ToString()).IsEqualTo("islamu-release-preparation");
+        await Assert.That(((YamlMappingNode)job["permissions"]).Children.Count).IsEqualTo(1);
+        await Assert.That(job["permissions"]["contents"].ToString()).IsEqualTo("read");
+    }
+
     private const string Job = "build-and-test";
     private const string Suite = "Run full TUnit test suite";
     private const string Ledger = "Check publication ledger";

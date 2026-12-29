@@ -10,6 +10,43 @@ namespace Release.Cli.Tests.EndToEnd;
 public sealed partial class CliEndToEndTests
 {
     [Test]
+    [Arguments(false, null)]
+    [Arguments(false, "")]
+    [Arguments(false, "   ")]
+    [Arguments(true, "prepared")]
+    [Arguments(true, "")]
+    [Arguments(true, "   ")]
+    public async Task Prepare_RejectsInvalidDestinationBeforeRepositoryDiscovery(bool dryRun, string? directory)
+    {
+        DirectoryInfo outside = Directory.CreateTempSubdirectory("prepare-");
+        try
+        {
+            List<string> args = ["--repo", outside.FullName, "prepare", "--version", "0.1.0"];
+            if (dryRun)
+            {
+                args.Add("--dry-run");
+            }
+
+            if (directory is not null)
+            {
+                args.AddRange(["--output-dir", directory]);
+            }
+
+            using BufferedCommandOutput console = new();
+            int exit = await CreateApp(console).RunAsync([.. args]);
+
+            await Assert.That(exit).IsEqualTo(ExitCodes.Usage);
+            await Assert.That(console.ErrorText).Contains("[config_path_invalid]");
+            await Assert.That(console.OutText).IsEqualTo(string.Empty);
+            await Assert.That(outside.GetFileSystemInfos()).IsEmpty();
+        }
+        finally
+        {
+            outside.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     [Arguments("template", null, "cliff_config_unreadable")]
     [Arguments("package", null, "manifest_unreadable")]
     [Arguments("image", null, "manifest_unreadable")]
@@ -58,12 +95,16 @@ public sealed partial class CliEndToEndTests
         using BufferedCommandOutput missing = new();
         await Assert.That(await CreateApp(missing).RunAsync(args)).IsEqualTo(ExitCodes.Usage);
         await Assert.That(missing.OutText).IsEqualTo(string.Empty);
-        await AssertCommandOkAsync([.. args, "--dry-run"], "output_dir=preview-only");
+        using BufferedCommandOutput preview = new();
+        await Assert.That(await CreateApp(preview).RunAsync([.. args, "--dry-run"])).IsEqualTo(ExitCodes.Success);
+        await Assert.That(preview.OutText).Contains("baseline=tag-anchored dry_run=True");
+        await Assert.That(preview.OutText).DoesNotContain("output_dir=");
         string existing = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "prepared")).FullName;
         using BufferedCommandOutput collision = new();
         int exit = await CreateApp(collision).RunAsync([.. args, "--output-dir", existing]);
         await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
         await Assert.That(collision.ErrorText).Contains("output_exists_no_clobber");
+        await Assert.That(collision.OutText).IsEqualTo(string.Empty);
         await Assert.That(Directory.GetFileSystemEntries(existing).Length).IsEqualTo(0);
         await Assert.That(File.Exists(Path.Combine(repo, "release-notes.md"))).IsFalse();
     }

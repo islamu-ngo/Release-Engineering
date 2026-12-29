@@ -140,7 +140,9 @@ public sealed partial class PreflightTests
     }
 
     [Test]
-    public async Task Standalone_RejectsSubstitutionBeforeStartingTheExecutable()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Standalone_RejectsSubstitutionBeforeStartingTheExecutable(bool prepare)
     {
         using var work = new ActionWorkspace();
         var fixture = await CreateAsync(work);
@@ -157,10 +159,26 @@ public sealed partial class PreflightTests
         work.Env["DOTNET_HOST_TRACE"] = "1";
         work.Env["DOTNET_HOST_TRACEFILE"] = trace;
         await work.RunAsync(substitute, ["--version"], expectedExit: -1);
-        await Assert.That(File.Exists(trace)).IsTrue();
+        await Assert.That(await File.ReadAllTextAsync(trace)).Contains("TestChild.dll");
         File.Delete(trace);
+        if (prepare)
+        {
+            fixture.UsePreparation();
+            UsePreparationPath(work);
+        }
+
         await fixture.RunAsync("executable digest mismatch");
-        await Assert.That(File.Exists(trace)).IsFalse();
+        if (prepare)
+        {
+            string launches = await File.ReadAllTextAsync(trace);
+            await Assert.That(launches).Contains("Release.Build.dll");
+            await Assert.That(launches).DoesNotContain("TestChild.dll");
+            await Assert.That(Directory.EnumerateFileSystemEntries(fixture.Stage).Any()).IsFalse();
+        }
+        else
+        {
+            await Assert.That(File.Exists(trace)).IsFalse();
+        }
     }
 
     [Test]

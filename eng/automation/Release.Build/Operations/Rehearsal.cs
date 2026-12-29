@@ -9,16 +9,20 @@ internal static class Rehearsal
     {
         string stage = Path.Combine(scratch, "stage");
         string outputs = Path.Combine(scratch, "outputs");
+        // Rehearsal owns a private runner cache. Bind the current Build host, never the candidate CLI.
+        string cache = Path.Combine(scratch, "runner-tools");
+        string host = Path.Combine(Directory.CreateDirectory(Path.Combine(cache, "islamu")).FullName, "release-build");
+        File.CreateSymbolicLink(host, Path.Combine(AppContext.BaseDirectory, "Release.Build"));
         Dictionary<string, string?> environment = new()
         {
             ["RUNNER_TEMP"] = scratch,
+            ["RUNNER_TOOL_CACHE"] = cache,
             ["STAGE"] = stage,
             ["GITHUB_OUTPUT"] = outputs,
             ["GITHUB_ACTION_PATH"] = Path.Combine(root, "actions", "prepare-and-seal"),
             ["RELEASE_VERSION"] = version,
             ["RELEASE_DIR"] = $"eng/release/inputs/{version}",
             ["CLI_MODE"] = "standalone",
-            ["DRY_RUN"] = "true",
             ["ISLAMU_EXECUTION_PROFILE"] = "constrained",
             ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
             ["MSBUILDDISABLENODEREUSE"] = "1",

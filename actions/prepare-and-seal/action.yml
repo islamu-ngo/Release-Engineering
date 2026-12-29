@@ -1,5 +1,5 @@
 name: Prepare and seal release
-description: Generate configured packages, SBOMs and offline release notes, then seal a flat staging directory.
+description: Use the independently provisioned Release.Build runner host to prepare packages, SBOMs and release notes and seal the stage.
 inputs:
   version:
     description: Verified SemVer without v.

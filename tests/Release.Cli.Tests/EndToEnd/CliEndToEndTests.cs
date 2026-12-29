@@ -112,9 +112,8 @@ public sealed partial class CliEndToEndTests
                 "--version", "0.1.0",
                 "--package-manifest", pkgManifestOut,
                 "--output-dir", prepared,
-                "--dry-run",
             ],
-            "prepare_ok: version=0.1.0 baseline=initial-release dry_run=True");
+            "prepare_ok: version=0.1.0 baseline=initial-release dry_run=False");
         await Assert.That(Directory.GetFiles(prepared).Length).IsEqualTo(4);
         await Assert.That(Directory.GetFiles(stageDir).Length).IsEqualTo(2);
         string preparedNotes = await File.ReadAllTextAsync(Path.Combine(prepared, "release-notes.md"));

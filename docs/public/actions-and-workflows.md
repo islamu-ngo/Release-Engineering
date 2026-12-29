@@ -47,6 +47,20 @@ Verifies the release tag and enforces immutability before any build runs.
 - **Outputs:** `version`, `prerelease` (`true`/`false`), `tag-object` (annotated object), `commit` (peeled commit), `mirror` (`true`/`false`). The checkout, event commit, signed tag name and live remote reference must agree.
 
 ### `actions/prepare-and-seal`
+
+**Breaking runner prerequisite:** supply a separately reviewed self-contained C# Release.Build host
+at `$RUNNER_TOOL_CACHE/islamu/release-build` on a trusted Linux runner. The runner steward installs
+it outside the job checkout and protects it against replacement. No executable is bundled with the
+Action. Do not treat an unprovisioned hosted runner, a PATH lookup, or the candidate CLI as that
+trust root. The producer's read-only preparation job targets the `islamu-release-preparation` group.
+Callers must select an equivalently isolated, provisioned runner for this job only. See
+[provisioning](../internal/RELEASE_RUNBOOK.md#provision-preparation-independently).
+
+Bash only launches this host. In standalone mode the host verifies the independently pinned archive,
+executable and revision before asking the CLI for tool paths. No installed .NET runtime or SDK is
+needed. Source mode is reserved for self-release and still needs the SDK and a pristine verified
+checkout. The host retains preparation with `--output-dir`, checks the seal and only then emits
+`directory` and `subjects`. It does not sign, publish or request credentials.
 Generates contract diffs, renders 3-persona release notes, produces binary SBOMs (if configured), and seals deterministic manifests in a single `TOCTOU`-free read pass.
 
 Use unique [portable filenames](configuration-reference.md#package-filenames) in the stage. For example, `tool.zip` owns `tool.zip.cdx.json` when CycloneDX is enabled. A different suffix, a case-only alias, or an SBOM for a package configured with `sbom: none` fails sealing.

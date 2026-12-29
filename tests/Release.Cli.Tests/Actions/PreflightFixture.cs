@@ -44,6 +44,7 @@ internal sealed class PreflightFixture(ActionWorkspace work)
 
     public void UsePreparation()
     {
+        work.UsePreparationHost();
         Directory.CreateDirectory(Stage);
         work.Env["STAGE"] = Stage;
         work.Env["RELEASE_VERSION"] = Version;
@@ -52,7 +53,6 @@ internal sealed class PreflightFixture(ActionWorkspace work)
         work.Env["NFPM_CONFIG"] = "";
         work.Env["SBOM_FILES"] = "";
         work.Env["RELEASE_DIR"] = "";
-        work.Env["DRY_RUN"] = "false";
     }
 
     public async Task<string[]> RunAsync(string? rejection = null)

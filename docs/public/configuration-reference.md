@@ -285,7 +285,7 @@ These are expected results with the policies shown here and the bundled template
 | `fix(ci)!: remove legacy runner` with `BREAKING CHANGE: Switch to the new runner.` | `visibility=Breaking` | `scope: "ci"`, `breaking: true`, `group: "Breaking Changes"` | Community Admin lists the change. Operator and Developer breaking sections include the migration instruction. |
 | `fix(cli): correct example` with `Changelog: skip` and `Changelog-Reason: Duplicate of earlier guidance` | `visibility=Omitted` | No entry or reason | Neither subject nor reason |
 
-Run `islamu-release prepare --version 0.1.0 --dry-run --output-dir preview` with `preview` absent. The console reports the range and coverage, not the notes. In `preview/release-context.v1.json` expect `publicCommitCount: 0`, `breakingCommitCount: 1` and `omittedCommitCount: 2`. All three short IDs still belong in `rangeDisplayIds` and Markdown's **Complete Commit Range**. Omission hides prose, not membership. Without `--output-dir` the preview files are discarded.
+Run `islamu-release prepare --version 0.1.0 --output-dir preview` with `preview` absent. The console reports the range and coverage, not the notes. In `preview/release-context.v1.json` expect `publicCommitCount: 0`, `breakingCommitCount: 1` and `omittedCommitCount: 2`. All three short IDs still belong in `rangeDisplayIds` and Markdown's **Complete Commit Range**. Omission hides prose, not membership.
 
 Custom templates must read `commit.extra.breakingDescription` for the sanitized migration instruction. The public `raw_message` is a header, not a copy of the contributor's body and footers. Do not reconstruct guidance from that header.
 
@@ -388,7 +388,13 @@ Omit `--platform` and `--cache-dir` to use host defaults. Passing an empty or wh
 Pins every external permissive OSS binary (`git-cliff`, `oasdiff`, `nfpm`, `syft`) across `linux-x64`, `linux-arm64`, `osx-arm64`, and `windows-x64` with immutable HTTPS download URLs, exact archive SHA-256 digests, and exact extracted executable SHA-256 digests. Use `--platform windows-x64` for Windows tools, not the `win-x64` .NET publishing RID. The bundled lock is embedded directly from Release Engineering's `eng/release/toolchain.lock.json` at build time.
 
 - `islamu-release ensure-tools --tools git-cliff,oasdiff` downloads archives over TLS, verifies archive SHA-256 before extraction, prevents Zip Slip / symlink archive escapes, verifies the extracted executable's SHA-256 before promoting it atomically into the tool cache, and fails closed on any mismatch.
-- `islamu-release verify-tools` verifies all four cached binaries offline. Both commands select `git-cliff,oasdiff,nfpm,syft` when `--tools` is omitted. Request a subset explicitly; names are trimmed and de-duplicated in request order. Blank or comma-only selections return usage exit 64. `ensure-tools --print-paths` emits `KEY=PATH` lines only after the entire selection succeeds.
+- `islamu-release verify-tools` verifies all four cached binaries offline. Both commands select `git-cliff,oasdiff,nfpm,syft` when `--tools` is omitted. Request a subset explicitly; names are trimmed and de-duplicated in request order. Blank or comma-only selections return usage exit 64. Use `ensure-tools --json` instead of the removed path-line output.
+
+Machine success is one compact UTF-8 object followed by LF. The root fields are `schemaVersion` (1),
+`command` (`ensure-tools`) and `tools`. Each ordered entry contains `name`, an absolute `path` and
+`executableSha256` (64 lowercase hexadecimal digits). Treat paths as private, never as shell text.
+Require the exact requested names and order. No receipt is emitted on failure, even if an earlier
+tool succeeded. Before each launch reject links and compare the executable with its digest again.
 - Standalone provisioning and verification use embedded pins when the default configuration is absent. A valid configuration may also omit `policy.toolchainLockPath`. An explicit `--config` must be nonempty and readable. Invalid configuration, missing or invalid declared pins, or a symlink along the lock path stop the command, even with cached tools. `prepare` and `diff-contracts` require configuration and enforce the same override checks.
 
 ---
@@ -425,7 +431,12 @@ The extension must match `format`. A case-sensitive `filePattern` (`*` or `?`) n
 
 Explicit image and package manifests must be readable UTF-8 files of at most 16 MiB each. Omit `--image-manifest` or `--package-manifest` when unused. An empty or whitespace-only path is an unreadable selection (`manifest_unreadable`), not an omission. Unreadable inputs, unavailable programs and failed tool transfers return exit `1`; invalid content or a digest mismatch returns `2`. `ensure-tools` allows three minutes per download, including the response body. An interrupted download does not install a tool.
 
-`prepare --output-dir <prepared>` writes all four metadata files together. Without `--output-dir`, only `--dry-run` is valid; it validates the output in temporary storage and discards it. Add `--output-dir` to retain the preview.
+Choose exactly one destination for `prepare`:
+
+- `--output-dir <prepared>` retains all four metadata files together in a fresh directory and reports `output_dir` on success. Use this for review or sealing.
+- `--dry-run` renders and validates the same files in temporary storage, then discards them. The status line has no `output_dir`.
+
+Passing both options, neither option or a blank directory returns exit `64` before repository discovery or tool selection.
 
 For a package stage, run `seal-artifacts --directory <packages> --prepared-dir <prepared> --output-dir <sealed> --version <version> --tag <tag> --commit <oid>`. Omit `--prepared-dir` only when `--directory` already contains every required file. The command never seals in place.
 
