@@ -32,17 +32,14 @@ public sealed class SyncLedger(IArchiveReader archives, VerifyRelease verify, IL
                 continue;
             }
 
-            var release = await verify.ExecuteAsync(config, repositoryRoot, directory, parsed.Value,
-                expectedCommit: null, allowedSignersOverridePath, requireSignature: true, cancellationToken);
+            ArchiveVerificationRequest request = new(directory, parsed.Value, allowedSignersOverridePath);
+            var release = await verify.VerifyArchiveAsync(config, repositoryRoot, request, cancellationToken);
             if (!release.IsSuccess)
             {
                 return OperationResult.FailFrom<PublicChangelogSyncResult>(release);
             }
 
-            var evidence = release.Value!;
-            releases.Add((parsed.Value, new PublicationReleaseRecord(
-                parsed.Value.Value, parsed.Value.TagName, evidence.Manifest.CommitOid, evidence.ChecksumsDigest.Value,
-                $"{layout.PublicArchiveRoot.Value}/{parsed.Value.Value}/release-notes.md")));
+            releases.Add((parsed.Value, release.Value!.ForPublication(layout.PublicArchiveRoot)));
         }
 
         var ordered = releases.OrderByDescending(item => item.Version)

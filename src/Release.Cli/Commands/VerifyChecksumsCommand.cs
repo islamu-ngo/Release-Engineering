@@ -48,10 +48,9 @@ internal sealed class VerifyChecksumsCommand(
             }
 
             ReleaseIdentity identity = parsed.Value!;
-            var verified = await verify.ExecuteAsync(ctx.Value!.Config, ctx.Value.RepositoryRoot,
-                directory: parseResult.GetValue(dirOption)!, version: identity.Version, expectedCommit: identity.Commit,
-                allowedSignersOverridePath: parseResult.GetValue(allowedSignersOption),
-                requireSignature: parseResult.GetValue(requireSignatureOption), cancellationToken: cancellationToken);
+            StandaloneVerificationRequest request = new(parseResult.GetValue(dirOption)!, identity,
+                parseResult.GetValue(allowedSignersOption), parseResult.GetValue(requireSignatureOption));
+            var verified = await verify.VerifyStandaloneAsync(ctx.Value!.Config, ctx.Value.RepositoryRoot, request, cancellationToken);
             if (!verified.IsSuccess)
             {
                 return _contextLoader.EmitFailure(verified);
