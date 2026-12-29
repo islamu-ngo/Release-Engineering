@@ -89,6 +89,10 @@ The test assumes the caller has verified the bundle and serialized publication p
 
 ## Consumer conformance
 
+Run `InterruptedWriteTests` for cancellation after writing, unavailable parents, competing destinations
+and disappeared scratch. The losing writer must leave the winning bytes intact. Scratch cleanup is
+best effort and must never replace a primary failure or cancellation.
+
 `BuildProcessTests` loads the built host by path, without making it a test assembly dependency.
 Run the `TestChild` apphost directly: with no arguments it exits 64. The failure must identify
 `trim-probe`, not index an absent argument. Check both redirected pipes (1,048,576 characters

@@ -113,7 +113,7 @@ public static class PathSafety
             return OperationResult.Fail(DiagnosticCodes.PathInvalid, $"Destination '{destinationPath}' has no parent directory.");
         }
 
-        if (!overwrite && File.Exists(fullDestination))
+        if (!overwrite && Path.Exists(fullDestination))
         {
             return OperationResult.Fail(
                 DiagnosticCodes.OutputExistsNoClobber,
@@ -128,15 +128,15 @@ public static class PathSafety
                 return Task.FromResult(OperationResult.Ok());
             }, cancellationToken);
         }
-        catch (IOException ex) when (!overwrite && File.Exists(fullDestination))
+        catch (IOException) when (!overwrite && Path.Exists(fullDestination))
         {
             return OperationResult.Fail(
                 DiagnosticCodes.OutputExistsNoClobber,
-                $"Refusing to overwrite existing output '{fullDestination}': {ex.Message}");
+                "Another writer already created the destination.");
         }
-        catch (IOException ex)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail(DiagnosticCodes.IoWriteFailed, $"Failed writing '{fullDestination}': {ex.Message}");
+            return OperationResult.Fail(DiagnosticCodes.IoWriteFailed, "Cannot write the requested output.", FailureKind.NotConfigured);
         }
     }
 
@@ -150,7 +150,7 @@ public static class PathSafety
         string temporary = Path.Combine(parent, $".islamu-tmp-{Guid.NewGuid():N}");
         FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             bufferSize: 81920, useAsync: true);
-        bool promoted = false;
+        bool ownsTemporary = true;
         try
         {
             await using (stream)
@@ -161,12 +161,12 @@ public static class PathSafety
 
             cancellationToken.ThrowIfCancellationRequested();
             var result = await promote(temporary);
-            promoted = result.IsSuccess;
+            ownsTemporary = !result.IsSuccess;
             return result;
         }
         finally
         {
-            if (!promoted)
+            if (ownsTemporary)
             {
                 TryDeleteTempFile(temporary);
             }

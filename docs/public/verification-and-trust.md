@@ -17,6 +17,10 @@ Because the maintainer's private SSH key never touches GitHub Actions, even a co
 
 ---
 
+If a writer reports `output_exists_no_clobber`, inspect the existing destination and choose a fresh
+one. An interrupted writer does not own another process's output. Storage failures require checking
+permissions and available space, not changing the release content.
+
 ## Step 1: Establish an Independent Trust Root
 
 Use the exact release version and its lowercase `v` tag. For example, `1.2.3+one` must match `v1.2.3+one`, not `v1.2.3+two`, even though both have equal version precedence. Do not normalize these values through a package manager. Prerelease text is case-sensitive, and each of the three core numbers must fit in the range `0..2147483647`.

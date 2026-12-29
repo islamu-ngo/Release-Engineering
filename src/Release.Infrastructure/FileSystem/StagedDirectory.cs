@@ -63,7 +63,7 @@ internal sealed class StagedDirectory : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail("output_staging_failed", $"Cannot stage output: {ex.Message}");
+            return OperationResult.Fail("output_staging_failed", "Cannot stage output.", FailureKind.NotConfigured);
         }
     }
 
@@ -79,22 +79,38 @@ internal sealed class StagedDirectory : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (Path.Exists(Destination))
+            {
+                return Occupied();
+            }
+
             Directory.Move(Scratch, Destination);
             _finished = true;
             return OperationResult.Ok();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail("output_promotion_failed", $"Cannot promote completed output: {ex.Message}");
+            return Path.Exists(Destination) ? Occupied() : OperationResult.Fail(
+                "output_promotion_failed", "Cannot promote completed output.", FailureKind.NotConfigured);
         }
     }
+
+    private static OperationResult Occupied() => OperationResult.Fail(
+        DiagnosticCodes.OutputExistsNoClobber, "Another writer already created the destination.");
 
     public void Dispose()
     {
         if (!_finished)
         {
             _finished = true;
-            Directory.Delete(Scratch, recursive: true);
+            try
+            {
+                Directory.Delete(Scratch, recursive: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Best effort only: never replace the original failure or cancellation.
+            }
         }
     }
 }
