@@ -10,6 +10,46 @@ namespace Release.Cli.Tests.Integration;
 public sealed class ComparisonCoverageTests
 {
     [Test]
+    public async Task Diff_ProductionCompositionResolvesAllFiveKindsWithoutABaseline()
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        const string differs = """
+
+                - { kind: oasdiff, paths: [docs/api.json] }
+                - { kind: configuration }
+                - { kind: ef-migrations, root: db }
+                - { kind: json-schemas, paths: [docs/schema.json] }
+                - { kind: definition-store, root: store }
+            """;
+        var (repo, _, _) = await InitializeAsync(fixture, differs);
+        Directory.CreateDirectory(Path.Combine(repo, "db"));
+        Directory.CreateDirectory(Path.Combine(repo, "store/catalog"));
+        await File.WriteAllTextAsync(Path.Combine(repo, "docs/api.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(repo, "docs/schema.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(repo, "db/20261215000000_Init.cs"), "class Init {}");
+        await File.WriteAllTextAsync(Path.Combine(repo, "store/catalog/item.json"), "{}");
+        await fixture.RunGitAsync(repo, "add", "docs", "db", "store");
+        await fixture.RunGitAsync(repo, "commit", "-m", "feat(cli): add contract inputs");
+        string head = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        string output = Path.Combine(repo, "contracts.json");
+
+        var result = await InvokeAsync(repo, ["diff-contracts", "--initial-release", "--head", head, "--output", output]);
+
+        await Assert.That(result.Exit).IsEqualTo(0);
+        using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(output));
+        var rows = document.RootElement.GetProperty("coverage").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("family").GetString()!);
+        await Assert.That(rows.Count).IsEqualTo(5);
+        foreach (string family in new[] { "configuration", "openapi", "migrations", "json-schemas", "definition-store" })
+        {
+            await Assert.That(rows[family].GetProperty("state").GetString()).IsEqualTo("no-baseline");
+            await Assert.That(rows[family].GetProperty("targetCount").GetInt32()).IsEqualTo(0);
+        }
+
+        await Assert.That(document.RootElement.GetProperty("changes").GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments("paths: [db, db/Migrations]")]
     [Arguments("paths: [db/Migrations, db]")]
     [Arguments("root: db")]
@@ -131,9 +171,9 @@ public sealed class ComparisonCoverageTests
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
         string config = scenario switch
         {
-            "absent" => "\n    - kind: configuration\n      path: missing.env",
+            "absent" => "\n    - kind: configuration\n      paths: [missing.env]",
             "empty-root" => "\n    - kind: json-schemas\n      root: docs",
-            "wrong-type" => "\n    - kind: configuration\n      path: docs",
+            "wrong-type" => "\n    - kind: configuration\n      paths: [docs]",
             _ => " []",
         };
         var (repo, baseline, head) = await InitializeAsync(fixture, config);

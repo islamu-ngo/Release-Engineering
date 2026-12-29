@@ -2,10 +2,9 @@ namespace Release.Application.Strategies;
 
 public sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader) : IContractDiffer
 {
-    private static readonly SafeRelativePath DefaultEnvExamplePath = SafeRelativePath.Parse(".env.example").Value;
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
-    public string Kind => "configuration";
+    public DifferKind Kind => DifferKind.Configuration;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request,
@@ -16,17 +15,13 @@ public sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
-        if (request.Targets is not FileSelection files)
+        if (request.Targets is not FileSelection { Root: null, Paths.Count: > 0 } files)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected configuration files.");
         }
 
-        IReadOnlyList<SafeRelativePath> targets = files.Paths.Count > 0
-            ? files.Paths
-            : [DefaultEnvExamplePath];
-
         List<ContractDiffEntry> entries = [];
-        foreach (SafeRelativePath configPath in targets)
+        foreach (SafeRelativePath configPath in files.Paths)
         {
             OperationResult<IReadOnlyList<ContractDiffEntry>> diff = await DiffSingleFileAsync(
                 request.RepositoryRoot,

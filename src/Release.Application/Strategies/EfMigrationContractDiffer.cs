@@ -2,7 +2,7 @@ namespace Release.Application.Strategies;
 
 public sealed class EfMigrationContractDiffer(IGitObjectReader gitObjectReader) : IContractDiffer
 {
-    public string Kind => "ef-migrations";
+    public DifferKind Kind => DifferKind.EfMigrations;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request, CancellationToken cancellationToken = default)

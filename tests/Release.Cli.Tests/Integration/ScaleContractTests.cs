@@ -72,7 +72,7 @@ public sealed class ScaleContractTests
             EfMigrationContractDiffer differ = new(reader);
             Stopwatch clock = Stopwatch.StartNew();
             var targets = await MigrationSelection.DiscoverAsync(reader, repository.FullName,
-                new ContractDifferConfig("ef-migrations", [new("db/Migrations"), new("db")]),
+                ContractDifferConfig.Create(DifferKind.EfMigrations, [new("db/Migrations"), new("db")]).Value!,
                 baseline, head, CancellationToken.None);
             await Assert.That(targets.IsSuccess).IsTrue();
             await Assert.That(targets.Value!.Count).IsEqualTo(64);

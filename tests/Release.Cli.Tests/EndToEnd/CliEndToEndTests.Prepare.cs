@@ -83,7 +83,7 @@ public sealed partial class CliEndToEndTests
         string config = Path.Combine(repo, "eng/release/release.config.yaml");
         string original = await File.ReadAllTextAsync(config);
         await File.WriteAllTextAsync(config, original.Replace("differs: []",
-            "differs:\n    - kind: json-schemas\n      path: input.json", StringComparison.Ordinal));
+            "differs:\n    - kind: json-schemas\n      paths: [input.json]", StringComparison.Ordinal));
         await File.AppendAllTextAsync(Path.Combine(repo, "eng/release/policy/release-policy.yaml"),
             "\nrequiredBreakingImpacts:\n  - migration\n");
         string schema = Path.Combine(repo, "input.json");

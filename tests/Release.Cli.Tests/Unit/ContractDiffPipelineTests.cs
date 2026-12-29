@@ -11,6 +11,76 @@ public sealed class ContractDiffPipelineTests
     private static readonly GitOid BaseOid = new("1111111111111111111111111111111111111111");
     private static readonly GitOid HeadOid = new("2222222222222222222222222222222222222222");
 
+    private static ContractsConfig LoadPlan(string entry) => new ReleaseConfigLoader().Parse($$"""
+        schemaVersion: 1
+        repository: { slug: sample/app, displayName: Sample, defaultBranch: main, publicationBase: https://example.org/app/ }
+        trust: { allowedSignersPath: trust/signers, checksumNamespace: islamu.sample.release-checksums }
+        policy: { releasePolicyPath: policy.yaml, scopeRegistryPath: scopes.yaml }
+        deliverables: { images: [], packages: [] }
+        contracts:
+          differs:
+            - {{entry}}
+        changelog: { publicPage: page.md, manifestPath: manifest.json, archiveRoot: archive }
+        """).Value!.Contracts;
+
+    [Test]
+    [Arguments("{ kind: configuration }", ".env.example", "DEFAULT_KEY")]
+    [Arguments("{ kind: configuration, paths: [settings.env] }", "settings.env", "CUSTOM_KEY")]
+    public async Task Configuration_OnlyComparesTheLoadedSelection(string entry, string path, string key)
+    {
+        InMemoryGitObjectReader reader = new();
+        reader.AddFile(BaseOid, ".env.example", "DEFAULT_KEY=old\n");
+        reader.AddFile(HeadOid, ".env.example", "DEFAULT_KEY=new\n");
+        reader.AddFile(BaseOid, "settings.env", "CUSTOM_KEY=old\n");
+        reader.AddFile(HeadOid, "settings.env", "CUSTOM_KEY=new\n");
+        ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)], reader);
+
+        var result = await pipeline.RunAsync("/virtual", LoadPlan(entry), BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var change = result.Value!.Changes.Single();
+        await Assert.That(change.Path).IsEqualTo(path);
+        await Assert.That(change.Target).IsEqualTo(key);
+        await Assert.That(change.Kind).IsEqualTo("config-default-changed");
+    }
+
+    [Test]
+    public async Task MissingRegistration_RejectsAnOtherwiseValidInitialPlan()
+    {
+        InMemoryGitObjectReader reader = new();
+        reader.AddFile(HeadOid, "api.json", "{}");
+        ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)], reader);
+        var plan = LoadPlan("{ kind: oasdiff, paths: [api.json] }");
+
+        var result = await pipeline.RunAsync("/virtual", plan, null, HeadOid, ComparisonOrigin.InitialRelease);
+
+        await Assert.That(result.DiagnosticCode).IsEqualTo("config_differ_invalid");
+    }
+
+    [Test]
+    public async Task ProductionPipeline_RejectsAnIncompleteRegistrationSet()
+    {
+        InMemoryGitObjectReader reader = new();
+        await Assert.That(() => ContractDiffPipeline.CreateComplete([new ConfigurationContractDiffer(reader)], reader))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task UnknownKind_CannotSelectAValidFamilyByDefault()
+    {
+        var result = ContractDifferConfig.Create(default, [new("settings.env")]);
+        await Assert.That(result.DiagnosticCode).IsEqualTo("config_differ_invalid");
+    }
+
+    [Test]
+    public async Task DuplicateRegistrations_RejectDistinctStrategiesWithTheSameKind()
+    {
+        InMemoryGitObjectReader reader = new();
+        IContractDiffer[] registrations = [new ConfigurationContractDiffer(reader), new ConfigurationContractDiffer(reader)];
+
+        await Assert.That(() => new ContractDiffPipeline(registrations, reader)).Throws<ArgumentException>();
+    }
+
     [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]
@@ -26,7 +96,9 @@ public sealed class ContractDiffPipelineTests
         ContractDiffPipeline pipeline = new([new EfMigrationContractDiffer(reader)], reader);
         SafeRelativePath parent = new("db");
         SafeRelativePath child = new("db/Migrations");
-        ContractsConfig config = new([new("ef-migrations", reversed ? [child, parent] : [parent, child])]);
+        SafeRelativePath[] selectors = reversed ? [child, parent] : [parent, child];
+        ContractsConfig config = new([ContractDifferConfig.Create(DifferKind.EfMigrations, selectors).Value!]);
+        Array.Clear(selectors);
         var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
 
         await Assert.That(result.IsSuccess).IsTrue();
@@ -44,7 +116,7 @@ public sealed class ContractDiffPipelineTests
         reader.AddFile(BaseOid, "readme.md", "base");
         reader.AddFile(HeadOid, "db/MigrationsOld/20261215000000_Index.cs", "not a match");
         ContractDiffPipeline pipeline = new([new EfMigrationContractDiffer(reader)], reader);
-        ContractsConfig config = new([new("ef-migrations", [new("db"), new("db/Migrations")])]);
+        ContractsConfig config = LoadPlan("{ kind: ef-migrations, paths: [db, db/Migrations] }");
         var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
         await Assert.That(result.DiagnosticCode).IsEqualTo("contract_target_missing");
     }
@@ -55,7 +127,7 @@ public sealed class ContractDiffPipelineTests
         InMemoryGitObjectReader reader = new();
         reader.AddFile(HeadOid, ".env.example", "PORT=8080\n");
         ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)], reader);
-        ContractsConfig config = new([new ContractDifferConfig("configuration", [new SafeRelativePath(".env.example")])]);
+        ContractsConfig config = LoadPlan("{ kind: configuration }");
 
         OperationResult<ContractDiffDocument> result = await pipeline.RunAsync(
             repositoryRoot: "/virtual",
@@ -87,8 +159,8 @@ public sealed class ContractDiffPipelineTests
         ], reader);
 
         ContractsConfig config = new([
-            new ContractDifferConfig("ef-migrations", [], Root: new SafeRelativePath("migrations")),
-            new ContractDifferConfig("configuration", [new SafeRelativePath(".env.example")]),
+            ContractDifferConfig.Create(DifferKind.EfMigrations, root: new SafeRelativePath("migrations")).Value!,
+            ContractDifferConfig.Create(DifferKind.Configuration, [new(".env.example")]).Value!,
         ]);
 
         OperationResult<ContractDiffDocument> result = await pipeline.RunAsync(

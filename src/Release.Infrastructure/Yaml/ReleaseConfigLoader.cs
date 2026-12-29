@@ -55,19 +55,6 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
         "filePattern",
     ];
 
-    private static readonly HashSet<string> ContractsKeys =
-    [
-        "differs",
-    ];
-
-    private static readonly HashSet<string> DifferKeys =
-    [
-        "kind",
-        "paths",
-        "path",
-        "root",
-    ];
-
     private static readonly HashSet<string> ChangelogKeys =
     [
         "publicPage",
@@ -79,15 +66,6 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
     [
         "cyclonedx-json",
         "none",
-    ];
-
-    private static readonly HashSet<string> AllowedDifferKinds =
-    [
-        "oasdiff",
-        "configuration",
-        "json-schemas",
-        "ef-migrations",
-        "definition-store",
     ];
 
     private readonly long _maximumConfigBytes = maximumConfigBytes;
@@ -161,10 +139,10 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
             return OperationResult.Fail<ReleaseConfig>(deliverables.DiagnosticCode!, deliverables.Message!);
         }
 
-        OperationResult<ContractsConfig> contracts = ParseContracts(root);
+        OperationResult<ContractsConfig> contracts = ContractSectionReader.Read(root);
         if (!contracts.IsSuccess)
         {
-            return OperationResult.Fail<ReleaseConfig>(contracts.DiagnosticCode!, contracts.Message!);
+            return OperationResult.FailFrom<ReleaseConfig>(contracts);
         }
 
         OperationResult<ChangelogConfig> changelog = ParseChangelog(root);
@@ -466,136 +444,6 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
             format.Value!,
             sbom.Value!,
             filePattern.Value));
-    }
-
-    private static OperationResult<ContractsConfig> ParseContracts(StrictYamlMapping root)
-    {
-        OperationResult<StrictYamlMapping> sectionResult = StrictYamlParser.GetRequiredMapping(root, "contracts", "root");
-        if (!sectionResult.IsSuccess)
-        {
-            return OperationResult.Fail<ContractsConfig>(sectionResult.DiagnosticCode!, sectionResult.Message!);
-        }
-
-        StrictYamlMapping section = sectionResult.Value!;
-        OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(section, "contracts", ContractsKeys);
-        if (!keyCheck.IsSuccess)
-        {
-            return OperationResult.Fail<ContractsConfig>(keyCheck.DiagnosticCode!, keyCheck.Message!);
-        }
-
-        List<ContractDifferConfig> differs = [];
-        if (section.Entries.TryGetValue("differs", out IStrictYamlNode? differsNode))
-        {
-            if (differsNode is not StrictYamlSequence differSeq)
-            {
-                return OperationResult.Fail<ContractsConfig>("config_invalid_type", "contracts.differs must be a sequence.");
-            }
-
-            foreach (IStrictYamlNode item in differSeq.Items)
-            {
-                OperationResult<ContractDifferConfig> differResult = ParseDifferEntry(item);
-                if (!differResult.IsSuccess)
-                {
-                    return OperationResult.Fail<ContractsConfig>(differResult.DiagnosticCode!, differResult.Message!);
-                }
-
-                if (differs.Any(existing => existing.Kind == differResult.Value!.Kind))
-                {
-                    return OperationResult.Fail<ContractsConfig>(DiagnosticCodes.ConfigDifferInvalid, "Specify each differ kind only once.");
-                }
-
-                differs.Add(differResult.Value!);
-            }
-        }
-
-        return OperationResult.Ok<ContractsConfig>(new ContractsConfig(differs));
-    }
-
-    private static OperationResult<ContractDifferConfig> ParseDifferEntry(IStrictYamlNode item)
-    {
-        if (item is not StrictYamlMapping map)
-        {
-            return OperationResult.Fail<ContractDifferConfig>(DiagnosticCodes.ConfigDifferInvalid, "Each contracts.differs entry must be a mapping.");
-        }
-
-        OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(map, "contracts.differs[]", DifferKeys);
-        if (!keyCheck.IsSuccess)
-        {
-            return OperationResult.Fail<ContractDifferConfig>(keyCheck.DiagnosticCode!, keyCheck.Message!);
-        }
-
-        OperationResult<string> kind = StrictYamlParser.GetRequiredString(map, "kind", "contracts.differs[]");
-        if (!kind.IsSuccess)
-        {
-            return OperationResult.Fail<ContractDifferConfig>(kind.DiagnosticCode!, kind.Message!);
-        }
-
-        if (!AllowedDifferKinds.Contains(kind.Value!))
-        {
-            return OperationResult.Fail<ContractDifferConfig>("config_differ_invalid", $"Unknown contract differ kind '{kind.Value}'.");
-        }
-
-        List<SafeRelativePath> paths = [];
-        OperationResult<IReadOnlyList<string>> rawPaths = StrictYamlParser.GetStringList(map, "paths", "contracts.differs[]", required: false);
-        if (!rawPaths.IsSuccess)
-        {
-            return OperationResult.Fail<ContractDifferConfig>(rawPaths.DiagnosticCode!, rawPaths.Message!);
-        }
-
-        foreach (string rawPath in rawPaths.Value!)
-        {
-            OperationResult<SafeRelativePath> parsedPath = SafeRelativePath.Parse(rawPath);
-            if (!parsedPath.IsSuccess)
-            {
-                return OperationResult.Fail<ContractDifferConfig>(parsedPath.DiagnosticCode!, parsedPath.Message!);
-            }
-
-            paths.Add(parsedPath.Value);
-        }
-
-        OperationResult<SafeRelativePath?> singlePath = ParseOptionalRelativePath(map, "path", "contracts.differs[]");
-        if (!singlePath.IsSuccess)
-        {
-            return OperationResult.Fail<ContractDifferConfig>(singlePath.DiagnosticCode!, singlePath.Message!);
-        }
-
-        if (singlePath.Value is { } sp)
-        {
-            paths.Add(sp);
-        }
-
-        OperationResult<SafeRelativePath?> rootPath = ParseOptionalRelativePath(map, "root", "contracts.differs[]");
-        if (!rootPath.IsSuccess)
-        {
-            return OperationResult.Fail<ContractDifferConfig>(rootPath.DiagnosticCode!, rootPath.Message!);
-        }
-
-        bool hasRoot = rootPath.Value.HasValue;
-        bool hasPaths = paths.Count > 0;
-        bool validShape = kind.Value switch
-        {
-            "configuration" => !hasRoot,
-            "oasdiff" => hasPaths && !hasRoot,
-            "definition-store" => hasRoot && !hasPaths,
-            "ef-migrations" or "json-schemas" => hasRoot != hasPaths,
-            _ => false,
-        };
-        if (!validShape || paths.Distinct().Count() != paths.Count
-            || map.Entries.ContainsKey("root") != hasRoot
-            || map.Entries.ContainsKey("path") != singlePath.Value.HasValue
-            || map.Entries.ContainsKey("paths") != (rawPaths.Value.Count > 0)
-            || (singlePath.Value.HasValue && rawPaths.Value.Count > 0))
-        {
-            return OperationResult.Fail<ContractDifferConfig>(
-                DiagnosticCodes.ConfigDifferInvalid, $"Invalid or ambiguous targets for '{kind.Value}'.");
-        }
-
-        if (kind.Value == "configuration" && !hasPaths)
-        {
-            paths.Add(SafeRelativePath.Parse(".env.example").Value);
-        }
-
-        return OperationResult.Ok<ContractDifferConfig>(new ContractDifferConfig(kind.Value!, paths, rootPath.Value));
     }
 
     private static OperationResult<ChangelogConfig> ParseChangelog(StrictYamlMapping root)

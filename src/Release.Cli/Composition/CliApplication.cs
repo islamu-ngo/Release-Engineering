@@ -29,7 +29,7 @@ internal sealed class CliApplication
         CommandContextLoader contextLoader = new(globalOptions, gitValidator, files, output);
         ChangeFragmentStore changeStore = new(timeProvider ?? TimeProvider.System);
         GitProcessObjectReader gitObjectReader = new(processRunner);
-        ContractDiffPipeline diffPipeline = new(
+        ContractDiffPipeline diffPipeline = ContractDiffPipeline.CreateComplete(
         [
             new OasDiffContractDiffer(toolchainStore, processRunner, gitObjectReader),
             new ConfigurationContractDiffer(gitObjectReader),

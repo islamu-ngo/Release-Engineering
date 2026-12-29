@@ -14,15 +14,15 @@ public sealed class OasDiffContractDiffer(
     private readonly IProcessRunner _processRunner = processRunner;
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
-    public string Kind => "oasdiff";
+    public DifferKind Kind => DifferKind.OasDiff;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Targets is not FileSelection files || files.Paths.Count == 0)
+        if (request.Targets is not FileSelection { Root: null, Paths.Count: > 0 } files)
         {
-            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
+            return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected OpenAPI files.");
         }
 
         if (request.BaseCommitOid is null)

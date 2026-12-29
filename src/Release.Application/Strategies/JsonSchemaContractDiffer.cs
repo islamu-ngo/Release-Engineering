@@ -7,7 +7,7 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
     private static readonly JsonElement UnrestrictedProperty = JsonElement.Parse("{}");
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
-    public string Kind => "json-schemas";
+    public DifferKind Kind => DifferKind.JsonSchemas;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request,

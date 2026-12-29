@@ -16,8 +16,8 @@ deliverables:
   packages: []
 contracts:
   differs:
-    - { kind: oasdiff, path: docs/openapi/v1.json }
-    - { kind: configuration, path: .env.example }
+    - { kind: oasdiff, paths: [docs/openapi/v1.json] }
+    - { kind: configuration, paths: [.env.example] }
     - { kind: ef-migrations, root: src }
 changelog:
   publicPage: docs/public/changelog/README.md

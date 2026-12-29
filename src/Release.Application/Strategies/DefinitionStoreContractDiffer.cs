@@ -4,7 +4,7 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
 {
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
-    public string Kind => "definition-store";
+    public DifferKind Kind => DifferKind.DefinitionStore;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request,

@@ -42,7 +42,7 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `policy.cliffConfigPath` | No | Safe relative path or `null` | Custom UTF-8 `cliff.toml` (up to 1 MiB). Only omission or `null` selects the bundled template. An unreadable override stops preparation. |
 | `deliverables.images` | No | List of lowercase IDs (`[a-z0-9][a-z0-9-]*`) | Container image identifiers validated in `release-images.v1.json` (e.g., `[api, blazor, standalone, migration]`). Leave `[]` for non-container repositories. |
 | `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |
-| `contracts.differs` | No | List of mappings | Configure each `kind` once. `oasdiff` requires `path` or nonempty `paths` for committed specs. `configuration` uses those fields or defaults to `.env.example`. `json-schemas` accepts files or a `root` for recursive JSON discovery. `ef-migrations` accepts a migration search `root` or paths to directories. `definition-store` requires a single `root`. |
+| `contracts.differs` | No | List of mappings | Configure each `kind` at most once using the selectors below. Use `differs: []` to disable all comparisons. |
 | `changelog.publicPage` | Yes | Safe relative path | Entries-only public changelog ledger containing bounded `<!-- BEGIN GENERATED RELEASES -->` ... `<!-- END GENERATED RELEASES -->` markers. |
 | `changelog.manifestPath` | Yes | Safe relative path | Deterministic `publication-manifest.v1.json` path updated alongside `changelog.publicPage`. The CLI verifies the enrolled signer but publishes neither the principal nor an email address. |
 | `changelog.archiveRoot` | Yes | Safe relative path | Directory containing immutable per-version sealed release archives (`docs/internal/releases/<version>/`). |
@@ -52,6 +52,20 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 Give `requiredBreakingSignals.footer`, `skipTrailer`, `skipReasonTrailer` and the reserved `Change-Id` four distinct names, even ignoring case. Names and `skipValue` start with an ASCII letter followed by letters, digits or hyphens. Only the breaking footer can instead use the exact spelling `BREAKING CHANGE`. Do not include a colon in the configured key. Invalid vocabularies fail with `policy_invalid` even on an empty range.
 
 Use the configured spelling exactly in commits. Include each instruction at most once. `Changelog: skip` requires a nonempty `Changelog-Reason:` under the default policy, and cannot hide a breaking change. Repeated instructions return `commit_trailer_duplicate` unless a specific change-ID, breaking-skip or missing-reason error applies.
+
+### Contract selectors
+
+The singular `path` key is no longer accepted. Replace it with a list, even for one file, for example `paths: [docs/openapi/v1.json]`. Use repository-relative paths. A `paths` list must be nonempty and contain no duplicates. Never combine `root` and `paths`, or supply a null or blank selector.
+
+| YAML `kind` | Coverage family | Selection |
+|---|---|---|
+| `configuration` | `configuration` | `paths` to files. Omitting both selectors selects only `.env.example`. Explicit paths replace that default. |
+| `oasdiff` | `openapi` | `paths` to committed OpenAPI specifications. |
+| `ef-migrations` | `migrations` | One directory `root` or `paths` to directories. |
+| `json-schemas` | `json-schemas` | One directory `root` for recursive JSON discovery or `paths` to specific files. |
+| `definition-store` | `definition-store` | One store directory `root`. |
+
+Use the exact case shown in the `kind` column. A coverage name such as `openapi` is not an alias for `oasdiff`.
 
 ### Migration coverage
 
@@ -159,9 +173,9 @@ deliverables:
 contracts:
   differs:
     - kind: oasdiff
-      path: docs/openapi/v1.json
+      paths: [docs/openapi/v1.json]
     - kind: configuration
-      path: .env.example
+      paths: [.env.example]
     - kind: ef-migrations
       root: src
 changelog:
@@ -332,7 +346,7 @@ Read `coverage` (`family`, `state`, `targetCount`) together with `changes` for t
 | Unsupported constraint | For example, an unsupported schema composition stops comparison. No successful coverage row. |
 | Failed operation | Missing targets, unreadable revisions or a failed tool stop the command. Do not reuse stale output. |
 
-Comparisons read committed Git objects, not generated staging files or an archived baseline. Do not mix `path`, `paths` and `root`. A required target must exist in at least one selected revision; an empty required root, unreadable revision or unsupported setting stops preparation.
+Comparisons read committed Git objects, not generated staging files or an archived baseline. A required target must exist in at least one selected revision; an empty required root, unreadable revision or unsupported setting stops preparation.
 
 `create-change` and `prepare` both require `--version` and use `eng/release/inputs/<version>` by default. Use the same `--release-dir` for both if overriding this location. Neither `create-change` nor `preflight-commit` accepts `--target`; `preflight-range` still requires its comparison target.
 

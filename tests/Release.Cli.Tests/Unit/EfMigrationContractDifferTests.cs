@@ -26,7 +26,7 @@ public sealed class EfMigrationContractDifferTests
 
         EfMigrationContractDiffer differ = new(reader);
         var targets = await MigrationSelection.DiscoverAsync(reader, "/virtual",
-            new ContractDifferConfig("ef-migrations", [], Root: new SafeRelativePath("db/Migrations")),
+            ContractDifferConfig.Create(DifferKind.EfMigrations, root: new SafeRelativePath("db/Migrations")).Value!,
             BaseOid, HeadOid, CancellationToken.None);
         await Assert.That(targets.IsSuccess).IsTrue();
         await Assert.That(targets.Value!.Count).IsEqualTo(3);
