@@ -13,6 +13,104 @@ namespace Release.Cli.Tests.Integration;
 public sealed class ToolchainStoreTests
 {
     [Test]
+    [Arguments("missing", 1, null)]
+    [Arguments("valid", 0, null)]
+    [Arguments("corrupt", 0, "toolchain_sha256_mismatch")]
+    [Arguments("directory", 0, "toolchain_io_error")]
+    [Arguments("link", 0, "path_symlink_rejected")]
+    [Arguments("blocked", 0, "toolchain_io_error")]
+    [Arguments("linked-parent", 0, "path_symlink_rejected")]
+    public async Task EnsureOnlyDownloadsAfterAGenuineMiss(string state, int requests, string? failure)
+    {
+        using Actions.ActionWorkspace work = new();
+        byte[] binary = "verified"u8.ToArray();
+        byte[] archive = CreateValidTarGz("probe", binary);
+        string pin = WriteSyntheticLockfile(work.Path, "probe", "1.0.0", "linux-x64", "probe", binary, archive, "probe.tgz");
+        string cache = Path.Combine(work.Path, "cache");
+        string directory = Path.Combine(cache, "probe", "1.0.0", "linux-x64");
+        string path = Path.Combine(directory, "probe");
+        string target = Path.Combine(work.Path, "original");
+        await File.WriteAllBytesAsync(target, binary);
+        switch (state)
+        {
+            case "valid" or "corrupt":
+                Directory.CreateDirectory(directory);
+                await File.WriteAllTextAsync(path, state == "valid" ? "verified" : "evidence");
+                break;
+            case "link":
+                Directory.CreateDirectory(directory);
+                File.CreateSymbolicLink(path, target);
+                break;
+            case "linked-parent":
+                Directory.CreateSymbolicLink(cache, Directory.CreateDirectory(target + "-dir").FullName);
+                break;
+            case "directory":
+                Directory.CreateDirectory(path);
+                break;
+            case "blocked":
+                await File.WriteAllTextAsync(cache, "occupied");
+                break;
+        }
+
+        using StubHttpMessageHandler handler = new(archive);
+        ToolchainStore store = new();
+        var result = await new ToolchainDownloader(store, handler).EnsureToolAsync("probe", cache, "linux-x64", pin);
+        await Assert.That(handler.Requests).IsEqualTo(requests);
+        await Assert.That(result.DiagnosticCode).IsEqualTo(failure);
+        await Assert.That(result.TryGetValue(out _)).IsEqualTo(failure is null);
+        await Assert.That(store.VerifyTool("probe", cache, "linux-x64", pin).DiagnosticCode).IsEqualTo(failure);
+        if (state == "corrupt")
+        {
+            await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("evidence");
+        }
+        else if (state == "link")
+        {
+            await Assert.That(new FileInfo(path).LinkTarget).IsEqualTo(target);
+        }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ConcurrentInstallerKeepsAndChecksTheFirstWriter(bool matching)
+    {
+        using Actions.ActionWorkspace work = new();
+        byte[] binary = "verified"u8.ToArray();
+        byte[] archive = CreateValidTarGz("probe", binary);
+        string pin = WriteSyntheticLockfile(work.Path, "probe", "1.0.0", "linux-x64", "probe", binary, archive, "probe.tgz");
+        string cache = Path.Combine(work.Path, "cache");
+        string directory = Path.Combine(cache, "probe", "1.0.0", "linux-x64");
+        string path = Path.Combine(directory, "probe");
+        TaskCompletionSource arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(10));
+        using StubHttpMessageHandler handler = new(archive)
+        {
+            BeforeResponse = token =>
+            {
+                arrived.SetResult();
+                return resume.Task.WaitAsync(token);
+            },
+        };
+        var pending = new ToolchainDownloader(new ToolchainStore(), handler)
+            .EnsureToolAsync("probe", cache, "linux-x64", pin, watchdog.Token);
+        await arrived.Task.WaitAsync(watchdog.Token);
+        Directory.CreateDirectory(directory);
+        string winner = matching ? "verified" : "evidence";
+        await File.WriteAllTextAsync(path, winner);
+        File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch.AddDays(10000));
+        var written = File.GetLastWriteTimeUtc(path);
+        resume.SetResult();
+        var result = await pending;
+        await Assert.That(handler.Requests).IsEqualTo(1);
+        await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(winner);
+        await Assert.That(File.GetLastWriteTimeUtc(path)).IsEqualTo(written);
+        await Assert.That(result.IsSuccess).IsEqualTo(matching);
+        await Assert.That(result.DiagnosticCode).IsEqualTo(matching ? null : "toolchain_sha256_mismatch");
+        await Assert.That(Directory.GetDirectories(cache, ".staging-*")).IsEmpty();
+    }
+
+    [Test]
     [Arguments(false, "toolchain_download_timed_out")]
     [Arguments(true, "toolchain_download_failed")]
     public async Task EnsureTool_InterruptedBodyLeavesNoCacheEntry(bool disconnect, string diagnostic)

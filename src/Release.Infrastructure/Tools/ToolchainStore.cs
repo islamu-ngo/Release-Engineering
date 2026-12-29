@@ -64,52 +64,17 @@ public sealed class ToolchainStore : IToolchainStore
         OperationResult<ResolvedToolLockEntry> lockEntryResult = ResolveLockEntry(toolName, platform, overrideLockPath);
         if (!lockEntryResult.IsSuccess)
         {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                lockEntryResult.DiagnosticCode!,
-                lockEntryResult.Message!,
-                lockEntryResult.Failure.Kind);
+            return OperationResult.FailFrom<ToolchainBinaryInfo>(lockEntryResult);
         }
 
-        ResolvedToolLockEntry entry = lockEntryResult.Value!;
-        string rootCache = Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory);
-        string toolExePath = ResolveExecutablePath(rootCache, entry);
+        string root = Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory);
+        return VerifyEntry(root, lockEntryResult.Value!);
+    }
 
-        if (Directory.Exists(rootCache))
-        {
-            OperationResult symlinkCheck = PathSafety.EnsureNoSymlinkOrReparsePointInChain(toolExePath, rootCache);
-            if (!symlinkCheck.IsSuccess)
-            {
-                return OperationResult.Fail<ToolchainBinaryInfo>(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
-            }
-        }
-
-        if (!File.Exists(toolExePath))
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                "toolchain_binary_missing",
-                $"Pinned tool '{entry.ToolName}' ({entry.Version}, {entry.Platform}) is not cached at '{toolExePath}'. Run 'islamu-release ensure-tools --tools {entry.ToolName}' to provision it.",
-                FailureKind.NotConfigured);
-        }
-
-        OperationResult<Sha256Digest> actualHash = ComputeFileSha256(toolExePath);
-        if (!actualHash.IsSuccess)
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(actualHash.DiagnosticCode!, actualHash.Message!);
-        }
-
-        if (!actualHash.Value.FixedTimeEquals(entry.ExecutableSha256))
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                "toolchain_sha256_mismatch",
-                $"SHA-256 verification failed for '{entry.ToolName}' at '{toolExePath}': expected '{entry.ExecutableSha256.Value}', got '{actualHash.Value.Value}'.");
-        }
-
-        return OperationResult.Ok<ToolchainBinaryInfo>(new ToolchainBinaryInfo(
-            entry.ToolName,
-            entry.Version,
-            entry.Platform,
-            toolExePath,
-            actualHash.Value));
+    internal static OperationResult<ToolchainBinaryInfo> VerifyEntry(string root, ResolvedToolLockEntry entry)
+    {
+        var observed = CacheObservation.Inspect(root, entry);
+        return observed.IsSuccess ? observed.Value!.RequireVerified() : OperationResult.FailFrom<ToolchainBinaryInfo>(observed);
     }
 
     internal OperationResult<ResolvedToolLockEntry> ResolveLockEntry(
@@ -153,9 +118,9 @@ public sealed class ToolchainStore : IToolchainStore
             hasher.GetHashAndReset(hash);
             return OperationResult.Ok<Sha256Digest>(Sha256Digest.FromHashBytes(hash));
         }
-        catch (IOException ex)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail<Sha256Digest>("toolchain_io_error", $"Failed reading '{path}': {ex.Message}");
+            return OperationResult.Fail<Sha256Digest>("toolchain_io_error", "Cannot read the pinned executable.", FailureKind.NotConfigured);
         }
         finally
         {

@@ -31,30 +31,37 @@ public sealed class ToolchainDownloader : IToolchainDownloader
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        OperationResult<ToolchainBinaryInfo> existing = _store.VerifyTool(toolName, cacheDirectory, platform, overrideLockPath);
-        if (existing.IsSuccess)
+        var selected = _store.ResolveLockEntry(toolName, platform, overrideLockPath);
+        if (!selected.IsSuccess)
         {
-            return existing;
+            return OperationResult.FailFrom<ToolchainBinaryInfo>(selected);
         }
 
-        OperationResult<ResolvedToolLockEntry> lockEntryResult = _store.ResolveLockEntry(toolName, platform, overrideLockPath);
-        if (!lockEntryResult.IsSuccess)
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                lockEntryResult.DiagnosticCode!,
-                lockEntryResult.Message!,
-                lockEntryResult.Failure.Kind);
-        }
-
-        ResolvedToolLockEntry entry = lockEntryResult.Value!;
         string rootCache = Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? _store.ResolveDefaultCacheDirectory() : cacheDirectory);
-        Directory.CreateDirectory(rootCache);
+        return await EnsureEntryAsync(rootCache, selected.Value!, cancellationToken);
+    }
+
+    internal async Task<OperationResult<ToolchainBinaryInfo>> EnsureEntryAsync(
+        string rootCache, ResolvedToolLockEntry entry, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var observed = CacheObservation.Inspect(rootCache, entry);
+        if (!observed.IsSuccess)
+        {
+            return OperationResult.FailFrom<ToolchainBinaryInfo>(observed);
+        }
+
+        if (observed.Value!.Verified is { } cached)
+        {
+            return OperationResult.Ok(cached);
+        }
 
         string stagingDir = Path.Combine(rootCache, $".staging-{entry.ToolName}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(stagingDir);
-
+        bool created = false;
         try
         {
+            Directory.CreateDirectory(stagingDir);
+            created = true;
             string archivePath = Path.Combine(stagingDir, entry.ArchiveName);
             OperationResult downloadResult = await DownloadAndVerifyArchiveAsync(entry, archivePath, cancellationToken);
             if (!downloadResult.IsSuccess)
@@ -66,13 +73,13 @@ public sealed class ToolchainDownloader : IToolchainDownloader
             OperationResult extractResult = await ExtractExecutableSafelyAsync(entry, archivePath, extractedExePath, cancellationToken);
             if (!extractResult.IsSuccess)
             {
-                return OperationResult.Fail<ToolchainBinaryInfo>(extractResult.DiagnosticCode!, extractResult.Message!);
+                return OperationResult.FailFrom<ToolchainBinaryInfo>(extractResult);
             }
 
             OperationResult<Sha256Digest> exeHash = ToolchainStore.ComputeFileSha256(extractedExePath);
             if (!exeHash.IsSuccess)
             {
-                return OperationResult.Fail<ToolchainBinaryInfo>(exeHash.DiagnosticCode!, exeHash.Message!);
+                return OperationResult.FailFrom<ToolchainBinaryInfo>(exeHash);
             }
 
             if (!exeHash.Value.FixedTimeEquals(entry.ExecutableSha256))
@@ -91,16 +98,42 @@ public sealed class ToolchainDownloader : IToolchainDownloader
                     | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             }
 
-            string finalPath = ToolchainStore.ResolveExecutablePath(rootCache, entry);
             cancellationToken.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
-            File.Move(extractedExePath, finalPath, overwrite: true);
+            var current = CacheObservation.Inspect(rootCache, entry);
+            if (!current.IsSuccess)
+            {
+                return OperationResult.FailFrom<ToolchainBinaryInfo>(current);
+            }
 
-            return _store.VerifyTool(toolName, rootCache, entry.Platform, overrideLockPath);
+            if (current.Value!.Verified is { } winner)
+            {
+                return OperationResult.Ok(winner);
+            }
+
+            string finalPath = current.Value.Path;
+            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+            try
+            {
+                File.Move(extractedExePath, finalPath, overwrite: false);
+            }
+            catch (IOException) when (Path.Exists(finalPath))
+            {
+                // The concurrent winner must pass the same offline verification.
+            }
+
+            return ToolchainStore.VerifyEntry(rootCache, entry);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return OperationResult.Fail<ToolchainBinaryInfo>("toolchain_io_error", "Cannot write the tool cache.", FailureKind.NotConfigured);
         }
         finally
         {
-            TryDeleteDirectory(stagingDir);
+            if (created)
+            {
+                TryDeleteDirectory(stagingDir);
+            }
         }
     }
 

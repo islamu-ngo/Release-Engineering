@@ -8,6 +8,10 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 ## 1. Prerequisites
 
+If tool verification fails, preserve the cache and inspect the failing entry and permissions.
+Do not overwrite a mismatch or follow a link. Provision into a fresh private directory with
+`ensure-tools --cache-dir DIR`, then run `verify-tools --cache-dir DIR` offline with the same pins.
+
 - Clean checkout of `main` at the exact release commit (`git status` clean, all CI checks green).
 - Your dedicated offline release SSH private key (`~/.ssh/islamu_release_ed25519` or hardware-backed FIDO2 key) corresponding to the public key enrolled in [`eng/release/trust/allowed-signers`](../../eng/release/trust/allowed-signers) (`SHA256:/+dDHXg2xUiZlIZgYV2gC6/UzxcrdCxC6b5egPbfJEw`).
 - Linux x64 with Bash, `jq`, `tar`, `cosign` 3.1.6, `gh`, `sha256sum`, and `ssh-keygen`. Use the linter versions from the [developer guide](DEVELOPER_GUIDE.md).
