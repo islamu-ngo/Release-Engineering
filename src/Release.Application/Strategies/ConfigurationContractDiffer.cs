@@ -53,39 +53,69 @@ public sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader
             return OperationResult.FailFrom<Dictionary<string, string>>(content);
         }
 
-        return OperationResult.Ok<Dictionary<string, string>>(ParseEnvAssignments(content.Value!));
+        return ParseEnvAssignments(content.Value!);
     }
 
-    private static Dictionary<string, string> ParseEnvAssignments(string content)
+    private static OperationResult<Dictionary<string, string>> ParseEnvAssignments(string content)
     {
         Dictionary<string, string> keys = new(StringComparer.Ordinal);
-        string[] lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-
-        foreach (string rawLine in lines)
+        ReadOnlySpan<char> text = content;
+        int lineNumber = 0;
+        foreach (Range range in text.Split('\n'))
         {
-            string trimmed = rawLine.Trim();
-            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+            lineNumber++;
+            ReadOnlySpan<char> line = text[range];
+            if (range.End.GetOffset(text.Length) < text.Length && line is [.., '\r'])
+            {
+                line = line[..^1];
+            }
+
+            line = line.Trim(" \t");
+            bool hasBareReturn = line.Contains('\r');
+            if (line.IsEmpty || (line[0] == '#' && !hasBareReturn))
             {
                 continue;
             }
 
-            if (trimmed.StartsWith("export ", StringComparison.Ordinal))
+            int separator = line.IndexOf('=');
+            ReadOnlySpan<char> key = separator < 0 ? default : line[..separator].TrimEnd(" \t");
+            if (key.StartsWith("export ", StringComparison.Ordinal) || key.StartsWith("export\t", StringComparison.Ordinal))
             {
-                trimmed = trimmed["export ".Length..].TrimStart();
+                key = key["export".Length..].TrimStart(" \t");
             }
 
-            int equalsIndex = trimmed.IndexOf('=', StringComparison.Ordinal);
-            if (equalsIndex <= 0)
+            if (hasBareReturn || !IsIdentifier(key))
             {
-                continue;
+                return OperationResult.Fail<Dictionary<string, string>>(
+                    DiagnosticCodes.ContractDiffFailed, $"Invalid configuration assignment at line {lineNumber}.");
             }
 
-            string key = trimmed[..equalsIndex].Trim();
-            string value = trimmed[(equalsIndex + 1)..].Trim();
-            keys[key] = value;
+            if (!keys.TryAdd(key.ToString(), line[(separator + 1)..].TrimStart(" \t").ToString()))
+            {
+                return OperationResult.Fail<Dictionary<string, string>>(
+                    DiagnosticCodes.ContractDiffFailed, $"Duplicate configuration assignment at line {lineNumber}.");
+            }
         }
 
-        return keys;
+        return OperationResult.Ok(keys);
+    }
+
+    private static bool IsIdentifier(ReadOnlySpan<char> key)
+    {
+        if (key.IsEmpty || char.IsAsciiDigit(key[0]))
+        {
+            return false;
+        }
+
+        foreach (char character in key)
+        {
+            if (character != '_' && !char.IsAsciiLetterOrDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void CompareKeyDictionaries(

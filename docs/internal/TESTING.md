@@ -89,6 +89,12 @@ Build the CLI, tests and `Release.Build` serially in Release and provision all f
 
 The test assumes the caller has verified the bundle and serialized publication per tag. Rechecking the draft, asset IDs and remote tag immediately before `PATCH` narrows but cannot eliminate concurrent edits by other writers. The fixture does not test GitHub permissions, HTTP redirects or server-side immutability.
 
+### Configuration comparison
+
+Run `ConfigurationContractDifferTests` for case-sensitive ASCII keys, optional `export`, spaces and tabs, CRLF, comments and literal defaults. Check that removing a key is breaking, adding one is informational and changing only the value produces one warning. A malformed baseline or an invalid or repeated head assignment must fail with `contract_diff_failed`. Count blank and comment lines when checking the one-based line number. Never echo the rejected input or path.
+
+Run `ComparisonCoverageTests` against real Git objects. Comparing a valid revision to itself must report one compared configuration file and no changes. Repeat with malformed guidance or a duplicate key: require exit 2, empty stdout, a safe diagnostic on stderr and no new comparison document. For a changed default after an extra `=`, check the warning and exclude both private values from stdout, stderr and JSON.
+
 ## Consumer conformance
 
 Run `InterruptedWriteTests` for cancellation after writing, unavailable parents, competing destinations

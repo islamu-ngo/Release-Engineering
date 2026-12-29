@@ -50,6 +50,56 @@ public sealed class ComparisonCoverageTests
     }
 
     [Test]
+    [Arguments("privateGuidance")]
+    [Arguments("export PRIVATE_KEY=privateReplacement")]
+    public async Task Diff_IdenticalInvalidConfigurationRefusesWithoutDisclosingOrWritingEvidence(string activeLine)
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        var (repo, _, _) = await InitializeAsync(fixture, "\n    - kind: configuration");
+        await File.WriteAllTextAsync(Path.Combine(repo, ".env.example"), $"PRIVATE_KEY=privateDefault\n# guidance\n{activeLine}\n");
+        await fixture.RunGitAsync(repo, "commit", "-am", "fix(cli): edit configuration example");
+        string head = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        string destination = Path.Combine(repo, "comparison.json");
+
+        var result = await InvokeAsync(repo, ["diff-contracts", "--base", head, "--head", head, "--output", destination]);
+
+        await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(result.Output).IsEqualTo(string.Empty);
+        await Assert.That(result.Error).Contains("[contract_diff_failed]");
+        await Assert.That(result.Error).Contains("line 3");
+        await Assert.That(result.Error.ToLowerInvariant()).DoesNotContain("private");
+        await Assert.That(File.Exists(destination)).IsFalse();
+    }
+
+    [Test]
+    public async Task Diff_ConfigurationWarningKeepsLiteralValuesOutOfConsoleAndDocument()
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        var (repo, _, _) = await InitializeAsync(fixture, "\n    - kind: configuration");
+        string path = Path.Combine(repo, ".env.example");
+        await File.WriteAllTextAsync(path, "KEY=value=privateBefore#privateTail\n");
+        await fixture.RunGitAsync(repo, "commit", "-am", "fix(cli): set configuration default");
+        string baseline = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        await File.WriteAllTextAsync(path, "KEY=value=privateAfter#privateTail\n");
+        await fixture.RunGitAsync(repo, "commit", "-am", "fix(cli): change configuration default");
+        string head = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        string destination = Path.Combine(repo, "comparison.json");
+
+        var result = await InvokeAsync(repo, ["diff-contracts", "--base", baseline, "--head", head, "--output", destination]);
+
+        await Assert.That(result.Exit).IsEqualTo(0);
+        string json = await File.ReadAllTextAsync(destination);
+        using var document = JsonDocument.Parse(json);
+        var change = document.RootElement.GetProperty("changes").EnumerateArray().Single();
+        await Assert.That(change.GetProperty("target").GetString()).IsEqualTo("KEY");
+        await Assert.That(change.GetProperty("severity").GetString()).IsEqualTo("warning");
+        string published = result.Output + result.Error + json;
+        await Assert.That(published).DoesNotContain("privateBefore");
+        await Assert.That(published).DoesNotContain("privateAfter");
+        await Assert.That(published).DoesNotContain("privateTail");
+    }
+
+    [Test]
     [Arguments("paths: [db, db/Migrations]")]
     [Arguments("paths: [db/Migrations, db]")]
     [Arguments("root: db")]

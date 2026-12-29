@@ -67,6 +67,14 @@ The singular `path` key is no longer accepted. Replace it with a list, even for 
 
 Use the exact case shown in the `kind` column. A coverage name such as `openapi` is not an alias for `oasdiff`.
 
+### Configuration assignments
+
+For `kind: configuration`, write one `KEY=value` assignment per line in each compared file. Use LF or CRLF. Blank lines and lines beginning with `#` after indentation are ignored. Comment out any other guidance. Keys match `[A-Za-z_][A-Za-z0-9_]*` and are case-sensitive. Assign each key only once per file, even if the values agree. An optional lowercase `export` followed by spaces or tabs does not change the key.
+
+Only surrounding spaces and tabs are trimmed from keys and values. The first `=` separates the key from its value. `EMPTY=` is valid, and `export MODE=a=b #demo` sets the literal default `a=b #demo`. Quotes are part of the value. Nothing is evaluated or expanded.
+
+A removed key is breaking, an added key is informational and a changed default is a warning. Findings name keys, not values. An invalid or duplicate assignment in either compared revision stops comparison with `contract_diff_failed` (exit 2), even for identical files. The diagnostic gives the category and one-based line number without showing the path, key or value.
+
 ### Migration coverage
 
 For `ef-migrations`, overlapping directory selectors such as `paths: [db, db/Migrations]` count a migration only once. Every selector must contain a matching migration in at least one selected commit. `db/MigrationsOld` does not satisfy `db/Migrations`. Coverage counts distinct repository-relative source paths across both commits, including unchanged and removed files, not the number of findings. Equal filenames in different directories remain distinct. Without a baseline, discovery still validates the selectors but reports `no-baseline` and no comparisons.
