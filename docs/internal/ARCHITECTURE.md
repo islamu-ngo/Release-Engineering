@@ -78,6 +78,12 @@ The inspector uses IL, signatures and embedded PDB declaration records to check:
 
 `Release.Core.Models` keeps comparison family, severity and release baseline typed through evaluation. Enum conversion belongs to the source-generated JSON boundary, not the decision rules. `ArtifactInventory` accepts neutral package claims and returns validated files without importing a serialization or filesystem type. The renderer and sealer consume that same decision.
 
+### Release identity and history
+
+`ReleaseManifestInput.Create` captures authored values, not Git evidence. An initial release requires `DeclaredBase`. For a previous tag, `ReleaseRange.ResolveAsync` looks up the exact tag including build metadata and passes its peeled commit to `ReleaseBaseline.Resolve`. A declared commit constrains that lookup; it cannot replace it. A conflict stops preparation before the history read. `ReleaseRange` binds this baseline to one resolved `Head` and the commits from `base..head`. `PrepareRelease` uses those same OIDs for comparison.
+
+`ReleaseContextEvaluator.Evaluate` accepts `ReleaseBaseline`, never the authored manifest alone. Version progression uses SemVer precedence; the request and manifest must match by exact identity. `ReleaseContextDocument` retains `SemVerVersion`, `DateOnly`, the optional previous `SemVerVersion`, the full base `GitOid` and ordered range OIDs. It does not expose the authoring manifest. The write-only `ReleaseContextConverter` registered in `ReleaseJsonContext` and the git-cliff `RenderingMapper` derive the v1 strings, including distinct short display IDs. Neither public document is a source of resolved evidence.
+
 ### Product assemblies (`src/`)
 
 1. **Core values and diagnostics; Infrastructure YAML and JSON**:

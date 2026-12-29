@@ -36,7 +36,8 @@ public sealed class PrepareRelease(
         }
 
         ReleaseRange range = resolved.Value!;
-        ReleaseManifestInput manifest = range.Manifest;
+        ReleaseBaseline baseline = range.Baseline;
+        ReleaseManifestInput manifest = baseline.Manifest;
         var commits = new CommitPolicyEvaluator(request.Policy, request.Scopes).EvaluateRange(range.Commits);
         if (!commits.IsSuccess)
         {
@@ -50,8 +51,13 @@ public sealed class PrepareRelease(
         }
 
         var comparison = await comparisons.RunAsync(request.RepositoryRoot, request.Config.Contracts,
-            baseCommitOid: manifest.BaseCommitOid, headCommitOid: range.Head,
-            origin: manifest.PreviousPublishedTag is null ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ResolvedTag,
+            baseCommitOid: baseline.BaseCommitOid, headCommitOid: range.Head,
+            origin: baseline.Status switch
+            {
+                BaselineStatus.InitialRelease => ComparisonOrigin.InitialRelease,
+                BaselineStatus.TagAnchored => ComparisonOrigin.ResolvedTag,
+                _ => throw new InvalidOperationException("Unsupported release baseline."),
+            },
             pins: request.Pins, cancellationToken: cancellationToken);
         if (!comparison.IsSuccess)
         {
@@ -59,7 +65,7 @@ public sealed class PrepareRelease(
         }
 
         ContractDiffDocument diff = comparison.Value!;
-        var context = new ReleaseContextEvaluator(request.Config, request.Policy).Evaluate(manifest, commits.Value!, diff.Changes);
+        var context = new ReleaseContextEvaluator(request.Config, request.Policy).Evaluate(baseline, commits.Value!, diff.Changes);
         if (!context.IsSuccess)
         {
             return OperationResult.FailFrom<PreparationOutcome>(context);

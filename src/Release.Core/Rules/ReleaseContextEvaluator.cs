@@ -1,4 +1,3 @@
-using System.Globalization;
 using Release.Core.Values;
 using Release.Core.Diagnostics;
 using Release.Core.Models;
@@ -12,10 +11,12 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
         policy?.RequiredBreakingImpacts.Select(category => category.Trim()).Distinct(StringComparer.Ordinal).ToArray() ?? [];
 
     public OperationResult<ReleaseContextDocument> Evaluate(
-        ReleaseManifestInput manifest,
+        ReleaseBaseline baseline,
         IReadOnlyList<CommitEvaluation> evaluatedCommits,
         IReadOnlyList<ContractDiffEntry> contractDiffEntries)
     {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ReleaseManifestInput manifest = baseline.Manifest;
         int publicCount = evaluatedCommits.Count(c => c.Visibility == CommitVisibility.Public);
         int breakingCount = evaluatedCommits.Count(c => c.Visibility == CommitVisibility.Breaking);
         int omittedCount = evaluatedCommits.Count(c => c.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped);
@@ -43,30 +44,13 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
             }
         }
 
-        List<string> rangeDisplayIds = evaluatedCommits
+        var rangeCommits = evaluatedCommits
             .Where(c => c.Oid.HasValue)
-            .Select(c => c.Oid!.Value.ShortValue)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+            .Select(c => c.Oid.GetValueOrDefault())
+            .ToList().AsReadOnly();
 
-        return OperationResult.Ok<ReleaseContextDocument>(new ReleaseContextDocument(
-            SchemaVersion: 1,
-            RepositorySlug: _releaseConfig.Repository.Slug,
-            RepositoryDisplayName: _releaseConfig.Repository.DisplayName,
-            Version: manifest.Version.Value,
-            TagName: manifest.Version.TagName,
-            ReleaseLine: manifest.Version.ReleaseLine,
-            Channel: manifest.Version.Channel,
-            ReleaseDate: manifest.ReleaseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            BaselineStatus: manifest.BaselineStatus,
-            PreviousPublishedTag: manifest.PreviousPublishedTag?.TagName,
-            BaseCommitOid: manifest.BaseCommitOid?.Value,
-            HasBreakingChanges: hasBreaking,
-            HasFeatures: hasFeatures,
-            PublicCommitCount: publicCount,
-            BreakingCommitCount: breakingCount,
-            OmittedCommitCount: omittedCount,
-            RangeDisplayIds: rangeDisplayIds));
+        return OperationResult.Ok(new ReleaseContextDocument(_releaseConfig.Repository, baseline,
+            hasBreaking, hasFeatures, publicCount, breakingCount, omittedCount, rangeCommits));
     }
 
     private static OperationResult ValidateVersionProgression(

@@ -86,13 +86,6 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             return OperationResult.FailFrom<ReleaseManifestInput>(firstFailure);
         }
 
-        if (previousTag.Value is null && baseCommit.Value is null)
-        {
-            return OperationResult.Fail<ReleaseManifestInput>(
-                DiagnosticCodes.ReleaseBaselineMissing,
-                "Initial release (previousPublishedTag: null) requires baseCommitOid.");
-        }
-
         ChangeImpactEntry[] publicImpacts = impacts.Value!
             .Concat(fragments.SelectMany(fragment => fragment.Impacts))
             .Select(impact => impact with
@@ -104,21 +97,22 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             })
             .Distinct()
             .ToArray();
-        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, publicImpacts);
-        if (!safetyCheck.IsSuccess)
-        {
-            return OperationResult.FailFrom<ReleaseManifestInput>(safetyCheck);
-        }
-
-        return OperationResult.Ok<ReleaseManifestInput>(new ReleaseManifestInput(
-            schema.Value,
+        var authored = ReleaseManifestInput.Create(
             version.Value,
             releaseDate.Value,
             previousTag.Value,
             baseCommit.Value,
             maintainerSummary.Trim(),
             publicImpacts,
-            fragments));
+            fragments);
+        if (!authored.IsSuccess)
+        {
+            return authored;
+        }
+
+        var manifest = authored.Value!;
+        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, manifest.Fragments, manifest.PublicImpacts);
+        return safetyCheck.IsSuccess ? authored : OperationResult.FailFrom<ReleaseManifestInput>(safetyCheck);
     }
 
     private static OperationResult<IReadOnlyList<ChangeFragment>> LoadFragments(string changesDir, int remaining)

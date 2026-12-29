@@ -172,35 +172,72 @@ public sealed class ComparisonCoverageTests
     public async Task Prepare_ProjectsExactRangeAndCoverageAcrossAllSurfaces(string origin, bool enabled)
     {
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
-        var (repo, baseline, head) = await InitializeAsync(fixture, enabled ? "\n    - kind: configuration" : " []");
-        string range = origin == "initial-release" ? $"baseCommitOid: {baseline}" : "previousPublishedTag: v1.1.0";
+        var (repo, baseline, first) = await InitializeAsync(fixture, enabled ? "\n    - kind: configuration" : " []");
+        const string previous = "v1.0.9+published";
+        await fixture.RunGitAsync(repo, "tag", "v1.0.9", first);
+        await fixture.RunGitAsync(repo, "tag", "-a", previous, baseline, "-m", "Published baseline");
+        await File.AppendAllTextAsync(Path.Combine(repo, ".env.example"), "SECOND=2\n");
+        await fixture.RunGitAsync(repo, "commit", "-am", "fix(cli): extend settings");
+        string head = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        await File.AppendAllTextAsync(Path.Combine(repo, ".env.example"), "UNCOMMITTED=3\n");
+        bool initial = origin == "initial-release";
+        string range = initial ? $"baseCommitOid: {baseline}" : $"previousPublishedTag: {previous}";
         await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
-            $"schemaVersion: 1\nversion: 1.1.1\nreleaseDate: 2026-12-15\n{range}\n");
+            $"schemaVersion: 1\nversion: 1.1.1+linux\nreleaseDate: 2026-12-15\n{range}\n");
         string output = Path.Combine(fixture.RootDirectory, "prepared");
-        var result = await InvokeAsync(repo, ["prepare", "--release-dir", repo, "--version", "1.1.1", "--output-dir", output]);
+        var result = await InvokeAsync(repo, ["prepare", "--release-dir", repo, "--version", "1.1.1+linux", "--output-dir", output]);
         await Assert.That(result.Exit).IsEqualTo(0);
-        using JsonDocument diff = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "contract-diff.v1.json")));
-        using JsonDocument context = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "release-rendering-context.v1.json")));
+        using JsonDocument diff = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, "contract-diff.v1.json")));
+        using JsonDocument context = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, "release-rendering-context.v1.json")));
+        using JsonDocument release = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, "release-context.v1.json")));
+        var entry = context.RootElement.EnumerateArray().Single();
+        var extra = entry.GetProperty("extra");
+        await Assert.That(entry.GetProperty("version").GetString()).IsEqualTo("v1.1.1+linux");
+        await Assert.That(extra.GetProperty("previousPublishedTag").GetString()).IsEqualTo(initial ? "initial release" : previous);
+        var commits = entry.GetProperty("commits").EnumerateArray().Select(commit => commit.GetProperty("id").GetString());
+        await Assert.That(commits.SequenceEqual([head, first])).IsTrue();
+        var document = release.RootElement;
+        await Assert.That(document.GetProperty("baseCommitOid").GetString()).IsEqualTo(baseline);
+        await Assert.That(document.GetProperty("baselineStatus").GetString()).IsEqualTo(origin);
+        await Assert.That(document.TryGetProperty("previousPublishedTag", out var tag)).IsEqualTo(!initial);
+        if (!initial)
+        {
+            await Assert.That(tag.GetString()).IsEqualTo(previous);
+        }
+
+        foreach (var surface in new[] { document, extra })
+        {
+            var ids = surface.GetProperty("rangeDisplayIds").EnumerateArray().Select(id => id.GetString());
+            await Assert.That(ids.SequenceEqual([head[..12], first[..12]])).IsTrue();
+        }
+
         string notes = await File.ReadAllTextAsync(Path.Combine(output, "release-notes.md"));
         string state = enabled ? "compared" : "disabled";
-        foreach (var projection in new[] { diff.RootElement, context.RootElement[0].GetProperty("extra").GetProperty("contractDiff") })
+        foreach (var projection in new[] { diff.RootElement, extra.GetProperty("contractDiff") })
         {
             await Assert.That(projection.GetProperty("baselineStatus").GetString()).IsEqualTo(origin);
             await Assert.That(projection.GetProperty("baseCommitOid").GetString()).IsEqualTo(baseline);
             await Assert.That(projection.GetProperty("headCommitOid").GetString()).IsEqualTo(head);
             await AssertCoverageAsync(projection, state, enabled ? 1 : 0);
-            await Assert.That(projection.GetProperty("changes").GetArrayLength()).IsEqualTo(enabled ? 1 : 0);
+            var changes = projection.GetProperty("changes");
+            await Assert.That(changes.GetArrayLength()).IsEqualTo(enabled ? 2 : 0);
+            if (enabled)
+            {
+                var targets = changes.EnumerateArray().Select(change => (
+                    change.GetProperty("path").GetString(), change.GetProperty("target").GetString()));
+                await Assert.That(targets.SequenceEqual([(".env.example", "KEY"), (".env.example", "SECOND")])).IsTrue();
+            }
         }
 
         string[] markers = [$"configuration={state}:{(enabled ? 1 : 0)}", "definition-store=disabled:0",
             "json-schemas=disabled:0", "migrations=disabled:0", "openapi=disabled:0"];
         await Assert.That(result.Output).Contains(string.Join(' ', markers));
-        int previous = -1;
+        int previousPosition = -1;
         foreach (string marker in markers)
         {
             int position = notes.IndexOf(marker, StringComparison.Ordinal);
-            await Assert.That(position).IsGreaterThan(previous);
-            previous = position;
+            await Assert.That(position).IsGreaterThan(previousPosition);
+            previousPosition = position;
         }
 
         foreach (string marker in new[] { baseline, head, origin })
@@ -210,6 +247,26 @@ public sealed class ComparisonCoverageTests
         }
 
         await Assert.That(notes).DoesNotContain("No OpenAPI or JSON Schema contract changes");
+    }
+
+    [Test]
+    [Arguments("1.1.1+linux", "git_tag_target_mismatch")]
+    [Arguments("1.1.1+mac", "release_version_mismatch")]
+    public async Task Prepare_RejectsConflictingTagTargetOrBuildIdentity(string requested, string diagnostic)
+    {
+        using var fixture = await EphemeralSshTrustFixture.CreateAsync();
+        var (repo, baseline, head) = await InitializeAsync(fixture, " []");
+        string declared = requested == "1.1.1+linux" ? head : baseline;
+        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
+            $"schemaVersion: 1\nversion: 1.1.1+linux\nreleaseDate: 2026-12-15\npreviousPublishedTag: v1.1.0\nbaseCommitOid: {declared}\n");
+        string output = Path.Combine(fixture.RootDirectory, "prepared");
+
+        var result = await InvokeAsync(repo, ["prepare", "--release-dir", repo, "--version", requested, "--output-dir", output]);
+
+        await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(result.Error).Contains($"[{diagnostic}]");
+        await Assert.That(result.Output).IsEqualTo(string.Empty);
+        await Assert.That(Path.Exists(output)).IsFalse();
     }
 
     private static async Task AssertCoverageAsync(JsonElement document, string state, int count)

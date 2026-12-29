@@ -11,6 +11,96 @@ namespace Release.Cli.Tests.Integration;
 public sealed class GitCliffRendererTests
 {
     private const string SampleOid = "9d1588801234567890abcdef1234567890abcdef";
+    private const string BaseOid = "1111111111111111111111111111111111111111";
+
+    private static ReleaseManifestInput Initial(string summary) =>
+        ReleaseManifestInput.Create(SemVerVersion.Parse("0.1.0").Value, new DateOnly(2026, 12, 14),
+            null, new GitOid(BaseOid), summary, [], []).Value!;
+
+    private static ReleaseContextDocument Evaluate((string Slug, string DisplayName) repository, ReleaseManifestInput manifest,
+        IReadOnlyList<CommitEvaluation> commits)
+    {
+        var config = PolicyTestFixtures.CreateSampleReleaseConfig(repository.Slug, repository.DisplayName, "islamu.sample.release-checksums");
+        var baseline = ReleaseBaseline.Resolve(manifest, manifest.PreviousPublishedTag is null ? null : new GitOid(BaseOid));
+        return new ReleaseContextEvaluator(config).Evaluate(baseline.Value!, commits, []).Value!;
+    }
+
+    [Test]
+    public async Task ResolvedTag_PreservesBothV1ContextByteFormats()
+    {
+        var policy = PolicyTestFixtures.CreateStandardPolicy();
+        var evaluator = new ReleaseContextEvaluator(
+            PolicyTestFixtures.CreateSampleReleaseConfig("islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy);
+        var manifest = ReleaseManifestInput.Create(SemVerVersion.Parse("1.2.0-rc.2+linux").Value, new DateOnly(2028, 2, 29),
+            SemVerVersion.ParseTag("v1.2.0-rc.1+mac").Value, null, "Candidate", [], []).Value!;
+        var release = evaluator.Evaluate(ReleaseBaseline.Resolve(manifest, new GitOid(SampleOid)).Value!, [], []).Value!;
+        var projection = PublicationProjector.Bind(policy, manifest, []).Value!.Project(release, null, [], []).Value!;
+
+        byte[] context = JsonSerializer.SerializeToUtf8Bytes(release, ReleaseJsonContext.Default.ReleaseContextDocument);
+        byte[] rendering = JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(projection),
+            ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
+
+        // Independent v1 wire fixtures, before the file writer adds its final LF.
+        await Assert.That(context.AsSpan().SequenceEqual("""
+            {
+              "schemaVersion": 1,
+              "repositorySlug": "islamu-ngo/sample",
+              "repositoryDisplayName": "Sample",
+              "version": "1.2.0-rc.2\u002Blinux",
+              "tagName": "v1.2.0-rc.2\u002Blinux",
+              "releaseLine": "1.2.x",
+              "channel": "rc",
+              "releaseDate": "2028-02-29",
+              "baselineStatus": "tag-anchored",
+              "previousPublishedTag": "v1.2.0-rc.1\u002Bmac",
+              "baseCommitOid": "9d1588801234567890abcdef1234567890abcdef",
+              "hasBreakingChanges": false,
+              "hasFeatures": false,
+              "publicCommitCount": 0,
+              "breakingCommitCount": 0,
+              "omittedCommitCount": 0,
+              "rangeDisplayIds": []
+            }
+            """u8)).IsTrue();
+        await Assert.That(rendering.AsSpan().SequenceEqual("""
+            [
+              {
+                "version": "v1.2.0-rc.2\u002Blinux",
+                "commits": [],
+                "extra": {
+                  "repositoryDisplayName": "Sample",
+                  "repositorySlug": "islamu-ngo/sample",
+                  "version": "1.2.0-rc.2\u002Blinux",
+                  "line": "1.2.x",
+                  "releaseDate": "2028-02-29",
+                  "channel": "rc",
+                  "previousPublishedTag": "v1.2.0-rc.1\u002Bmac",
+                  "maintainerSummary": "Candidate",
+                  "impactEntries": [],
+                  "images": [],
+                  "packages": [],
+                  "rangeDisplayIds": []
+                },
+                "submodule_commits": {},
+                "github": {
+                  "contributors": []
+                },
+                "gitlab": {
+                  "contributors": []
+                },
+                "gitea": {
+                  "contributors": []
+                },
+                "bitbucket": {
+                  "contributors": []
+                },
+                "azure_devops": {
+                  "contributors": []
+                }
+              }
+            ]
+            """u8)).IsTrue();
+    }
 
     [Test]
     public async Task Render_CustomVisibleTypeAndSkipReason_UsesPolicyWithoutInventingBreakingChanges()
@@ -32,12 +122,11 @@ public sealed class GitCliffRendererTests
         await Assert.That(skipped.IsSuccess).IsTrue();
         await Assert.That(internalChange.IsSuccess).IsTrue();
         CommitEvaluation[] commits = [visible.Value!, skipped.Value!, internalChange.Value!];
-        ReleaseManifestInput manifest = new(1, SemVerVersion.Parse("0.1.0").Value, new DateOnly(2026, 12, 15),
-            PreviousPublishedTag: null, BaseCommitOid: new GitOid(SampleOid), MaintainerSummary: "Release", PublicImpacts: [], Fragments: []);
+        var manifest = Initial("Release");
         ReleaseContextEvaluator context = new(PolicyTestFixtures.CreateSampleReleaseConfig(
             "islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy);
         var projection = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
-            context.Evaluate(manifest, commits, []).Value!, contractDiff: null, images: [], packages: []);
+            context.Evaluate(ReleaseBaseline.Resolve(manifest, null).Value!, commits, []).Value!, contractDiff: null, images: [], packages: []);
         var config = new GitCliffConfigSynthesizer(policy, scopes).SynthesizeDefaultConfig();
         var notes = await new GitCliffRenderer(new ToolchainStore(), new ProcessRunner()).RenderReleaseNotesAsync(
             config.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(projection.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
@@ -108,34 +197,7 @@ public sealed class GitCliffRendererTests
     public async Task BuildRenderingContext_WhenCommitContainsEmailAddress_StripsEmailsFromJsonContextAsync()
     {
         ReleasePolicy policy = PolicyTestFixtures.CreateStandardPolicy();
-        ReleaseContextDocument releaseContext = new(
-            SchemaVersion: 1,
-            RepositorySlug: "islamu-ngo/sample-tool",
-            RepositoryDisplayName: "Sample Tool",
-            Version: "0.1.0",
-            TagName: "v0.1.0",
-            ReleaseLine: "0.1.x",
-            Channel: "stable",
-            ReleaseDate: "2026-12-14",
-            BaselineStatus: BaselineStatus.InitialRelease,
-            PreviousPublishedTag: null,
-            BaseCommitOid: SampleOid,
-            HasBreakingChanges: false,
-            HasFeatures: true,
-            PublicCommitCount: 1,
-            BreakingCommitCount: 0,
-            OmittedCommitCount: 0,
-            RangeDisplayIds: ["9d1588801234"]);
-
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("0.1.0").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: null,
-            BaseCommitOid: new GitOid(SampleOid),
-            MaintainerSummary: "Clean summary without emails.",
-            PublicImpacts: [],
-            Fragments: []);
+        var manifest = Initial("Clean summary without emails.");
 
         CommitEvaluation[] commits =
         [
@@ -154,7 +216,7 @@ public sealed class GitCliffRendererTests
         ];
 
         OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
-            releaseContext,
+            Evaluate(("islamu-ngo/sample-tool", "Sample Tool"), manifest, commits),
             contractDiff: null,
             images: [],
             packages: []);
@@ -174,34 +236,7 @@ public sealed class GitCliffRendererTests
         OperationResult<string> tomlResult = synthesizer.SynthesizeDefaultConfig();
         await Assert.That(tomlResult.IsSuccess).IsTrue();
 
-        ReleaseContextDocument releaseContext = new(
-            SchemaVersion: 1,
-            RepositorySlug: "islamu-ngo/sample-hybrid",
-            RepositoryDisplayName: "Sample Hybrid Tool",
-            Version: "0.1.0",
-            TagName: "v0.1.0",
-            ReleaseLine: "0.1.x",
-            Channel: "stable",
-            ReleaseDate: "2026-12-14",
-            BaselineStatus: BaselineStatus.InitialRelease,
-            PreviousPublishedTag: null,
-            BaseCommitOid: SampleOid,
-            HasBreakingChanges: false,
-            HasFeatures: true,
-            PublicCommitCount: 1,
-            BreakingCommitCount: 0,
-            OmittedCommitCount: 1,
-            RangeDisplayIds: ["9d1588801234"]);
-
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("0.1.0").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: null,
-            BaseCommitOid: new GitOid(SampleOid),
-            MaintainerSummary: "First offline-verifiable release.",
-            PublicImpacts: [],
-            Fragments: []);
+        var manifest = Initial("First offline-verifiable release.");
 
         CommitEvaluation[] commits =
         [
@@ -231,7 +266,7 @@ public sealed class GitCliffRendererTests
         ];
 
         OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
-            releaseContext,
+            Evaluate(("islamu-ngo/sample-hybrid", "Sample Hybrid Tool"), manifest, commits),
             contractDiff: new PublicationDiff(ComparisonOrigin.InitialRelease, null, new GitOid(SampleOid),
                 [new(ContractDiffFamily.OpenApi, CoverageState.NoBaseline, 0),
                     new(ContractDiffFamily.JsonSchemas, CoverageState.Disabled, 0)], []),
@@ -262,34 +297,8 @@ public sealed class GitCliffRendererTests
         OperationResult<string> tomlResult = synthesizer.SynthesizeDefaultConfig();
         await Assert.That(tomlResult.IsSuccess).IsTrue();
 
-        ReleaseContextDocument releaseContext = new(
-            SchemaVersion: 1,
-            RepositorySlug: "islamu-ngo/sample-platform",
-            RepositoryDisplayName: "Sample Community Platform",
-            Version: "1.2.0",
-            TagName: "v1.2.0",
-            ReleaseLine: "1.2.x",
-            Channel: "stable",
-            ReleaseDate: "2026-12-14",
-            BaselineStatus: BaselineStatus.TagAnchored,
-            PreviousPublishedTag: "v1.1.0",
-            BaseCommitOid: SampleOid,
-            HasBreakingChanges: false,
-            HasFeatures: true,
-            PublicCommitCount: 1,
-            BreakingCommitCount: 0,
-            OmittedCommitCount: 0,
-            RangeDisplayIds: ["9d1588801234"]);
-
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("1.2.0").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value,
-            BaseCommitOid: new GitOid(SampleOid),
-            MaintainerSummary: "Additive platform capabilities and verified container images.",
-            PublicImpacts: [],
-            Fragments: []);
+        var manifest = ReleaseManifestInput.Create(SemVerVersion.Parse("1.2.0").Value, new DateOnly(2026, 12, 14),
+            SemVerVersion.ParseTag("v1.1.0").Value, null, "Additive platform capabilities and verified container images.", [], []).Value!;
 
         CommitEvaluation[] commits =
         [
@@ -317,7 +326,7 @@ public sealed class GitCliffRendererTests
         ];
 
         OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
-            releaseContext,
+            Evaluate(("islamu-ngo/sample-platform", "Sample Community Platform"), manifest, commits),
             contractDiff,
             images,
             packages: []);
@@ -343,34 +352,7 @@ public sealed class GitCliffRendererTests
         OperationResult<string> tomlResult = synthesizer.SynthesizeDefaultConfig();
         await Assert.That(tomlResult.IsSuccess).IsTrue();
 
-        ReleaseContextDocument releaseContext = new(
-            SchemaVersion: 1,
-            RepositorySlug: "islamu-ngo/sample-cli",
-            RepositoryDisplayName: "Sample CLI",
-            Version: "0.1.0",
-            TagName: "v0.1.0",
-            ReleaseLine: "0.1.x",
-            Channel: "stable",
-            ReleaseDate: "2026-12-14",
-            BaselineStatus: BaselineStatus.InitialRelease,
-            PreviousPublishedTag: null,
-            BaseCommitOid: SampleOid,
-            HasBreakingChanges: false,
-            HasFeatures: true,
-            PublicCommitCount: 1,
-            BreakingCommitCount: 0,
-            OmittedCommitCount: 0,
-            RangeDisplayIds: ["9d1588801234"]);
-
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("0.1.0").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: null,
-            BaseCommitOid: new GitOid(SampleOid),
-            MaintainerSummary: "Package-only CLI distribution.",
-            PublicImpacts: [],
-            Fragments: []);
+        var manifest = Initial("Package-only CLI distribution.");
 
         CommitEvaluation[] commits =
         [
@@ -390,7 +372,7 @@ public sealed class GitCliffRendererTests
         ];
 
         OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
-            releaseContext,
+            Evaluate(("islamu-ngo/sample-cli", "Sample CLI"), manifest, commits),
             contractDiff: null,
             images: [],
             packages);

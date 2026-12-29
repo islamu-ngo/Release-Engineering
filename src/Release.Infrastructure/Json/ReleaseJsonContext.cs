@@ -4,7 +4,7 @@ namespace Release.Infrastructure.Json;
 
 [JsonSourceGenerationOptions(
     Converters = [typeof(ContractFamilyConverter), typeof(ContractSeverityConverter), typeof(BaselineConverter),
-        typeof(ContractDiffDocumentConverter), typeof(CoverageConverter)],
+        typeof(ContractDiffDocumentConverter), typeof(CoverageConverter), typeof(ReleaseContextConverter)],
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

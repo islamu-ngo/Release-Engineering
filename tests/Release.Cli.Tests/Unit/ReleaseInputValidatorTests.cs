@@ -11,6 +11,35 @@ public sealed class ReleaseInputValidatorTests
     private const string SampleBaseOid = "5250ba301234567890abcdef1234567890abcdef";
 
     [Test]
+    public async Task Validate_TagOnlyPreservesExactAuthoredIdentityWithoutInventingACommit()
+    {
+        ReleaseInputValidator validator = new(PolicyTestFixtures.CreateStandardPolicy());
+        var result = validator.Validate("""
+            schemaVersion: 1
+            version: 1.2.0-rc.2+linux
+            releaseDate: 2028-02-29
+            previousPublishedTag: v1.2.0-rc.1+mac
+            """, "Candidate", []);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value!.Version).IsEqualTo(SemVerVersion.Parse("1.2.0-rc.2+linux").Value);
+        await Assert.That(result.Value.ReleaseDate).IsEqualTo(new DateOnly(2028, 2, 29));
+        await Assert.That(result.Value.PreviousPublishedTag).IsEqualTo(SemVerVersion.ParseTag("v1.2.0-rc.1+mac").Value);
+        await Assert.That(result.Value.DeclaredBase).IsNull();
+        await Assert.That(ReleaseBaseline.Resolve(result.Value, null).DiagnosticCode)
+            .IsEqualTo(DiagnosticCodes.ReleaseBaselineMissing);
+    }
+
+    [Test]
+    public async Task Validate_InitialReleaseRequiresAnExplicitCommit()
+    {
+        ReleaseInputValidator validator = new(PolicyTestFixtures.CreateStandardPolicy());
+        var result = validator.Validate("schemaVersion: 1\nversion: 0.1.0\nreleaseDate: 2026-12-14\n", "Initial", []);
+
+        await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseBaselineMissing);
+    }
+
+    [Test]
     public async Task Validate_WhenInitialReleaseHasNullPreviousTagAndBaseOid_SucceedsCleanlyAsync()
     {
         const string initialReleaseYaml = """
@@ -29,9 +58,10 @@ public sealed class ReleaseInputValidatorTests
             []);
 
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That(result.Value!.BaselineStatus).IsEqualTo(BaselineStatus.InitialRelease);
-        await Assert.That(result.Value.PreviousPublishedTag).IsNull();
-        await Assert.That(result.Value.BaseCommitOid!.Value.Value).IsEqualTo(SampleBaseOid);
+        var baseline = ReleaseBaseline.Resolve(result.Value!, null).Value!;
+        await Assert.That(baseline.Status).IsEqualTo(BaselineStatus.InitialRelease);
+        await Assert.That(baseline.Manifest.PreviousPublishedTag).IsNull();
+        await Assert.That(baseline.BaseCommitOid.Value).IsEqualTo(SampleBaseOid);
     }
 
     [Test]

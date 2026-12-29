@@ -9,6 +9,37 @@ namespace Release.Cli.Tests.Unit;
 public sealed class ReleaseContextEvaluatorTests
 {
     [Test]
+    [Arguments("Version", typeof(SemVerVersion))]
+    [Arguments("ReleaseDate", typeof(DateOnly))]
+    [Arguments("PreviousPublishedTag", typeof(SemVerVersion?))]
+    [Arguments("BaseCommitOid", typeof(GitOid))]
+    [Arguments("RangeCommits", typeof(IReadOnlyList<GitOid>))]
+    public async Task Decisions_KeepResolvedIdentityTypedUntilSerialization(string field, Type expected)
+    {
+        await Assert.That(typeof(ReleaseContextDocument).GetProperty(field)?.PropertyType).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Evaluate_RequiresMoreThanUnresolvedAuthorInputs()
+    {
+        var authoredOnly = typeof(ReleaseContextEvaluator).GetMethod(nameof(ReleaseContextEvaluator.Evaluate),
+            [typeof(ReleaseManifestInput), typeof(IReadOnlyList<CommitEvaluation>), typeof(IReadOnlyList<ContractDiffEntry>)]);
+        await Assert.That(authoredOnly).IsNull();
+    }
+
+    [Test]
+    public async Task Evaluate_BuildMetadataAloneDoesNotAdvanceThePreviousTag()
+    {
+        var evaluator = new ReleaseContextEvaluator(
+            PolicyTestFixtures.CreateSampleReleaseConfig("islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"));
+        var baseline = Resolved("1.1.0+second", "v1.1.0+first");
+
+        var result = evaluator.Evaluate(baseline, [], []);
+
+        await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseVersionNotMonotonic);
+    }
+
+    [Test]
     public async Task Decisions_RetainTypedSeverityAndBaselineUntilSerialization()
     {
         await Assert.That(typeof(ContractDiffEntry).GetProperty(nameof(ContractDiffEntry.Severity))!.PropertyType)
@@ -23,18 +54,33 @@ public sealed class ReleaseContextEvaluatorTests
         var evaluator = new ReleaseContextEvaluator(
             PolicyTestFixtures.CreateSampleReleaseConfig("islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"),
             PolicyTestFixtures.CreateStandardPolicy(requiredBreakingImpacts: ["migration"]));
-        var manifest = new ReleaseManifestInput(1, SemVerVersion.Parse("1.1.1").Value, new DateOnly(2026, 12, 15),
-            PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value, BaseCommitOid: new GitOid(SampleOid),
-            MaintainerSummary: "Settings", PublicImpacts: [], Fragments: []);
+        var baseline = Resolved("1.1.1", "v1.1.0");
         var widening = new ContractDiffEntry(ContractDiffFamily.JsonSchemas, ContractDiffSeverity.Info, "schema-enum-widened", "mode", "All strings accepted");
         var narrowing = new ContractDiffEntry(ContractDiffFamily.JsonSchemas, ContractDiffSeverity.Breaking, "schema-enum-narrowed", "mode", "Production only");
-        await Assert.That(evaluator.Evaluate(manifest, [], [widening]).IsSuccess).IsTrue();
-        await Assert.That(evaluator.Evaluate(manifest, [], [narrowing]).DiagnosticCode).IsEqualTo("release_semver_bump_mismatch");
-        var major = manifest with { Version = SemVerVersion.Parse("2.0.0").Value };
+        await Assert.That(evaluator.Evaluate(baseline, [], [widening]).IsSuccess).IsTrue();
+        await Assert.That(evaluator.Evaluate(baseline, [], [narrowing]).DiagnosticCode).IsEqualTo("release_semver_bump_mismatch");
+        var major = Resolved("2.0.0", "v1.1.0");
         await Assert.That(evaluator.Evaluate(major, [], [narrowing]).DiagnosticCode).IsEqualTo("release_required_impact_missing");
     }
 
     private const string SampleOid = "9d1588801234567890abcdef1234567890abcdef";
+
+    private static ReleaseBaseline Resolved(string version, string? previous = null)
+    {
+        var manifest = ReleaseManifestInput.Create(SemVerVersion.Parse(version).Value, new DateOnly(2026, 12, 14),
+            previous is null ? null : SemVerVersion.ParseTag(previous).Value, new GitOid(SampleOid), "Release", [], []).Value!;
+        return ReleaseBaseline.Resolve(manifest, previous is null ? null : new GitOid(SampleOid)).Value!;
+    }
+
+    [Test]
+    public async Task Resolve_DeclaredCommitCannotStandInForATagLookup()
+    {
+        var manifest = ReleaseManifestInput.Create(SemVerVersion.Parse("1.1.1").Value, new DateOnly(2026, 12, 14),
+            SemVerVersion.ParseTag("v1.1.0").Value, new GitOid(SampleOid), "Release", [], []).Value!;
+
+        await Assert.That(ReleaseBaseline.Resolve(manifest, null).DiagnosticCode)
+            .IsEqualTo(DiagnosticCodes.ReleaseBaselineMissing);
+    }
 
     [Test]
     [Arguments(false, " operator ")]
@@ -59,9 +105,9 @@ public sealed class ReleaseContextEvaluatorTests
             : validator.Validate(input + "impacts:\n  - category: ' operator '\n    disposition: required\n    detail: Read\n    reference: guide\n", "Release", []);
         await Assert.That(missing.IsSuccess).IsTrue();
         await Assert.That(complete.IsSuccess).IsTrue();
-        await Assert.That(evaluator.Evaluate(missing.Value!, commits, []).DiagnosticCode)
+        await Assert.That(evaluator.Evaluate(ReleaseBaseline.Resolve(missing.Value!, null).Value!, commits, []).DiagnosticCode)
             .IsEqualTo(DiagnosticCodes.ReleaseRequiredImpactMissing);
-        await Assert.That(evaluator.Evaluate(complete.Value!, commits, []).IsSuccess).IsTrue();
+        await Assert.That(evaluator.Evaluate(ReleaseBaseline.Resolve(complete.Value!, null).Value!, commits, []).IsSuccess).IsTrue();
     }
 
     [Test]
@@ -72,15 +118,7 @@ public sealed class ReleaseContextEvaluatorTests
             "Sample Tool",
             "islamu.sample-tool.release-checksums");
 
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("0.1.0").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: null,
-            BaseCommitOid: new GitOid(SampleOid),
-            MaintainerSummary: "Initial release.",
-            PublicImpacts: [],
-            Fragments: []);
+        var baseline = Resolved("0.1.0");
 
         CommitEvaluation[] commits =
         [
@@ -88,7 +126,7 @@ public sealed class ReleaseContextEvaluatorTests
         ];
 
         ReleaseContextEvaluator evaluator = new(config);
-        OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(manifest, commits, []);
+        OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(baseline, commits, []);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.BaselineStatus).IsEqualTo(BaselineStatus.InitialRelease);
@@ -103,15 +141,7 @@ public sealed class ReleaseContextEvaluatorTests
             "Sample Tool",
             "islamu.sample-tool.release-checksums");
 
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("1.2.0").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value,
-            BaseCommitOid: null,
-            MaintainerSummary: "Attempted minor bump with breaking change.",
-            PublicImpacts: [],
-            Fragments: []);
+        var baseline = Resolved("1.2.0", "v1.1.0");
 
         CommitEvaluation[] commits =
         [
@@ -119,7 +149,7 @@ public sealed class ReleaseContextEvaluatorTests
         ];
 
         ReleaseContextEvaluator evaluator = new(config);
-        OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(manifest, commits, []);
+        OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(baseline, commits, []);
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseSemVerBumpMismatch);
@@ -133,15 +163,7 @@ public sealed class ReleaseContextEvaluatorTests
             "Sample Tool",
             "islamu.sample-tool.release-checksums");
 
-        ReleaseManifestInput manifest = new(
-            SchemaVersion: 1,
-            Version: SemVerVersion.Parse("1.1.1").Value,
-            ReleaseDate: new DateOnly(2026, 12, 14),
-            PreviousPublishedTag: SemVerVersion.Parse("1.1.0").Value,
-            BaseCommitOid: null,
-            MaintainerSummary: "Feature under patch bump.",
-            PublicImpacts: [],
-            Fragments: []);
+        var baseline = Resolved("1.1.1", "v1.1.0");
 
         CommitEvaluation[] commits =
         [
@@ -149,7 +171,7 @@ public sealed class ReleaseContextEvaluatorTests
         ];
 
         ReleaseContextEvaluator evaluator = new(config);
-        OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(manifest, commits, []);
+        OperationResult<ReleaseContextDocument> result = evaluator.Evaluate(baseline, commits, []);
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseSemVerBumpMismatch);

@@ -96,10 +96,11 @@ public sealed class PublicProjectionTests
         [
             new(1, ChangeId.Parse("CHG-2026-0001").Value, "fix", "cli", "Changes", "Restore settings", "Restart workers", false, []),
         ];
-        ReleaseManifestInput manifest = new(1, SemVerVersion.Parse("0.1.0").Value, new DateOnly(2026, 12, 15),
-            null, new GitOid("1111111111111111111111111111111111111111"), "Release", [], fragments);
+        var manifest = ReleaseManifestInput.Create(SemVerVersion.Parse("0.1.0").Value, new DateOnly(2026, 12, 15),
+            null, new GitOid("1111111111111111111111111111111111111111"), "Release", [], fragments).Value!;
         var context = new ReleaseContextEvaluator(PolicyTestFixtures.CreateSampleReleaseConfig(
-            "islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy).Evaluate(manifest, commits, []);
+            "islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy).Evaluate(
+                ReleaseBaseline.Resolve(manifest, null).Value!, commits, []);
         var publication = PublicationProjector.Bind(policy, manifest, commits);
         await Assert.That(publication.IsSuccess).IsTrue();
 

@@ -366,7 +366,11 @@ Each `changes/CHG-YYYY-NNNN.yaml` belongs to one matching visible commit through
 
 On `change_allocation_busy`, wait for the other local writer to finish before retrying. On `change_allocation_failed`, inspect the input directory, permissions, available storage and any existing reservation with the repository owner. A leftover file alone does not establish that a writer is active. The command never removes an unowned reservation.
 
-`--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, set `previousPublishedTag` to the previous release tag, for example `v0.1.0`. The CLI uses that local tag's target commit. If you also supply `baseCommitOid`, it must match the target.
+`--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For example, `1.2.0+linux` and `1.2.0+mac` are different identities, but neither advances the other in SemVer precedence. A mismatch returns `release_version_mismatch`; changing only build metadata since the previous tag returns `release_version_not_monotonic`.
+
+For the first release, set `previousPublishedTag: null` and supply the full `baseCommitOid`. For later releases, supply the exact previous tag, including any build metadata. For example, `v1.1.0+published` selects that local tag, not `v1.1.0`. A supplied `baseCommitOid` must match the tag's target commit, not the annotated tag object's ID. It cannot replace a missing tag. A conflict returns `git_tag_target_mismatch`.
+
+`prepare` uses the same resolved base and head for history and comparison. In `release-context.v1.json`, `version` has no `v` prefix, `tagName` includes it, `releaseDate` uses `YYYY-MM-DD`, and `baseCommitOid` is always present. An initial release omits `previousPublishedTag`. In `release-rendering-context.v1.json`, `[0].version` is the tag, `[0].extra.version` is the unprefixed version and `[0].extra.previousPublishedTag` is the previous tag or `initial release`.
 
 The range excludes the base commit and includes the commit at `HEAD`. A missing tag, conflicting base, or mismatched version stops preparation before it writes artifacts. Verify the predecessor's signature and selection independently. Resolving a tag does not establish that it is the right baseline. A range starting at an RC does not include earlier changes since the prior stable release.
 

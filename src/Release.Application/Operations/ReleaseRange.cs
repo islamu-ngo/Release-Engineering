@@ -1,7 +1,18 @@
 namespace Release.Application.Operations;
 
-public sealed record ReleaseRange(ReleaseManifestInput Manifest, GitOid Head, IReadOnlyList<GitCommitRecord> Commits)
+public sealed class ReleaseRange
 {
+    private ReleaseRange(ReleaseBaseline baseline, GitOid head, IReadOnlyList<GitCommitRecord> commits)
+    {
+        Baseline = baseline;
+        Head = head;
+        Commits = Array.AsReadOnly(commits.ToArray());
+    }
+
+    public ReleaseBaseline Baseline { get; }
+    public GitOid Head { get; }
+    public IReadOnlyList<GitCommitRecord> Commits { get; }
+
     public static async Task<OperationResult<ReleaseRange>> ResolveAsync(
         IReleaseHistory git,
         string repositoryRoot,
@@ -14,6 +25,7 @@ public sealed record ReleaseRange(ReleaseManifestInput Manifest, GitOid Head, IR
             return OperationResult.FailFrom<ReleaseRange>(head);
         }
 
+        GitOid? tagTarget = null;
         if (manifest.PreviousPublishedTag is { } previous)
         {
             OperationResult<GitOid> target = await git.ResolveTagTargetCommitOidAsync(
@@ -23,21 +35,21 @@ public sealed record ReleaseRange(ReleaseManifestInput Manifest, GitOid Head, IR
                 return OperationResult.FailFrom<ReleaseRange>(target);
             }
 
-            if (manifest.BaseCommitOid is { } declared && declared != target.Value)
-            {
-                return OperationResult.Fail<ReleaseRange>(
-                    DiagnosticCodes.TagTargetMismatch,
-                    $"baseCommitOid '{declared}' does not match '{previous.TagName}' target '{target.Value}'.");
-            }
+            tagTarget = target.Value;
+        }
 
-            manifest = manifest with { BaseCommitOid = target.Value };
+        var resolved = ReleaseBaseline.Resolve(manifest, tagTarget);
+        if (!resolved.IsSuccess)
+        {
+            return OperationResult.FailFrom<ReleaseRange>(resolved);
         }
 
         // Use the same immutable endpoints for history, contract diffs and the published context.
+        ReleaseBaseline baseline = resolved.Value!;
         OperationResult<IReadOnlyList<GitCommitRecord>> commits = await git.ReadCommitRangeAsync(
-            repositoryRoot, $"{manifest.BaseCommitOid!.Value}..{head.Value}", cancellationToken);
+            repositoryRoot, $"{baseline.BaseCommitOid}..{head.Value}", cancellationToken);
         return commits.IsSuccess
-            ? OperationResult.Ok<ReleaseRange>(new ReleaseRange(manifest, head.Value, commits.Value!))
+            ? OperationResult.Ok(new ReleaseRange(baseline, head.Value, commits.Value!))
             : OperationResult.FailFrom<ReleaseRange>(commits);
     }
 }
