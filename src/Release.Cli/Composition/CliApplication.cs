@@ -52,7 +52,7 @@ internal sealed class CliApplication
 
         _rootCommand.Subcommands.Add(new PreflightCommitCommand(contextLoader, files, output).Build());
         _rootCommand.Subcommands.Add(new PreflightRangeCommand(contextLoader, gitValidator, output).Build());
-        _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, changeStore, inputs, output).Build());
+        _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, new CreateChange(inputs, changeStore), output).Build());
         _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, output).Build());
         _rootCommand.Subcommands.Add(new VerifyToolsCommand(contextLoader, toolchainStore, output).Build());
         _rootCommand.Subcommands.Add(new VerifyReleaseTagCommand(contextLoader, tagVerifier, output).Build());

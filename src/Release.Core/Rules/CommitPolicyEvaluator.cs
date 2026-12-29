@@ -10,19 +10,13 @@ public sealed class CommitPolicyEvaluator
 {
     private readonly ReleasePolicy _policy;
     private readonly OperationResult<TrailerVocabulary> _vocabulary;
-    private readonly HashSet<string> _releaseVisibleTypes;
-    private readonly HashSet<string> _internalTypes;
-    private readonly HashSet<string> _publicScopes;
-    private readonly HashSet<string> _engineeringScopes;
+    private readonly ChangeEligibility _eligibility;
 
     public CommitPolicyEvaluator(ReleasePolicy policy, ScopeRegistry scopeRegistry)
     {
         _policy = policy;
         _vocabulary = TrailerVocabulary.Create(policy);
-        _releaseVisibleTypes = new HashSet<string>(policy.ReleaseVisibleTypes, StringComparer.Ordinal);
-        _internalTypes = new HashSet<string>(policy.InternalTypes, StringComparer.Ordinal);
-        _publicScopes = new HashSet<string>(scopeRegistry.PublicScopes, StringComparer.Ordinal);
-        _engineeringScopes = new HashSet<string>(scopeRegistry.EngineeringScopes, StringComparer.Ordinal);
+        _eligibility = new ChangeEligibility(policy, scopeRegistry);
     }
 
     public OperationResult<CommitEvaluation> EvaluateMessage(string rawMessage, GitOid? oid = null)
@@ -80,10 +74,11 @@ public sealed class CommitPolicyEvaluator
         bool hasBang = headerMatch.Groups["bang"].Success;
         string subject = headerMatch.Groups["subject"].Value.Trim();
 
-        OperationResult typeScopeCheck = ValidateTypeAndScope(type, scope);
-        if (!typeScopeCheck.IsSuccess)
+        bool isBreaking = hasBang || trailers.HasBreakingFooter;
+        var eligibility = _eligibility.Evaluate(type, scope, isBreaking, trailers.ExplicitSkip);
+        if (!eligibility.IsSuccess)
         {
-            return OperationResult.FailFrom<CommitEvaluation>(typeScopeCheck);
+            return OperationResult.FailFrom<CommitEvaluation>(eligibility);
         }
 
         OperationResult breakingCheck = ValidateBreakingSignals(hasBang, trailers);
@@ -92,8 +87,7 @@ public sealed class CommitPolicyEvaluator
             return OperationResult.FailFrom<CommitEvaluation>(breakingCheck);
         }
 
-        bool isBreaking = hasBang || trailers.HasBreakingFooter;
-        CommitVisibility visibility = DetermineVisibility(type, scope, isBreaking, trailers.ExplicitSkip);
+        var (visibility, group) = eligibility.Value;
         if (visibility is CommitVisibility.Public or CommitVisibility.Breaking
             && lines.Any(line => !line.StartsWith("Co-authored-by:", StringComparison.OrdinalIgnoreCase)
                 && ContentSafetyScanner.ContainsEmail(line)))
@@ -102,8 +96,6 @@ public sealed class CommitPolicyEvaluator
                 DiagnosticCodes.ReleasePiiEmailDetected,
                 "Email addresses are prohibited in release-visible commit prose.");
         }
-
-        string? group = DetermineGroup(type, scope, isBreaking, visibility);
 
         return OperationResult.Ok<CommitEvaluation>(new CommitEvaluation(
             oid,
@@ -141,21 +133,6 @@ public sealed class CommitPolicyEvaluator
         return OperationResult.Ok<IReadOnlyList<CommitEvaluation>>(results);
     }
 
-    private OperationResult ValidateTypeAndScope(string type, string scope)
-    {
-        if (!_releaseVisibleTypes.Contains(type) && !_internalTypes.Contains(type))
-        {
-            return OperationResult.Fail(DiagnosticCodes.CommitTypeUnknown, $"Commit type '{type}' is not allowed by release-policy.yaml.");
-        }
-
-        if (!_publicScopes.Contains(scope) && !_engineeringScopes.Contains(scope))
-        {
-            return OperationResult.Fail(DiagnosticCodes.CommitScopeUnknown, $"Commit scope '{scope}' is not registered in scope-registry.yaml.");
-        }
-
-        return OperationResult.Ok();
-    }
-
     private OperationResult ValidateBreakingSignals(bool hasBang, ParsedCommitTrailers trailers)
     {
         bool requireBang = _policy.RequiredBreakingSignals.Bang;
@@ -181,36 +158,6 @@ public sealed class CommitPolicyEvaluator
         }
 
         return OperationResult.Ok();
-    }
-
-    private CommitVisibility DetermineVisibility(string type, string scope, bool isBreaking, bool explicitSkip)
-    {
-        if (isBreaking)
-        {
-            return CommitVisibility.Breaking;
-        }
-
-        if (explicitSkip || _internalTypes.Contains(type) || _engineeringScopes.Contains(scope))
-        {
-            return CommitVisibility.Omitted;
-        }
-
-        return CommitVisibility.Public;
-    }
-
-    private string? DetermineGroup(string type, string scope, bool isBreaking, CommitVisibility visibility)
-    {
-        if (visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped)
-        {
-            return null;
-        }
-
-        if (isBreaking && (_internalTypes.Contains(type) || _engineeringScopes.Contains(scope)))
-        {
-            return "Breaking Changes";
-        }
-
-        return CommitVocabulary.PublicGroup(type);
     }
 
     private static string NormalizeCommitText(string raw)

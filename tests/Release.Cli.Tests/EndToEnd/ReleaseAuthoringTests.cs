@@ -9,6 +9,88 @@ namespace Release.Cli.Tests.EndToEnd;
 public sealed class ReleaseAuthoringTests
 {
     [Test]
+    [Arguments("cli", "Settings\n\nChange-Id: invalid", "Changes", "Read the guide", "change_fragment_invalid")]
+    [Arguments("cli", "Settings", "Changes\u007Fheading", "Read the guide", "change_fragment_invalid")]
+    [Arguments("build", "Settings", "Changes", "Read the guide", "change_fragment_invalid")]
+    [Arguments("cli", "Settings", "Changes", "Contact private@example.invalid", "release_pii_email_detected")]
+    public async Task CreateChange_RejectsInvalidDraftBeforeAllocating(
+        string scope, string title, string group, string summary, string diagnostic)
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        var result = await InvokeAsync(repo, ["create-change", "--version", "0.1.0", "--type", "fix",
+            "--scope", scope, "--title", title, "--summary", summary, "--group", group]);
+        await Assert.That(result.Error).Contains($"[{diagnostic}]");
+        await Assert.That(result.Error).DoesNotContain("private@example.invalid");
+        await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(result.Output).IsEqualTo(string.Empty);
+        await Assert.That(Directory.Exists(Path.Combine(repo, "eng/release/inputs"))).IsFalse();
+    }
+
+    [Test]
+    public async Task CreateChange_PublishesReadableEscapedDraft()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        const string title = "Settings: \"quoted\"";
+        const string group = "Updates #1";
+        const string summary = "Read C:\\guide\nThen select \"apply\".";
+        var created = await InvokeAsync(repo, ["create-change", "--version", "0.1.0", "--type", "fix",
+            "--scope", "cli", "--title", title, "--summary", summary, "--group", group]);
+        await Assert.That(created.Exit).IsEqualTo(0);
+        const string name = "CHG-2026-0001.yaml";
+        var draft = ChangeIdPolicy.ParseFragment(await File.ReadAllTextAsync(
+            Path.Combine(repo, "eng/release/inputs/0.1.0/changes", name)), name);
+        await Assert.That(draft.IsSuccess).IsTrue();
+        await Assert.That(draft.Value!.Title).IsEqualTo(title);
+        await Assert.That(draft.Value.Group).IsEqualTo(group);
+        await Assert.That(draft.Value.Summary).IsEqualTo(summary);
+        await Assert.That(draft.Value.Impacts).IsEmpty();
+    }
+
+    [Test]
+    public async Task ExhaustedYear_RefusesWithoutClobberAndNextYearStartsAtOne()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string tree = Path.Combine(repo, "eng/release/inputs");
+        string changes = Directory.CreateDirectory(Path.Combine(tree, "0.1.0/changes")).FullName;
+        string last = Path.Combine(changes, "CHG-2026-9999.yaml");
+        await File.WriteAllTextAsync(last, "previous author's bytes");
+        var exhausted = await CreateAsync(repo, "0.2.0");
+        await Assert.That(exhausted.Error).Contains("[commit_change_id_invalid]");
+        await Assert.That(exhausted.Exit).IsEqualTo(2);
+        await Assert.That(exhausted.Output).IsEqualTo(string.Empty);
+        await Assert.That(Directory.Exists(Path.Combine(tree, "0.2.0"))).IsFalse();
+        using var held = (ChangeReservation.Acquired)ChangeReservation.TryAcquire(tree, year: 2026);
+        var next = await CreateAsync(repo, "0.2.0", new AllocationClock(year: 2027));
+        await Assert.That(next.Exit).IsEqualTo(0);
+        await Assert.That(next.Output).Contains("created_change: CHG-2027-0001");
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(tree, "0.2.0/changes/CHG-2027-0001.yaml")))
+            .Contains("id: CHG-2027-0001");
+        await Assert.That(await File.ReadAllTextAsync(last)).IsEqualTo("previous author's bytes");
+    }
+
+    [Test]
+    public async Task OccupiedPublicationPath_PreservesOwnerAndReleasesReservationForRetry()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string changes = Path.Combine(repo, "eng/release/inputs/0.1.0/changes");
+        string occupied = Directory.CreateDirectory(Path.Combine(changes, "CHG-2026-0001.yaml")).FullName;
+        string marker = Path.Combine(occupied, "owner.txt");
+        await File.WriteAllTextAsync(marker, "keep this");
+        var refused = await CreateAsync(repo, "0.1.0");
+        await Assert.That(refused.Error).Contains("[output_exists_no_clobber]");
+        await Assert.That(refused.Exit).IsEqualTo(2);
+        await Assert.That(refused.Output).IsEqualTo(string.Empty);
+        await Assert.That(await File.ReadAllTextAsync(marker)).IsEqualTo("keep this");
+        var retry = await CreateAsync(repo, "0.2.0");
+        await Assert.That(retry.Exit).IsEqualTo(0);
+        await Assert.That(retry.Output).Contains("created_change: CHG-2026-0001");
+    }
+
+    [Test]
     public async Task HeldReservation_RejectsOnlySameYearAndReleasesAfterDisposal()
     {
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
@@ -18,6 +100,7 @@ public sealed class ReleaseAuthoringTests
         {
             using var other = (ChangeReservation.Acquired)ChangeReservation.TryAcquire(tree, year: 2027);
             var rejected = await CreateAsync(repo, "0.1.0");
+            await Assert.That(rejected.Exit).IsEqualTo(2);
             await Assert.That(rejected.Error).Contains("[change_allocation_busy]");
             await Assert.That(rejected.Output).IsEqualTo(string.Empty);
             await Assert.That(Directory.Exists(Path.Combine(tree, "0.1.0"))).IsFalse();
@@ -35,12 +118,18 @@ public sealed class ReleaseAuthoringTests
         string repo = await InitializeAsync(fixture);
         string tree = Path.Combine(repo, "eng/release/inputs");
         using CancellationTokenSource cancellation = new();
-        ChangeFragmentStore store = new(new AllocationClock());
-        var write = store.CreateAsync(tree, Path.Combine(tree, "0.1.0"), id =>
+        var draft = ChangeDraft.Create(PolicyTestFixtures.CreateStandardPolicy(), PolicyTestFixtures.CreateCliScopeRegistry(),
+            "fix", "cli", "Sample", "Guidance", group: null);
+        ChangeFragmentStore store = new(new AllocationClock(), async (destination, bytes, overwrite, token) =>
         {
-            cancellation.Cancel();
-            return new ChangeFragment(1, id, "fix", "cli", "Changes", "Sample", "Guidance", Backport: false, Impacts: []);
-        }, cancellationToken: cancellation.Token);
+            await Assert.That(Path.GetFileName(destination)).IsEqualTo("CHG-2026-0001.yaml");
+            var competitor = await CreateAsync(repo, "0.2.0");
+            await Assert.That(competitor.Error).Contains("[change_allocation_busy]");
+            await Assert.That(competitor.Output).IsEqualTo(string.Empty);
+            await cancellation.CancelAsync();
+            return await PathSafety.WriteFileAtomicallyAsync(destination, bytes, overwrite, token);
+        });
+        var write = store.CreateAsync(tree, Path.Combine(tree, "0.1.0"), draft.Value!, cancellation.Token);
         await Assert.That(async () => await write).Throws<OperationCanceledException>();
         await Assert.That(Directory.GetFiles(tree, "*", SearchOption.AllDirectories)).IsEmpty();
         var retry = await CreateAsync(repo, "0.1.0");
@@ -207,6 +296,12 @@ public sealed class ReleaseAuthoringTests
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
         string repo = await InitializeAsync(fixture);
         string[] options = ["create-change", "--type", "fix", "--scope", "cli", "--title", "Fix", "--summary", "Notes"];
+        var missingScope = await InvokeAsync(repo, ["create-change", "--version", "0.1.0", "--type", "fix",
+            "--title", "Fix", "--summary", "Notes"]);
+        await Assert.That(missingScope.Exit).IsEqualTo(64);
+        await Assert.That(missingScope.Error).Contains("--scope");
+        await Assert.That(missingScope.Output).IsEqualTo(string.Empty);
+        await Assert.That(Directory.Exists(Path.Combine(repo, "eng/release/inputs"))).IsFalse();
         await Assert.That((await InvokeAsync(repo, options)).Exit).IsEqualTo(64);
         await Assert.That((await InvokeAsync(repo, [.. options, "--version", "0.1.0", "--target", "HEAD"])).Exit).IsEqualTo(64);
         await Assert.That((await InvokeAsync(repo, ["preflight-commit", "unused", "--target", "HEAD"])).Exit).IsEqualTo(64);
@@ -250,7 +345,7 @@ public sealed class ReleaseAuthoringTests
         return (exit, output.OutText, output.ErrorText);
     }
 
-    private sealed class AllocationClock(Barrier? barrier = null) : TimeProvider
+    private sealed class AllocationClock(Barrier? barrier = null, int year = 2026) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow()
         {
@@ -259,7 +354,7 @@ public sealed class ReleaseAuthoringTests
                 throw new TimeoutException("Both writers must reach allocation.");
             }
 
-            return new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
+            return new DateTimeOffset(year, 12, 15, 0, 0, 0, TimeSpan.Zero);
         }
     }
 }
