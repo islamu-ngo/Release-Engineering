@@ -41,7 +41,7 @@ public sealed class GitCliffRendererTests
         var config = new GitCliffConfigSynthesizer(policy, scopes).SynthesizeDefaultConfig();
         var notes = await new GitCliffRenderer(new ToolchainStore(), new ProcessRunner()).RenderReleaseNotesAsync(
             config.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(projection.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
-            embargoKeywords: policy.EmbargoKeywords);
+            embargoKeywords: policy.EmbargoKeywords, pins: ToolchainLockLoader.LoadEmbedded().Value!);
         await Assert.That(notes.IsSuccess).IsTrue();
         await Assert.That(notes.Value!).Contains("### Changes");
         await Assert.That(notes.Value!).Contains("ship sample");
@@ -249,7 +249,7 @@ public sealed class GitCliffRendererTests
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
             tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
-            embargoKeywords: policy.EmbargoKeywords);
+            embargoKeywords: policy.EmbargoKeywords, pins: ToolchainLockLoader.LoadEmbedded().Value!);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
         await Assert.That(rendered.Value!).Contains("# Release 0.1.0");
@@ -334,7 +334,7 @@ public sealed class GitCliffRendererTests
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
             tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
-            embargoKeywords: policy.EmbargoKeywords);
+            embargoKeywords: policy.EmbargoKeywords, pins: ToolchainLockLoader.LoadEmbedded().Value!);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
         await Assert.That(rendered.Value!).Contains("### Verified Container Images");
@@ -410,7 +410,7 @@ public sealed class GitCliffRendererTests
         GitCliffRenderer renderer = new(new ToolchainStore(), new ProcessRunner());
         OperationResult<string> rendered = await renderer.RenderReleaseNotesAsync(
             tomlResult.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(contextResult.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
-            embargoKeywords: policy.EmbargoKeywords);
+            embargoKeywords: policy.EmbargoKeywords, pins: ToolchainLockLoader.LoadEmbedded().Value!);
 
         await Assert.That(rendered.IsSuccess).IsTrue();
         await Assert.That(rendered.Value!).Contains("### Verified Packages");

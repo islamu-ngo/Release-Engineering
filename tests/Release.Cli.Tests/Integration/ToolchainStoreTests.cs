@@ -54,11 +54,12 @@ public sealed class ToolchainStoreTests
 
         using StubHttpMessageHandler handler = new(archive);
         ToolchainStore store = new();
-        var result = await new ToolchainDownloader(store, handler).EnsureToolAsync("probe", cache, "linux-x64", pin);
+        var entry = LoadPin(pin, "probe", "linux-x64");
+        var result = await new ToolchainDownloader(store, handler).EnsureToolAsync(entry, cache);
         await Assert.That(handler.Requests).IsEqualTo(requests);
         await Assert.That(result.DiagnosticCode).IsEqualTo(failure);
         await Assert.That(result.TryGetValue(out _)).IsEqualTo(failure is null);
-        await Assert.That(store.VerifyTool("probe", cache, "linux-x64", pin).DiagnosticCode).IsEqualTo(failure);
+        await Assert.That(store.VerifyTool(entry, cache).DiagnosticCode).IsEqualTo(failure);
         if (state == "corrupt")
         {
             await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("evidence");
@@ -93,7 +94,7 @@ public sealed class ToolchainStoreTests
             },
         };
         var pending = new ToolchainDownloader(new ToolchainStore(), handler)
-            .EnsureToolAsync("probe", cache, "linux-x64", pin, watchdog.Token);
+            .EnsureToolAsync(LoadPin(pin, "probe", "linux-x64"), cache, watchdog.Token);
         await arrived.Task.WaitAsync(watchdog.Token);
         Directory.CreateDirectory(directory);
         string winner = matching ? "verified" : "evidence";
@@ -126,7 +127,7 @@ public sealed class ToolchainStoreTests
             using StubHttpMessageHandler handler = new(() => new StreamContent(body));
             ToolchainDownloader downloader = new(new ToolchainStore(), handler, downloadTimeout: TimeSpan.FromMilliseconds(500));
 
-            var result = await downloader.EnsureToolAsync("demo-tool", cache, "linux-x64", path, watchdog.Token);
+            var result = await downloader.EnsureToolAsync(LoadPin(path, "demo-tool", "linux-x64"), cache, watchdog.Token);
             await Assert.That(body.ReadStarted).IsTrue();
             await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
             await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.NotConfigured);
@@ -153,7 +154,7 @@ public sealed class ToolchainStoreTests
                 "demo-tool", wrongArchive ? binary : [1], wrongArchive ? [2] : archive, "demo.tar.gz");
             using StubHttpMessageHandler handler = new(archive);
             ToolchainDownloader downloader = new(new ToolchainStore(), handler);
-            var result = await downloader.EnsureToolAsync("demo-tool", cache, "linux-x64", path);
+            var result = await downloader.EnsureToolAsync(LoadPin(path, "demo-tool", "linux-x64"), cache);
             await Assert.That(result.DiagnosticCode).IsEqualTo(diagnostic);
             await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
             await Assert.That(Directory.GetFileSystemEntries(cache).Length).IsEqualTo(0);
@@ -197,32 +198,32 @@ public sealed class ToolchainStoreTests
         await embedded.CopyToAsync(actual);
         await Assert.That(actual.ToArray().SequenceEqual(expected)).IsTrue();
 
-        ToolchainStore store = new();
-        var windows = store.ResolveLockEntry("git-cliff", platform: "windows-x64", overrideLockPath: null);
+        using JsonDocument document = JsonDocument.Parse(expected);
+        await Assert.That(document.RootElement.GetProperty("schemaVersion").GetInt32()).IsEqualTo(2);
+        var windows = ToolchainLockLoader.LoadEmbedded("windows-x64").Value!.Resolve("git-cliff");
         await Assert.That(windows.IsSuccess).IsTrue();
         await Assert.That(windows.Value!.ExecutableName).IsEqualTo("git-cliff.exe");
-        var publishingRid = store.ResolveLockEntry("git-cliff", platform: "win-x64", overrideLockPath: null);
+        var publishingRid = ToolchainLockLoader.LoadEmbedded("win-x64").Value!.Resolve("git-cliff");
         await Assert.That(publishingRid.DiagnosticCode).IsEqualTo("toolchain_platform_unsupported");
     }
 
     [Test]
     public async Task EmbeddedLock_WhenLoaded_ContainsAllFourPinnedToolsAcrossFourPlatformsAsync()
     {
-        OperationResult<ToolchainLockDocument> loaded = ToolchainLockLoader.LoadEmbedded();
-
-        await Assert.That(loaded.IsSuccess).IsTrue();
-        ToolchainLockDocument doc = loaded.Value!;
-        await Assert.That(doc.SchemaVersion).IsEqualTo(2);
-
         string[] expectedTools = ["git-cliff", "oasdiff", "nfpm", "syft"];
         string[] expectedPlatforms = ["linux-x64", "linux-arm64", "osx-arm64", "windows-x64"];
 
-        foreach (string tool in expectedTools)
+        foreach (string platform in expectedPlatforms)
         {
-            foreach (string platform in expectedPlatforms)
+            var loaded = ToolchainLockLoader.LoadEmbedded(platform);
+            await Assert.That(loaded.IsSuccess).IsTrue();
+            await Assert.That(loaded.Value!.Count).IsEqualTo(expectedTools.Length);
+            foreach (string tool in expectedTools)
             {
-                OperationResult<ResolvedToolLockEntry> entry = ToolchainLockLoader.ResolveEntry(doc, tool, platform);
+                var entry = loaded.Value.Resolve(tool);
                 await Assert.That(entry.IsSuccess).IsTrue();
+                await Assert.That(entry.Value!.ToolName).IsEqualTo(tool);
+                await Assert.That(entry.Value.Platform).IsEqualTo(platform);
             }
         }
     }
@@ -245,7 +246,7 @@ public sealed class ToolchainStoreTests
             await File.WriteAllBytesAsync(exePath, tamperedBytes);
 
             ToolchainStore store = new();
-            OperationResult<ToolchainBinaryInfo> result = store.VerifyTool("demo-tool", cacheDir, "linux-x64", lockPath);
+            var result = store.VerifyTool(LoadPin(lockPath, "demo-tool", "linux-x64"), cacheDir);
 
             await Assert.That(result.IsSuccess).IsFalse();
             await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
@@ -268,8 +269,8 @@ public sealed class ToolchainStoreTests
             string cacheDir = Path.Combine(tempRoot, "empty-cache");
 
             ToolchainStore store = new();
-            OperationResult<ToolchainBinaryInfo> missingBin = store.VerifyTool("demo-tool", cacheDir, "linux-x64", lockPath);
-            OperationResult<ToolchainBinaryInfo> missingPlat = store.VerifyTool("demo-tool", cacheDir, "freebsd-x64", lockPath);
+            var missingBin = store.VerifyTool(LoadPin(lockPath, "demo-tool", "linux-x64"), cacheDir);
+            var missingPlat = ToolchainLockLoader.LoadFromFile(lockPath, "freebsd-x64").Value!.Resolve("demo-tool");
 
             await Assert.That(missingBin.IsSuccess).IsFalse();
             await Assert.That(missingBin.Failure.Kind).IsEqualTo(FailureKind.NotConfigured);
@@ -301,7 +302,7 @@ public sealed class ToolchainStoreTests
             ToolchainStore store = new();
             ToolchainDownloader downloader = new(store, handler);
 
-            OperationResult<ToolchainBinaryInfo> result = await downloader.EnsureToolAsync("demo-tool", cacheDir, "windows-x64", lockPath);
+            var result = await downloader.EnsureToolAsync(LoadPin(lockPath, "demo-tool", "windows-x64"), cacheDir);
 
             await Assert.That(result.IsSuccess).IsFalse();
             await Assert.That(result.DiagnosticCode).IsEqualTo("toolchain_archive_unsafe_entry");
@@ -328,7 +329,7 @@ public sealed class ToolchainStoreTests
             ToolchainStore store = new();
             ToolchainDownloader downloader = new(store, handler);
 
-            OperationResult<ToolchainBinaryInfo> result = await downloader.EnsureToolAsync("demo-tool", cacheDir, "linux-x64", lockPath);
+            var result = await downloader.EnsureToolAsync(LoadPin(lockPath, "demo-tool", "linux-x64"), cacheDir);
 
             await Assert.That(result.IsSuccess).IsFalse();
             await Assert.That(result.DiagnosticCode).IsEqualTo("toolchain_archive_unsafe_entry");
@@ -355,10 +356,11 @@ public sealed class ToolchainStoreTests
             ToolchainStore store = new();
             ToolchainDownloader downloader = new(store, handler);
 
-            OperationResult<ToolchainBinaryInfo> downloaded = await downloader.EnsureToolAsync("demo-tool", cacheDir, "linux-x64", lockPath);
+            var entry = LoadPin(lockPath, "demo-tool", "linux-x64");
+            var downloaded = await downloader.EnsureToolAsync(entry, cacheDir);
             await Assert.That(downloaded.IsSuccess).IsTrue();
 
-            OperationResult<ToolchainBinaryInfo> verified = store.VerifyTool("demo-tool", cacheDir, "linux-x64", lockPath);
+            var verified = store.VerifyTool(entry, cacheDir);
             await Assert.That(verified.IsSuccess).IsTrue();
             await Assert.That(verified.Value!.ExecutablePath).IsEqualTo(downloaded.Value!.ExecutablePath);
         }
@@ -388,6 +390,9 @@ public sealed class ToolchainStoreTests
         Directory.CreateDirectory(path);
         return path;
     }
+
+    private static ResolvedToolLockEntry LoadPin(string path, string tool, string platform) =>
+        ToolchainLockLoader.LoadFromFile(path, platform).Value!.Resolve(tool).Value!;
 
     private static string WriteSyntheticLockfile(
         string rootDir,

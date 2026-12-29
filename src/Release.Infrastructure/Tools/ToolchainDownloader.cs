@@ -24,27 +24,13 @@ public sealed class ToolchainDownloader : IToolchainDownloader
     }
 
     public async Task<OperationResult<ToolchainBinaryInfo>> EnsureToolAsync(
-        string toolName,
+        ResolvedToolLockEntry entry,
         string? cacheDirectory = null,
-        string? platform = null,
-        string? overrideLockPath = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(entry);
         cancellationToken.ThrowIfCancellationRequested();
-        var selected = _store.ResolveLockEntry(toolName, platform, overrideLockPath);
-        if (!selected.IsSuccess)
-        {
-            return OperationResult.FailFrom<ToolchainBinaryInfo>(selected);
-        }
-
-        string rootCache = Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? _store.ResolveDefaultCacheDirectory() : cacheDirectory);
-        return await EnsureEntryAsync(rootCache, selected.Value!, cancellationToken);
-    }
-
-    internal async Task<OperationResult<ToolchainBinaryInfo>> EnsureEntryAsync(
-        string rootCache, ResolvedToolLockEntry entry, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
+        string rootCache = _store.CacheRoot(cacheDirectory);
         var observed = CacheObservation.Inspect(rootCache, entry);
         if (!observed.IsSuccess)
         {
@@ -121,7 +107,7 @@ public sealed class ToolchainDownloader : IToolchainDownloader
                 // The concurrent winner must pass the same offline verification.
             }
 
-            return ToolchainStore.VerifyEntry(rootCache, entry);
+            return _store.VerifyTool(entry, rootCache);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

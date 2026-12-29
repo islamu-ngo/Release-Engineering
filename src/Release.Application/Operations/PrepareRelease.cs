@@ -52,7 +52,7 @@ public sealed class PrepareRelease(
         var comparison = await comparisons.RunAsync(request.RepositoryRoot, request.Config.Contracts,
             baseCommitOid: manifest.BaseCommitOid, headCommitOid: range.Head,
             origin: manifest.PreviousPublishedTag is null ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ResolvedTag,
-            overrideToolchainLockPath: request.ToolchainLock, cancellationToken: cancellationToken);
+            pins: request.Pins, cancellationToken: cancellationToken);
         if (!comparison.IsSuccess)
         {
             return OperationResult.FailFrom<PreparationOutcome>(comparison);

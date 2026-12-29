@@ -33,10 +33,10 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
             }
 
             LoadedCommandContext ctx = ctxResult.Value!;
-            var lockOverride = contextLoader.ResolveToolchainLockOverridePath(ctx);
-            if (!lockOverride.IsSuccess)
+            var pins = contextLoader.ResolvePins(ctx);
+            if (!pins.IsSuccess)
             {
-                return contextLoader.EmitFailure(lockOverride);
+                return contextLoader.EmitFailure(pins);
             }
 
             OperationResult<SemVerVersion> versionResult = SemVerVersion.Parse(parseResult.GetValue(versionOption));
@@ -61,7 +61,7 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
                 ImageManifest: parseResult.GetValue(imageManifestOption),
                 PackageManifest: parseResult.GetValue(packageManifestOption),
                 OutputDirectory: parseResult.GetValue(outputDirOption),
-                ToolchainLock: lockOverride.Value,
+                Pins: pins.Value!,
                 DryRun: parseResult.GetValue(dryRunOption));
             var result = await prepare.ExecuteAsync(request, cancellationToken);
             if (!result.IsSuccess)

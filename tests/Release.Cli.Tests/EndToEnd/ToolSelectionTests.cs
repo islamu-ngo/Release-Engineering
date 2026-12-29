@@ -8,6 +8,8 @@ namespace Release.Cli.Tests.EndToEnd;
 
 public sealed class ToolSelectionTests
 {
+    private const string HelloDigest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
     [Test]
     [Arguments("ensure-tools")]
     [Arguments("verify-tools")]
@@ -92,7 +94,6 @@ public sealed class ToolSelectionTests
         string repo = fixture.RootDirectory;
         await CopyConfigurationAsync(fixture, Path.Combine(repo, "selected.yaml"));
         string release = Directory.CreateDirectory(Path.Combine(repo, "eng", "release")).FullName;
-        const string digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         (string Name, string Key)[] tools =
             [("git-cliff", "GIT_CLIFF_PATH"), ("oasdiff", "OASDIFF_PATH"), ("nfpm", "NFPM_PATH"), ("syft", "SYFT_PATH")];
         List<string> entries = [];
@@ -103,11 +104,7 @@ public sealed class ToolSelectionTests
             string binary = Path.Combine(directory, tool);
             await File.WriteAllTextAsync(binary, "hello");
             paths.Add($"{key}={binary}");
-            entries.Add($$"""
-                {"tool":"{{tool}}","version":"9.0.0","platforms":[{"platform":"linux-x64",
-                "executable":"{{tool}}","executableSha256":"{{digest}}","archive":"tool.zip",
-                "archiveSha256":"{{digest}}","source":"https://example.invalid/tool.zip"}]}
-                """);
+            entries.Add(Entry(tool, "9.0.0"));
         }
 
         entries.Reverse();
@@ -121,7 +118,73 @@ public sealed class ToolSelectionTests
         var verified = await InvokeAsync([.. options, "verify-tools", .. cache]);
         await Assert.That(verified.Exit).IsEqualTo(0);
         await Assert.That(verified.Output.TrimEnd()).IsEqualTo(string.Join(Environment.NewLine,
-            tools.Select(tool => $"verified_tool: {tool.Name}@9.0.0 (linux-x64) sha256={digest}")));
+            tools.Select(tool => $"verified_tool: {tool.Name}@9.0.0 (linux-x64) sha256={HelloDigest}")));
+    }
+
+    private static string Entry(string tool, string version) => $$"""
+        {"tool":"{{tool}}","version":"{{version}}","platforms":[{"platform":"linux-x64",
+        "executable":"{{tool}}","executableSha256":"{{HelloDigest}}","archive":"tool.zip",
+        "archiveSha256":"{{HelloDigest}}","source":"https://example.invalid/tool.zip"}]}
+        """;
+
+    [Test]
+    public async Task EnsureTools_LockReplacedBetweenToolsTakesEffectOnlyOnNextInvocation()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = fixture.RootDirectory;
+        await CopyConfigurationAsync(fixture, Path.Combine(repo, "selected.yaml"));
+        string release = Directory.CreateDirectory(Path.Combine(repo, "eng", "release")).FullName;
+        string pins = Path.Combine(release, "toolchain.lock.json");
+
+        string Cache(string tool, string version)
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(repo, tool, version, "linux-x64")).FullName;
+            string binary = Path.Combine(directory, tool);
+            File.WriteAllText(binary, "hello");
+            return binary;
+        }
+
+        void Select(string version) => File.WriteAllText(pins,
+            "{\"schemaVersion\":2,\"tools\":[" + Entry("git-cliff", version) + "," + Entry("oasdiff", version) + "]}");
+
+        string first = Cache("oasdiff", "1.0.0");
+        string second = Cache("git-cliff", "1.0.0");
+        string nextFirst = Cache("oasdiff", "2.0.0");
+        string nextSecond = Cache("git-cliff", "2.0.0");
+        Select("1.0.0");
+        using BufferedCommandOutput output = new();
+        using StubHttpMessageHandler http = new([]);
+        ToolchainStore store = new();
+        CliApplication app = new(output, new ProcessRunner(), store,
+            new ReplacingDownloader(new ToolchainDownloader(store, http), () => Select("2.0.0")));
+        string[] args = ["--repo", repo, "--config", "selected.yaml", "ensure-tools", "--print-paths",
+            "--cache-dir", repo, "--platform", "linux-x64", "--tools", "oasdiff, git-cliff, oasdiff"];
+
+        int initial = await app.RunAsync(args);
+        int subsequent = await app.RunAsync(args);
+
+        await Assert.That(initial).IsEqualTo(0);
+        await Assert.That(subsequent).IsEqualTo(0);
+        await Assert.That(output.OutText.TrimEnd()).IsEqualTo(string.Join(Environment.NewLine,
+            $"OASDIFF_PATH={first}", $"GIT_CLIFF_PATH={second}", $"OASDIFF_PATH={nextFirst}", $"GIT_CLIFF_PATH={nextSecond}"));
+    }
+
+    private sealed class ReplacingDownloader(IToolchainDownloader inner, Action replace) : IToolchainDownloader
+    {
+        private bool _replaced;
+
+        public async Task<OperationResult<ToolchainBinaryInfo>> EnsureToolAsync(
+            ResolvedToolLockEntry entry, string? cacheDirectory = null, CancellationToken cancellationToken = default)
+        {
+            var result = await inner.EnsureToolAsync(entry, cacheDirectory, cancellationToken);
+            if (result.IsSuccess && !_replaced)
+            {
+                replace();
+                _replaced = true;
+            }
+
+            return result;
+        }
     }
 
     private static async Task CopyConfigurationAsync(EphemeralSshTrustFixture fixture, string destination)

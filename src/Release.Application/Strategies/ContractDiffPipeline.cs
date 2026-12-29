@@ -12,7 +12,7 @@ public sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs, I
         GitOid headCommitOid,
         ComparisonOrigin origin,
         string? toolchainCacheDirectory = null,
-        string? overrideToolchainLockPath = null,
+        ToolPins? pins = null,
         CancellationToken cancellationToken = default)
     {
         if (origin != ComparisonOrigin.InitialRelease && baseCommitOid is null)
@@ -73,7 +73,7 @@ public sealed class ContractDiffPipeline(IEnumerable<IContractDiffer> differs, I
                 origin == ComparisonOrigin.InitialRelease,
                 targets.Value!,
                 toolchainCacheDirectory,
-                overrideToolchainLockPath);
+                pins);
 
             OperationResult<IReadOnlyList<ContractDiffEntry>> diffResult = await differ.DiffAsync(request, cancellationToken);
             if (!diffResult.IsSuccess)

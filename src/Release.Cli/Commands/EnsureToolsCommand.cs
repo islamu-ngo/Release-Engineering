@@ -28,21 +28,20 @@ internal sealed class EnsureToolsCommand(
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var selection = await _contextLoader.SelectToolsAsync(parseResult, parseResult.GetValue(toolsOption), cancellationToken);
+            var selection = await _contextLoader.SelectToolsAsync(
+                parseResult, parseResult.GetValue(toolsOption), parseResult.GetValue(platformOption), cancellationToken);
             if (!selection.IsSuccess)
             {
                 return _contextLoader.EmitFailure(selection);
             }
 
             string? cacheDir = parseResult.GetValue(cacheDirOption);
-            string? platform = parseResult.GetValue(platformOption);
             bool printPaths = parseResult.GetValue(printPathsOption);
 
             List<ToolchainBinaryInfo> results = [];
-            foreach (string tool in selection.Value!.Names)
+            foreach (var entry in selection.Value!.Entries)
             {
-                OperationResult<ToolchainBinaryInfo> ensured = await _downloader.EnsureToolAsync(
-                    tool, cacheDir, platform, overrideLockPath: selection.Value.OverrideLockPath, cancellationToken: cancellationToken);
+                var ensured = await _downloader.EnsureToolAsync(entry, cacheDir, cancellationToken);
                 if (!ensured.IsSuccess)
                 {
                     return _contextLoader.EmitFailure(ensured);

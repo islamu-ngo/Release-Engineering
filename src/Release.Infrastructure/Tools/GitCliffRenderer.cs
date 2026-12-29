@@ -21,7 +21,7 @@ public sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessRun
 
         byte[] context = SerializeDocument(RenderingMapper.Map(projection), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
         var notes = await RenderReleaseNotesAsync(template.Value!, context, request.Policy.EmbargoKeywords,
-            overrideLockPath: request.ToolchainLock, cancellationToken: cancellationToken);
+            request.Pins, cancellationToken: cancellationToken);
         return notes.IsSuccess
             ? OperationResult.Ok(new RenderedPublication(context, notes.Value!))
             : OperationResult.FailFrom<RenderedPublication>(notes);
@@ -60,23 +60,17 @@ public sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessRun
     private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, typeInfo).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
 
-    public async Task<OperationResult<string>> RenderReleaseNotesAsync(
+    internal async Task<OperationResult<string>> RenderReleaseNotesAsync(
         string synthesizedCliffToml,
         byte[] contextBytes,
         IReadOnlyList<string> embargoKeywords,
-        string? cacheDirectory = null,
-        string? overrideLockPath = null,
+        ToolPins pins,
         CancellationToken cancellationToken = default)
     {
-        OperationResult<ToolchainBinaryInfo> binaryResult = _toolchainStore.VerifyTool(
-            "git-cliff",
-            cacheDirectory,
-            platform: null,
-            overrideLockPath);
-
-        if (!binaryResult.IsSuccess)
+        var pin = pins.Resolve("git-cliff");
+        if (!pin.IsSuccess)
         {
-            return OperationResult.FailFrom<string>(binaryResult);
+            return OperationResult.FailFrom<string>(pin);
         }
 
         string tempDir = Path.Combine(Path.GetTempPath(), $"islamu-cliff-{Guid.NewGuid():N}");
@@ -96,6 +90,12 @@ public sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessRun
             }
 
             await File.WriteAllBytesAsync(contextPath, contextBytes, cancellationToken);
+
+            var binaryResult = _toolchainStore.VerifyTool(pin.Value!);
+            if (!binaryResult.IsSuccess)
+            {
+                return OperationResult.FailFrom<string>(binaryResult);
+            }
 
             ProcessExecutionRequest request = new(
                 FileName: binaryResult.Value!.ExecutablePath,

@@ -7,4 +7,4 @@ public sealed record ContractDiffRequest(
     bool IsInitialRelease,
     ComparisonTargets Targets,
     string? ToolchainCacheDirectory = null,
-    string? OverrideToolchainLockPath = null);
+    ToolPins? Pins = null);

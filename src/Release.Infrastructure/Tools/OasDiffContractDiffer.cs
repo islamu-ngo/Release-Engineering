@@ -30,25 +30,25 @@ public sealed class OasDiffContractDiffer(
             return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
         }
 
-        OperationResult<ToolchainBinaryInfo> binary = _toolchainStore.VerifyTool(
-            "oasdiff",
-            request.ToolchainCacheDirectory,
-            platform: null,
-            request.OverrideToolchainLockPath);
-
-        if (!binary.IsSuccess)
+        if (request.Pins is null)
         {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(binary);
+            return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
+                "toolchain_lock_missing", "OpenAPI comparison requires toolchain pins.", FailureKind.NotConfigured);
+        }
+
+        var pin = request.Pins.Resolve("oasdiff");
+        if (!pin.IsSuccess)
+        {
+            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(pin);
         }
 
         List<ContractDiffEntry> allFindings = [];
         foreach (SafeRelativePath specPath in files.Paths)
         {
             OperationResult<IReadOnlyList<ContractDiffEntry>> specFindings = await DiffSingleSpecAsync(
-                binary.Value!.ExecutablePath,
-                request.RepositoryRoot,
+                pin.Value!,
+                request,
                 request.BaseCommitOid.Value,
-                request.HeadCommitOid,
                 specPath,
                 cancellationToken);
 
@@ -64,13 +64,14 @@ public sealed class OasDiffContractDiffer(
     }
 
     private async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffSingleSpecAsync(
-        string oasdiffExecutable,
-        string repositoryRoot,
+        ResolvedToolLockEntry pin,
+        ContractDiffRequest request,
         GitOid baseOid,
-        GitOid headOid,
         SafeRelativePath specPath,
         CancellationToken cancellationToken)
     {
+        string repositoryRoot = request.RepositoryRoot;
+        GitOid headOid = request.HeadCommitOid;
         OperationResult<bool> baseExists = await _gitObjectReader.FileExistsAtCommitAsync(repositoryRoot, baseOid, specPath, cancellationToken);
         OperationResult<bool> headExists = await _gitObjectReader.FileExistsAtCommitAsync(repositoryRoot, headOid, specPath, cancellationToken);
         if (!baseExists.IsSuccess)
@@ -126,11 +127,12 @@ public sealed class OasDiffContractDiffer(
             return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headContent);
         }
 
-        return await ExecuteOasDiffAsync(oasdiffExecutable, specPath, baseContent.Value!, headContent.Value!, cancellationToken);
+        return await ExecuteOasDiffAsync(pin, request.ToolchainCacheDirectory, specPath, baseContent.Value!, headContent.Value!, cancellationToken);
     }
 
     private async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> ExecuteOasDiffAsync(
-        string oasdiffExecutable,
+        ResolvedToolLockEntry pin,
+        string? cacheDirectory,
         SafeRelativePath specPath,
         string baseSpecText,
         string headSpecText,
@@ -149,9 +151,15 @@ public sealed class OasDiffContractDiffer(
             await File.WriteAllTextAsync(baseFile, baseSpecText, new UTF8Encoding(false), cancellationToken);
             await File.WriteAllTextAsync(headFile, headSpecText, new UTF8Encoding(false), cancellationToken);
 
+            var binary = _toolchainStore.VerifyTool(pin, cacheDirectory);
+            if (!binary.IsSuccess)
+            {
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(binary);
+            }
+
             OperationResult<ProcessExecutionResult> execResult = await _processRunner.RunAsync(
                 new ProcessExecutionRequest(
-                    FileName: oasdiffExecutable,
+                    FileName: binary.Value!.ExecutablePath,
                     Arguments: ["changelog", baseFile, headFile, "--format", "json"],
                     WorkingDirectory: tempDir,
                     Timeout: TimeSpan.FromSeconds(60)),
@@ -167,14 +175,14 @@ public sealed class OasDiffContractDiffer(
             {
                 return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
                     DiagnosticCodes.OasDiffSpecParseFailed,
-                    $"oasdiff failed to parse OpenAPI specification '{specPath.Value}' (exit 102): {process.StandardError.Trim()}");
+                    "oasdiff failed to parse an OpenAPI specification (exit 102).");
             }
 
             if (process.ExitCode != 0)
             {
                 return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
                     DiagnosticCodes.OasDiffExecutionFailed,
-                    $"oasdiff exited with code {process.ExitCode} for '{specPath.Value}': {process.StandardError.Trim()}");
+                    $"oasdiff exited with code {process.ExitCode}.");
             }
 
             return ParseOasDiffJson(process.StandardOut, specPath);
@@ -199,11 +207,11 @@ public sealed class OasDiffContractDiffer(
         {
             items = JsonSerializer.Deserialize(stdout, ReleaseJsonContext.Default.OasDiffChangelogItemArray);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
                 DiagnosticCodes.OasDiffExecutionFailed,
-                $"oasdiff emitted invalid JSON for '{specPath.Value}': {ex.Message}");
+                "oasdiff emitted invalid JSON.");
         }
 
         if (items is null || items.Length == 0)
@@ -214,6 +222,12 @@ public sealed class OasDiffContractDiffer(
         List<ContractDiffEntry> mapped = new(items.Length);
         foreach (OasDiffChangelogItem item in items)
         {
+            if (item is null || item.Text is null)
+            {
+                return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(
+                    DiagnosticCodes.OasDiffExecutionFailed, "oasdiff emitted an invalid finding.");
+            }
+
             ContractDiffSeverity severity = MapLevel(item.Level);
             string target = BuildTargetLabel(item, specPath);
             mapped.Add(ContractDiffEntry.Create(

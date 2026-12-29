@@ -16,42 +16,42 @@ internal static class ToolchainLockLoader
         RespectNullableAnnotations = true,
     });
 
-    public static OperationResult<ToolchainLockDocument> LoadEmbedded()
+    public static OperationResult<ToolPins> LoadEmbedded(string? platform = null)
     {
         using Stream? stream = typeof(ToolchainLockLoader).Assembly.GetManifestResourceStream(EmbeddedResourceName);
         if (stream is null)
         {
-            return OperationResult.Fail<ToolchainLockDocument>(
+            return OperationResult.Fail<ToolPins>(
                 "toolchain_lock_missing",
                 $"Embedded toolchain lock resource '{EmbeddedResourceName}' was not found.",
                 FailureKind.NotConfigured);
         }
 
-        return ReadLock(BoundedText.Read(stream));
+        return ReadLock(BoundedText.Read(stream), platform);
     }
 
-    public static OperationResult<ToolchainLockDocument> LoadFromFile(string path) =>
-        ReadLock(BoundedText.ReadFile(path));
+    public static OperationResult<ToolPins> LoadFromFile(string path, string? platform = null) =>
+        ReadLock(BoundedText.ReadFile(path), platform);
 
-    private static OperationResult<ToolchainLockDocument> ReadLock(OperationResult<BoundedText> input)
+    private static OperationResult<ToolPins> ReadLock(OperationResult<BoundedText> input, string? platform)
     {
         if (input.IsSuccess)
         {
-            return Parse(input.Value!.Text);
+            return Parse(input.Value!.Text, platform);
         }
 
         return input.Failure.Code switch
         {
-            DiagnosticCodes.ConfigNotFound => OperationResult.Fail<ToolchainLockDocument>(
+            DiagnosticCodes.ConfigNotFound => OperationResult.Fail<ToolPins>(
                 "toolchain_lock_missing", "Toolchain lock not found.", FailureKind.NotConfigured),
-            "config_unreadable" => OperationResult.Fail<ToolchainLockDocument>(
+            "config_unreadable" => OperationResult.Fail<ToolPins>(
                 "toolchain_lock_unreadable", "Cannot read toolchain lock.", FailureKind.NotConfigured),
-            DiagnosticCodes.PathSymlinkRejected => OperationResult.FailFrom<ToolchainLockDocument>(input),
+            DiagnosticCodes.PathSymlinkRejected => OperationResult.FailFrom<ToolPins>(input),
             _ => Invalid(),
         };
     }
 
-    public static OperationResult<ToolchainLockDocument> Parse(string json)
+    public static OperationResult<ToolPins> Parse(string json, string? platform = null)
     {
         if (!BoundedText.Check(json, BoundedText.MaximumBytes).IsSuccess)
         {
@@ -74,73 +74,35 @@ internal static class ToolchainLockLoader
         }
 
         HashSet<string> tools = new(StringComparer.OrdinalIgnoreCase);
+        List<ResolvedToolLockEntry> entries = [];
         foreach (var tool in doc.Tools)
         {
-            if (tool is not { Platforms.Count: > 0 } || !IsComponent(tool.Tool) || !tools.Add(tool.Tool)
-                || !IsComponent(tool.Version) || !SemVerVersion.Parse(tool.Version).IsSuccess || !ValidPlatforms(tool.Platforms))
+            if (tool is not { Platforms.Count: > 0 } || !tools.Add(tool.Tool))
             {
                 return Invalid();
             }
+
+            foreach (var item in tool.Platforms)
+            {
+                if (item is null)
+                {
+                    return Invalid();
+                }
+
+                var pin = ResolvedToolLockEntry.Create(tool.Tool, tool.Version, item.Platform,
+                    (item.Executable, item.ExecutableSha256), (item.Archive, item.ArchiveSha256), item.Source);
+                if (!pin.IsSuccess)
+                {
+                    return OperationResult.FailFrom<ToolPins>(pin);
+                }
+
+                entries.Add(pin.Value!);
+            }
         }
 
-        return OperationResult.Ok(doc);
+        return ToolPins.Create(platform ?? ToolchainStore.CurrentPlatform(), entries);
     }
 
-    private static OperationResult<ToolchainLockDocument> Invalid() =>
-        OperationResult.Fail<ToolchainLockDocument>("toolchain_lock_invalid", "Expected a valid version 2 toolchain lock.");
-
-    public static OperationResult<ResolvedToolLockEntry> ResolveEntry(
-        ToolchainLockDocument document,
-        string toolName,
-        string platform)
-    {
-        ToolchainToolEntry? tool = document.Tools.FirstOrDefault(t => string.Equals(t.Tool, toolName, StringComparison.Ordinal));
-        if (tool is null)
-        {
-            return OperationResult.Fail<ResolvedToolLockEntry>(
-                "toolchain_tool_unknown",
-                $"Tool '{toolName}' is not declared in toolchain.lock.json.");
-        }
-
-        ToolchainPlatformEntry? plat = tool.Platforms.FirstOrDefault(p => string.Equals(p.Platform, platform, StringComparison.Ordinal));
-        if (plat is null)
-        {
-            return OperationResult.Fail<ResolvedToolLockEntry>(
-                "toolchain_platform_unsupported",
-                $"Tool '{toolName}' has no lockfile entry for platform '{platform}'.");
-        }
-
-        OperationResult<Sha256Digest> exeDigest = Sha256Digest.Parse(plat.ExecutableSha256);
-        OperationResult<Sha256Digest> archiveDigest = Sha256Digest.Parse(plat.ArchiveSha256);
-        if (!exeDigest.IsSuccess || !archiveDigest.IsSuccess || !Uri.TryCreate(plat.Source, UriKind.Absolute, out Uri? uri))
-        {
-            return OperationResult.Fail<ResolvedToolLockEntry>(
-                "toolchain_lock_invalid",
-                $"Invalid cryptographic lock entry for '{toolName}' on '{platform}'.");
-        }
-
-        return OperationResult.Ok<ResolvedToolLockEntry>(new ResolvedToolLockEntry(
-            tool.Tool,
-            tool.Version,
-            plat.Platform,
-            plat.Executable,
-            exeDigest.Value,
-            plat.Archive,
-            archiveDigest.Value,
-            uri));
-    }
-
-    private static bool ValidPlatforms(IReadOnlyList<ToolchainPlatformEntry> entries)
-    {
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-        return entries.All(entry => entry is not null && IsComponent(entry.Platform) && seen.Add(entry.Platform)
-            && IsComponent(entry.Executable) && IsComponent(entry.Archive)
-            && !string.Equals(entry.Executable, entry.Archive, StringComparison.OrdinalIgnoreCase)
-            && Sha256Digest.Parse(entry.ExecutableSha256).IsSuccess && Sha256Digest.Parse(entry.ArchiveSha256).IsSuccess
-            && Uri.TryCreate(entry.Source, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps);
-    }
-
-    private static bool IsComponent(string value) => value is { Length: > 0 and <= 255 }
-        && char.IsAsciiLetterOrDigit(value[0]) && !value.EndsWith('.')
-        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-' or '_');
+    private static OperationResult<ToolPins> Invalid() =>
+        OperationResult.Fail<ToolPins>("toolchain_lock_invalid", "Expected a valid version 2 toolchain lock.");
 }

@@ -21,6 +21,19 @@ If a writer reports `output_exists_no_clobber`, inspect the existing destination
 one. An interrupted writer does not own another process's output. Storage failures require checking
 permissions and available space, not changing the release content.
 
+## Check the tools used to prepare a release
+
+`ensure-tools`, `verify-tools`, `prepare` and `diff-contracts` each read the selected toolchain lock
+once. A lock update applies to the next invocation. An explicitly configured lock must be readable
+and valid even when comparisons are disabled. The CLI never substitutes embedded pins for a broken
+override.
+
+The CLI checks the executable SHA-256 immediately before each `git-cliff` or `oasdiff` launch,
+including each shared OpenAPI specification. If the bytes change, stop and inspect the cache.
+Provision a fresh cache rather than replacing the suspect file. For `oasdiff_spec_parse_failed`,
+check both input specifications. For `oasdiff_execution_failed`, check the pinned tool and its
+output privately. Neither error publishes partial findings or raw tool diagnostics.
+
 ## Step 1: Establish an Independent Trust Root
 
 Use the exact release version and its lowercase `v` tag. For example, `1.2.3+one` must match `v1.2.3+one`, not `v1.2.3+two`, even though both have equal version precedence. Do not normalize these values through a package manager. Prerelease text is case-sensitive, and each of the three core numbers must fit in the range `0..2147483647`.

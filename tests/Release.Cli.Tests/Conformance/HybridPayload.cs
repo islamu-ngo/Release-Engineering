@@ -7,8 +7,9 @@ internal static class HybridPayload
 {
     internal static async Task CreateAsync(ActionWorkspace work, string packages, string sboms, string version, string revision)
     {
-        ToolchainBinaryInfo nfpm = Verified("nfpm");
-        ToolchainBinaryInfo syft = Verified("syft");
+        ToolPins pins = ToolchainLockLoader.LoadEmbedded().Value!;
+        ResolvedToolLockEntry nfpm = pins.Resolve("nfpm").Value!;
+        ResolvedToolLockEntry syft = pins.Resolve("syft").Value!;
         string identity = $"{version}+{revision}.{Guid.NewGuid():N}";
         string root = Directory.CreateDirectory(Path.Combine(work.Path, "hybrid", version)).FullName;
         string inputs = Path.Combine(work.Root, "tests/fixtures/HybridApplication/payload");
@@ -37,7 +38,7 @@ internal static class HybridPayload
         await File.WriteAllTextAsync(Path.Combine(root, "index.html"), page);
         File.Copy(Path.Combine(inputs, "hybrid.desktop.txt"), Path.Combine(root, "hybrid.desktop"));
         await ExpandAsync("nfpm.yaml", root);
-        await work.RunAsync(nfpm.ExecutablePath, ["package", "--config", "nfpm.yaml", "--packager", "deb",
+        await work.RunAsync(VerifiedPath(nfpm), ["package", "--config", "nfpm.yaml", "--packager", "deb",
             "--target", Path.Combine(root, desktop)], root);
 
         Dictionary<string, byte[]> subjects = new(StringComparer.Ordinal);
@@ -51,7 +52,7 @@ internal static class HybridPayload
             subjects.Add(name, await File.ReadAllBytesAsync(Path.Combine(root, name)));
             string report = name + ".cdx.json";
             string[] extra = name == browser ? ["--select-catalogers", "+javascript-package-cataloger"] : [];
-            await scanner.RunAsync(syft.ExecutablePath, ["scan", $"file:{name}", .. extra, "-o", $"cyclonedx-json={report}"], root);
+            await scanner.RunAsync(VerifiedPath(syft), ["scan", $"file:{name}", .. extra, "-o", $"cyclonedx-json={report}"], root);
             reports.Add(name, await File.ReadAllBytesAsync(Path.Combine(root, report)));
         }
 
@@ -93,9 +94,9 @@ internal static class HybridPayload
             $"-p:InformationalVersion={identity}", "--self-contained", "false", "--output", Path.Combine(root, "publish")], source);
     }
 
-    private static ToolchainBinaryInfo Verified(string name)
+    private static string VerifiedPath(ResolvedToolLockEntry entry)
     {
-        var tool = new ToolchainStore().VerifyTool(name);
-        return tool.IsSuccess ? tool.Value! : throw new InvalidDataException(tool.Message);
+        var tool = new ToolchainStore().VerifyTool(entry);
+        return tool.IsSuccess ? tool.Value!.ExecutablePath : throw new InvalidDataException(tool.Message);
     }
 }

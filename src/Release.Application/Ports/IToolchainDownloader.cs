@@ -3,9 +3,7 @@ namespace Release.Application.Ports;
 public interface IToolchainDownloader
 {
     Task<OperationResult<ToolchainBinaryInfo>> EnsureToolAsync(
-        string toolName,
+        ResolvedToolLockEntry entry,
         string? cacheDirectory = null,
-        string? platform = null,
-        string? overrideLockPath = null,
         CancellationToken cancellationToken = default);
 }

@@ -19,7 +19,9 @@ public sealed class ToolchainStore : IToolchainStore
         return Path.Combine(home, ".cache", "islamu-release", "tools");
     }
 
-    public string ResolveCurrentPlatform()
+    public string ResolveCurrentPlatform() => CurrentPlatform();
+
+    internal static string CurrentPlatform()
     {
         Architecture arch = RuntimeInformation.ProcessArchitecture;
         if (OperatingSystem.IsLinux())
@@ -55,47 +57,14 @@ public sealed class ToolchainStore : IToolchainStore
         return $"unknown-{arch.ToString().ToLowerInvariant()}";
     }
 
-    public OperationResult<ToolchainBinaryInfo> VerifyTool(
-        string toolName,
-        string? cacheDirectory = null,
-        string? platform = null,
-        string? overrideLockPath = null)
-    {
-        OperationResult<ResolvedToolLockEntry> lockEntryResult = ResolveLockEntry(toolName, platform, overrideLockPath);
-        if (!lockEntryResult.IsSuccess)
-        {
-            return OperationResult.FailFrom<ToolchainBinaryInfo>(lockEntryResult);
-        }
+    internal string CacheRoot(string? cacheDirectory) =>
+        Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory);
 
-        string root = Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory);
-        return VerifyEntry(root, lockEntryResult.Value!);
-    }
-
-    internal static OperationResult<ToolchainBinaryInfo> VerifyEntry(string root, ResolvedToolLockEntry entry)
+    public OperationResult<ToolchainBinaryInfo> VerifyTool(ResolvedToolLockEntry entry, string? cacheDirectory = null)
     {
-        var observed = CacheObservation.Inspect(root, entry);
+        ArgumentNullException.ThrowIfNull(entry);
+        var observed = CacheObservation.Inspect(CacheRoot(cacheDirectory), entry);
         return observed.IsSuccess ? observed.Value!.RequireVerified() : OperationResult.FailFrom<ToolchainBinaryInfo>(observed);
-    }
-
-    internal OperationResult<ResolvedToolLockEntry> ResolveLockEntry(
-        string toolName,
-        string? platform,
-        string? overrideLockPath)
-    {
-        OperationResult<ToolchainLockDocument> lockResult = string.IsNullOrWhiteSpace(overrideLockPath)
-            ? ToolchainLockLoader.LoadEmbedded()
-            : ToolchainLockLoader.LoadFromFile(overrideLockPath);
-
-        if (!lockResult.IsSuccess)
-        {
-            return OperationResult.Fail<ResolvedToolLockEntry>(
-                lockResult.DiagnosticCode!,
-                lockResult.Message!,
-                lockResult.Failure.Kind);
-        }
-
-        string effectivePlatform = string.IsNullOrWhiteSpace(platform) ? ResolveCurrentPlatform() : platform;
-        return ToolchainLockLoader.ResolveEntry(lockResult.Value!, toolName, effectivePlatform);
     }
 
     internal static string ResolveExecutablePath(string cacheDirectory, ResolvedToolLockEntry entry) =>

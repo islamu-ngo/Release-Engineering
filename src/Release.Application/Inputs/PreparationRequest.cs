@@ -10,5 +10,5 @@ public sealed record PreparationRequest(
     string? ImageManifest,
     string? PackageManifest,
     string? OutputDirectory,
-    string? ToolchainLock,
+    ToolPins Pins,
     bool DryRun);

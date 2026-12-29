@@ -6,9 +6,5 @@ public interface IToolchainStore
 
     string ResolveCurrentPlatform();
 
-    OperationResult<ToolchainBinaryInfo> VerifyTool(
-        string toolName,
-        string? cacheDirectory = null,
-        string? platform = null,
-        string? overrideLockPath = null);
+    OperationResult<ToolchainBinaryInfo> VerifyTool(ResolvedToolLockEntry entry, string? cacheDirectory = null);
 }
