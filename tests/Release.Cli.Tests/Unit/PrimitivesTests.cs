@@ -10,6 +10,34 @@ namespace Release.Cli.Tests.Unit;
 public sealed class PrimitivesTests
 {
     [Test]
+    [Arguments(FailureKind.Rejected, 2)]
+    [Arguments(FailureKind.NotConfigured, 1)]
+    [Arguments(FailureKind.Usage, 64)]
+    public async Task PropagationPreservesTheOriginalFailureAndRejectsValueAccess(FailureKind kind, int exit)
+    {
+        var first = OperationResult.Fail<string?>("original", "first failure", kind);
+        var next = OperationResult.FailFrom<int>(first);
+        await Assert.That(ReferenceEquals(first.Failure, next.Failure)).IsTrue();
+        var contextual = OperationResult.FailFrom<string>(next, "Commit 123");
+        await Assert.That(contextual.Failure.Kind).IsEqualTo(kind);
+        await Assert.That(contextual.DiagnosticCode).IsEqualTo("original");
+        await Assert.That(contextual.Message).IsEqualTo("Commit 123: first failure");
+        await Assert.That(ExitCodes.FromResult(next)).IsEqualTo(exit);
+        await Assert.That(() => { _ = next.Value; }).Throws<InvalidOperationException>();
+        await Assert.That(() => { _ = first.Value; }).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task OptionalNullIsAValueAndHasNoFailure()
+    {
+        var result = OperationResult.Ok<string?>(null);
+        await Assert.That(result.Value).IsNull();
+        await Assert.That(result.TryGetValue(out var optional)).IsTrue();
+        await Assert.That(optional).IsNull();
+        await Assert.That(() => { _ = result.Failure; }).Throws<InvalidOperationException>();
+    }
+
+    [Test]
     public async Task NumericPrerelease_ShuffledWideIdentifiersKeepTotalPrecedenceWithoutSplittingIntoStrings()
     {
         string wide = new('9', 256);

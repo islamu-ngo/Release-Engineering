@@ -107,6 +107,7 @@ public sealed class OasDiffContractDifferTests
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.OasDiffSpecParseFailed);
-        await Assert.That(result.Value).IsNull();
+        await Assert.That(result.TryGetValue(out var changes)).IsFalse();
+        await Assert.That(changes).IsNull();
     }
 }

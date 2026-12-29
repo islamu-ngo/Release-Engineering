@@ -140,7 +140,7 @@ public sealed class SealedConsumerTests
             ProcessExecutionRequest request, CancellationToken cancellationToken = default)
         {
             var result = await new ProcessRunner().RunAsync(request, cancellationToken);
-            if (!Replaced && request.Arguments.Contains("verify") && result.Value?.ExitCode == 0)
+            if (!Replaced && request.Arguments.Contains("verify") && result.IsSuccess && result.Value!.ExitCode == 0)
             {
                 foreach (string file in Directory.GetFiles(replacement))
                 {

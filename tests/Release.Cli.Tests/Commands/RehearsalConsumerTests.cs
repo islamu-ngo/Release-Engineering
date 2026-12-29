@@ -105,7 +105,9 @@ public sealed class RehearsalConsumerTests
                 var result = await runner.RunAsync(request);
                 if (!result.IsSuccess || result.Value!.ExitCode != expectedExit)
                 {
-                    throw new InvalidOperationException($"{request.FileName}: {result.Message} {result.Value?.StandardError}");
+                    throw new InvalidOperationException(result.IsSuccess
+                        ? $"Consumer exited {result.Value!.ExitCode}; expected {expectedExit}."
+                        : $"Consumer process failed: {result.Failure.Code}.");
                 }
 
                 return result.Value;

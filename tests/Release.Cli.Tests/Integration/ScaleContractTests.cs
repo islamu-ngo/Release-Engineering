@@ -104,11 +104,13 @@ public sealed class ScaleContractTests
         await Assert.That(capture.Append(record.AsSpan(record.Length - 2))).IsTrue();
         var failed = capture.Complete(OperationResult.Ok(new ProcessExecutionResult(1, "", "interrupted")));
         await Assert.That(failed.IsSuccess).IsFalse();
-        await Assert.That(failed.Value).IsNull();
+        await Assert.That(failed.TryGetValue(out var prefix)).IsFalse();
+        await Assert.That(prefix).IsNull();
         await Assert.That(capture.Append(record.AsSpan(0, record.Length - 1))).IsTrue();
         var truncated = capture.Complete(OperationResult.Ok(new ProcessExecutionResult(0, "", "")));
         await Assert.That(truncated.IsSuccess).IsFalse();
-        await Assert.That(truncated.Value).IsNull();
+        await Assert.That(truncated.TryGetValue(out var partialHistory)).IsFalse();
+        await Assert.That(partialHistory).IsNull();
         await Assert.That(capture.Append(new byte[1024 * 1024])).IsFalse();
     }
 

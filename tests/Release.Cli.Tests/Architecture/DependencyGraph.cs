@@ -228,8 +228,13 @@ internal static class DependencyGraph
     private static async Task<string> RunAsync(string directory, string command, params string[] arguments)
     {
         var result = await new ProcessRunner().RunAsync(new ProcessExecutionRequest(command, arguments, WorkingDirectory: directory));
-        return result.IsSuccess && result.Value!.ExitCode == 0
+        if (!result.IsSuccess)
+        {
+            throw new InvalidDataException($"Project evaluation failed: {result.Failure.Code}.");
+        }
+
+        return result.Value!.ExitCode == 0
             ? result.Value.StandardOut.Trim()
-            : throw new InvalidDataException($"Cannot evaluate {command} {arguments[0]}: {result.Message ?? result.Value?.StandardError}");
+            : throw new InvalidDataException($"Project evaluation exited {result.Value.ExitCode}.");
     }
 }

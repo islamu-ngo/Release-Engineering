@@ -21,6 +21,9 @@ public static class DiagnosticCodes
     public const string ConfigValueInvalid = "config_value_invalid";
     public const string ConfigDifferInvalid = "config_differ_invalid";
 
+    public const string PathRootInvalid = "path_root_invalid";
+    public const string PathInvalid = "path_invalid";
+    public const string IoWriteFailed = "io_write_failed";
     public const string PathSymlinkRejected = "path_symlink_rejected";
     public const string PathEscapeRejected = "path_escape_rejected";
     public const string OutputExistsNoClobber = "output_exists_no_clobber";

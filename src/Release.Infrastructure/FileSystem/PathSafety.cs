@@ -34,7 +34,7 @@ public static class PathSafety
         if (IsSymlinkOrReparsePoint(normalizedRoot))
         {
             return OperationResult.Fail(
-                "path_symlink_rejected",
+                DiagnosticCodes.PathSymlinkRejected,
                 $"Root directory '{normalizedRoot}' is a symlink or reparse point.");
         }
 
@@ -47,7 +47,7 @@ public static class PathSafety
         if (EscapesRoot(relative))
         {
             return OperationResult.Fail(
-                "path_escape_rejected",
+                DiagnosticCodes.PathEscapeRejected,
                 $"Resolved path '{normalizedTarget}' escapes root directory '{normalizedRoot}'.");
         }
 
@@ -59,7 +59,7 @@ public static class PathSafety
             if (IsSymlinkOrReparsePoint(current))
             {
                 return OperationResult.Fail(
-                    "path_symlink_rejected",
+                    DiagnosticCodes.PathSymlinkRejected,
                     $"Path segment '{current}' is a symlink or reparse point.");
             }
         }
@@ -71,7 +71,7 @@ public static class PathSafety
     {
         if (string.IsNullOrWhiteSpace(rootDirectory))
         {
-            return OperationResult.Fail<string>("path_root_invalid", "Root directory must be non-empty.");
+            return OperationResult.Fail<string>(DiagnosticCodes.PathRootInvalid, "Root directory must be non-empty.");
         }
 
         string normalizedRoot = Path.GetFullPath(rootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -87,14 +87,14 @@ public static class PathSafety
         if (!resolved.StartsWith(requiredPrefix, StringComparison.Ordinal))
         {
             return OperationResult.Fail<string>(
-                "path_escape_rejected",
+                DiagnosticCodes.PathEscapeRejected,
                 $"Path '{relativePath.Value}' escapes root directory '{normalizedRoot}'.");
         }
 
         OperationResult symlinkCheck = EnsureNoSymlinkOrReparsePointInChain(resolved, normalizedRoot);
         if (!symlinkCheck.IsSuccess)
         {
-            return OperationResult.Fail<string>(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
+            return OperationResult.FailFrom<string>(symlinkCheck);
         }
 
         return OperationResult.Ok<string>(resolved);
@@ -110,13 +110,13 @@ public static class PathSafety
         string? directory = Path.GetDirectoryName(fullDestination);
         if (string.IsNullOrEmpty(directory))
         {
-            return OperationResult.Fail("path_invalid", $"Destination '{destinationPath}' has no parent directory.");
+            return OperationResult.Fail(DiagnosticCodes.PathInvalid, $"Destination '{destinationPath}' has no parent directory.");
         }
 
         if (!overwrite && File.Exists(fullDestination))
         {
             return OperationResult.Fail(
-                "output_exists_no_clobber",
+                DiagnosticCodes.OutputExistsNoClobber,
                 $"Refusing to overwrite existing sealed output file '{fullDestination}'.");
         }
 
@@ -131,12 +131,12 @@ public static class PathSafety
         catch (IOException ex) when (!overwrite && File.Exists(fullDestination))
         {
             return OperationResult.Fail(
-                "output_exists_no_clobber",
+                DiagnosticCodes.OutputExistsNoClobber,
                 $"Refusing to overwrite existing output '{fullDestination}': {ex.Message}");
         }
         catch (IOException ex)
         {
-            return OperationResult.Fail("io_write_failed", $"Failed writing '{fullDestination}': {ex.Message}");
+            return OperationResult.Fail(DiagnosticCodes.IoWriteFailed, $"Failed writing '{fullDestination}': {ex.Message}");
         }
     }
 

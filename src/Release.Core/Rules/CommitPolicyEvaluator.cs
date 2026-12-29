@@ -132,9 +132,7 @@ public sealed class CommitPolicyEvaluator
             OperationResult<CommitEvaluation> evaluated = EvaluateMessage(commit.RawMessage, commit.Oid);
             if (!evaluated.IsSuccess)
             {
-                return OperationResult.Fail<IReadOnlyList<CommitEvaluation>>(
-                    evaluated.DiagnosticCode!,
-                    $"Commit {commit.Oid.ShortValue}: {evaluated.Message}");
+                return OperationResult.FailFrom<IReadOnlyList<CommitEvaluation>>(evaluated, $"Commit {commit.Oid.ShortValue}");
             }
 
             results.Add(evaluated.Value!);
