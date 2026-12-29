@@ -3,8 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace Release.Infrastructure.Json;
 
-internal sealed record CoverageRow(ContractDiffFamily Family, string State, int TargetCount);
-
 internal sealed class CoverageConverter : JsonConverter<ComparisonCoverage>
 {
     public override bool HandleNull => true;

@@ -1,20 +1,14 @@
 namespace Release.Application.Inputs;
 
-public abstract class ComparisonTargets
-{
-    private protected ComparisonTargets(int count) => Count = count;
-
-    public int Count { get; }
-}
-
-public sealed class PairedTargets : ComparisonTargets
+public sealed class PairedTargets
 {
     public sealed record Entry(string Path, GitTreeFile? Before, GitTreeFile? After);
     internal sealed record StoreKey(string Name, bool Before, bool After);
 
     private PairedTargets(string repository, GitOid? baseline, GitOid head, ContractDifferConfig config,
-        Entry[] entries, StoreKey[] keys) : base(config.Kind == DifferKind.DefinitionStore ? keys.Length : entries.Length)
+        Entry[] entries, StoreKey[] keys)
     {
+        Count = config.Kind == DifferKind.DefinitionStore ? keys.Length : entries.Length;
         RepositoryRoot = repository;
         Baseline = baseline;
         Head = head;
@@ -29,6 +23,7 @@ public sealed class PairedTargets : ComparisonTargets
     internal GitOid Head { get; }
     internal SafeRelativePath? Root { get; }
     internal IReadOnlyList<StoreKey> StoreKeys { get; }
+    public int Count { get; }
     public DifferKind Kind { get; }
     public IReadOnlyList<Entry> Entries { get; }
 
