@@ -11,8 +11,8 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
         string version = Required("RELEASE_VERSION");
         string tag = Required("GITHUB_REF");
         BuildProcess process = new(root, new Dictionary<string, string?> { ["MinVerVersionOverride"] = null });
-        if (tag != $"refs/tags/v{version}" || await process.RunAsync("git", ["rev-parse", "--verify", tag]) != Required("TAG_OBJECT")
-            || await process.RunAsync("git", ["rev-parse", $"{tag}^{{commit}}"]) != await process.RunAsync("git", ["rev-parse", "HEAD"]))
+        if (tag != $"refs/tags/v{version}" || await process.RunAsync("tag-object", "git", ["rev-parse", "--verify", tag]) != Required("TAG_OBJECT")
+            || await process.RunAsync("tag-commit", "git", ["rev-parse", $"{tag}^{{commit}}"]) != await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]))
         {
             throw new InvalidDataException("Release tag differs from preflight.");
         }
@@ -30,15 +30,15 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
 
         string stage = Path.Combine(scratch, "stage");
         string[] options = [RuntimeClosure.Project, "-c", "Release", "-m:1", "-nr:false", "--verbosity", "minimal"];
-        await process.RunAsync("dotnet", ["pack", .. options, "--output", stage]);
+        await process.RunAsync("pack", "dotnet", ["pack", .. options, "--output", stage]);
         if (!File.Exists(Path.Combine(stage, $"ISLAMU.Release.{version}.nupkg")))
         {
             throw new InvalidDataException("MinVer package version does not match the release.");
         }
 
-        string revision = await process.RunAsync("git", ["rev-parse", "HEAD"]);
+        string revision = await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]);
         string attempt = Guid.NewGuid().ToString("N");
-        string path = await process.RunAsync("dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll",
+        string path = await process.RunAsync("scanner-tools", "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll",
             "ensure-tools", "--tools", "syft", "--print-paths"]);
         const string prefix = "SYFT_PATH=";
         if (!path.StartsWith(prefix, StringComparison.Ordinal) || !Path.IsPathFullyQualified(path[prefix.Length..]))
@@ -53,7 +53,7 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
             string directory = Path.Combine(scratch, rid);
             // Ask the SDK for the deps file it bundles, never the ordinary build's bin manifest.
             string deps = Path.Combine(Directory.CreateDirectory(Path.Combine(scratch, attempt, rid)).FullName, "Release.Cli.deps.json");
-            await process.RunAsync("dotnet", ["publish", .. options, .. RuntimeClosure.StandaloneProperties(rid),
+            await process.RunAsync("publish", "dotnet", ["publish", .. options, .. RuntimeClosure.StandaloneProperties(rid),
                 $"-p:PublishDepsFilePath={deps}", "--output", directory]);
             bool windows = rid == "win-x64";
             string binary = Path.Combine(directory, windows ? "Release.Cli.exe" : "Release.Cli");
@@ -78,7 +78,7 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
                 await WriteTarAsync(destination, bytes, mode);
                 if (rid == "linux-x64")
                 {
-                    await process.RunAsync(binary, ["--version"]);
+                    await process.RunAsync("package-version", binary, ["--version"]);
                 }
             }
 
@@ -87,7 +87,7 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
             members.Add(rid, digest);
         }
 
-        if (revision != await process.RunAsync("git", ["rev-parse", "HEAD"]))
+        if (revision != await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]))
         {
             throw new InvalidDataException("Producer checkout changed during packaging.");
         }

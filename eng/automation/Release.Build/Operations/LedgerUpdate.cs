@@ -21,13 +21,13 @@ internal static class LedgerUpdate
         }
 
         BuildProcess process = new(Directory.GetCurrentDirectory(), new Dictionary<string, string?>());
-        Task<string> RunAsync(string[] command) => cli.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-            ? process.RunAsync("dotnet", [cli, .. command], trimOutput: false)
-            : process.RunAsync(cli, command, trimOutput: false);
+        Task<string> RunAsync(string operation, string[] command) => cli.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+            ? process.RunAsync(operation, "dotnet", [cli, .. command], trimOutput: false)
+            : process.RunAsync(operation, cli, command, trimOutput: false);
 
         async Task<JsonElement> CheckedInventoryAsync(string root)
         {
-            string receipt = await RunAsync(["sync-public-changelog", "--check", "--repo", root, "--allowed-signers", history]);
+            string receipt = await RunAsync("ledger-check", ["sync-public-changelog", "--check", "--repo", root, "--allowed-signers", history]);
             const string marker = " manifest=";
             int offset = receipt.IndexOf(marker, StringComparison.Ordinal);
             if (!receipt.StartsWith("sync_public_changelog_ok: releases=", StringComparison.Ordinal) || offset < 0)
@@ -98,7 +98,7 @@ internal static class LedgerUpdate
             throw new InvalidDataException("Expected exactly the intended new release version and commit.");
         }
 
-        await RunAsync(["verify-checksums", "--repo", candidate, "--directory", ArchiveDirectory(candidate, addition),
+        await RunAsync("ledger-signature", ["verify-checksums", "--repo", candidate, "--directory", ArchiveDirectory(candidate, addition),
             "--version", version, "--tag", addition.GetProperty("tagName").GetString()!, "--commit", commit,
             "--require-signature", "--allowed-signers", current]);
     }

@@ -28,7 +28,7 @@ internal static class Rehearsal
             ["MinVerVersionOverride"] = version,
         };
         BuildProcess process = new(root, environment);
-        string commit = await process.RunAsync("git", ["rev-parse", "HEAD"]);
+        string commit = await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]);
         environment["RELEASE_COMMIT"] = commit;
         environment["GITHUB_SHA"] = commit;
         environment["GITHUB_REF"] = $"refs/tags/v{version}";
@@ -38,21 +38,21 @@ internal static class Rehearsal
         environment["CLI_REVISION"] = commit;
         environment["CLI_ACTION_REF"] = commit;
         environment["CLI_ARCHIVE"] = archive;
-        environment["CLI_ARCHIVE_SHA256"] = (await process.RunAsync("sha256sum", [archive])).Split(' ')[0];
+        environment["CLI_ARCHIVE_SHA256"] = (await process.RunAsync("archive-digest", "sha256sum", [archive])).Split(' ')[0];
         environment["CLI_SHA256"] = packages.MemberDigests["linux-x64"];
         environment["SBOM_FILES"] = "";
         if (sourceBootstrap)
         {
             string checkout = Path.Combine(scratch, "pristine");
-            await process.RunAsync("git", ["clone", "--no-local", "--quiet", root, checkout]);
+            await process.RunAsync("source-clone", "git", ["clone", "--no-local", "--quiet", root, checkout]);
             environment["CLI_MODE"] = "source";
             environment["CLI_ACTION_REPOSITORY"] = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY");
             environment["MinVerVersionOverride"] = null;
-            await new BuildProcess(checkout, environment).RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+            await new BuildProcess(checkout, environment).RunAsync("source-prepare", "bash", ["actions/prepare-and-seal/prepare.sh"]);
         }
         else
         {
-            await process.RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+            await process.RunAsync("standalone-prepare", "bash", ["actions/prepare-and-seal/prepare.sh"]);
         }
 
         Dictionary<string, string> result = File.ReadLines(outputs)
@@ -65,9 +65,9 @@ internal static class Rehearsal
             throw new InvalidDataException("Preparation did not produce the sealed directory and subject plan.");
         }
 
-        await process.RunAsync("dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll", "verify-checksums",
+        await process.RunAsync("verify-seal", "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll", "verify-checksums",
             "--directory", directory, "--version", version, "--tag", $"v{version}", "--commit", commit]);
-        await new BuildProcess(directory, environment).RunAsync("sha256sum", ["--strict", "--check", "SHA256SUMS"]);
+        await new BuildProcess(directory, environment).RunAsync("verify-digests", "sha256sum", ["--strict", "--check", "SHA256SUMS"]);
         string[] subjects = ValidateSubjects(directory, subjectsJson, version);
         using JsonDocument seal = ReadDocument(directory, "release-artifact-manifest.v1.json");
         string repository = seal.RootElement.GetProperty("repositorySlug").GetString()
@@ -80,7 +80,7 @@ internal static class Rehearsal
         foreach (string subject in subjects)
         {
             environment["SUBJECT"] = subject;
-            await process.RunAsync("bash", ["actions/sign-and-attest/subjects.sh"]);
+            await process.RunAsync("verify-subject", "bash", ["actions/sign-and-attest/subjects.sh"]);
             Console.WriteLine($"Validated signing subject: {subject}");
         }
 

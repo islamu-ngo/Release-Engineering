@@ -9,6 +9,25 @@ switch (Environment.GetEnvironmentVariable("RELEASE_TEST_TOOL"))
         return TagTransport.Run(args);
 }
 
+if (args is ["both"])
+{
+    await Task.WhenAll(Console.Out.WriteAsync(new string('x', 256 * 1024)),
+        Console.Error.WriteAsync(new string('y', 256 * 1024)));
+    return 0;
+}
+
+if (args is ["overflow", var stream])
+{
+    await (stream == "stdout" ? Console.Out : Console.Error).WriteAsync(new string('z', 1024 * 1024 + 1));
+    return 0;
+}
+
+if (args is ["diagnostic", var diagnostic])
+{
+    await Console.Error.WriteLineAsync(diagnostic);
+    return 2;
+}
+
 if (args is ["stdout"] or ["stderr"])
 {
     TextWriter writer = args[0] == "stdout" ? Console.Out : Console.Error;

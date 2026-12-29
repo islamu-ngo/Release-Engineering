@@ -89,6 +89,13 @@ The test assumes the caller has verified the bundle and serialized publication p
 
 ## Consumer conformance
 
+`BuildProcessTests` loads the built host by path, without making it a test assembly dependency.
+Run the `TestChild` apphost directly: with no arguments it exits 64. The failure must identify
+`trim-probe`, not index an absent argument. Check both redirected pipes (1,048,576 characters
+each), timeout and cancellation after readiness, and cleanup without losing the primary failure.
+Use a short temporary root for Unix named pipes. Pair this with `LedgerUpdateTests` for the
+stale-ledger and retired-key refusals, then `runtime-closure` for the genuine three-root probe.
+
 `StandaloneInventory` checks the archive subject, member digest, Syft components and captured SDK manifest. `StandaloneBundle` uses AsmResolver's directory on the same member bytes, not a byte search. Require unique `DepsJson` and `RuntimeConfigJson` entries at `Release.Cli.deps.json` and `Release.Cli.runtimeconfig.json`, the expected runtime, the trimmed SDK target's managed and satellite inventory and the four embedded product identities. Inspect the trimmed entry points without applying untrimmed friend or reference rules. Fail on compressed selected content, unreadable entries or inconsistent sizes rather than falling back.
 
 The full two-version test appends the newer manifest to a private copy of each earlier executable. On that same copy, require the earlier manifest to match and the newer one to fail the selector. Never run this copy. Keep the independent stale-SBOM transition, wrong roles, duplicate paths, missing entries, truncated directory, tooling and identity controls. This fixture covers our pinned SDK outputs, not arbitrary binaries or native execution on the other three hosts.

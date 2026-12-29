@@ -61,7 +61,7 @@ internal sealed partial record CliPackages
 
             async Task<JsonNode> ScanAsync(string file)
             {
-                string json = await scanner.RunAsync(syft, ["scan", $"file:{file}", "-o", "cyclonedx-json"]);
+                string json = await scanner.RunAsync("scan", syft, ["scan", $"file:{file}", "-o", "cyclonedx-json"]);
                 var result = JsonNode.Parse(json);
                 return (string?)result?["bomFormat"] == "CycloneDX" && (string?)result["specVersion"] is { Length: > 0 }
                     ? result : throw new InvalidDataException($"Invalid Syft report for {Rid}.");

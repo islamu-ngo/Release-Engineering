@@ -2,6 +2,11 @@
 
 Check each claim separately. A verified tag is available before the build. The offline signature over the resulting files is not.
 
+Build failures identify the operation and distinguish a child exit from a timeout or output limit.
+For ledger checks, `public_changelog_out_of_sync` means the checked projection needs reconciliation.
+`checksum_signature_invalid` means the proposed addition failed signature verification. Stop and
+check the approved signer policy rather than retrying with a broader key set.
+
 | Proof | Signer | Mechanism | What It Proves |
 |---|---|---|---|
 | Source authorization | Enrolled maintainer | SSH-signed annotated Git tag (`git`) | Authorization of the tagged commit, not later build outputs. |

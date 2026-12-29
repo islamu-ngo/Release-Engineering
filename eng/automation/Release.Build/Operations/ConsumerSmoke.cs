@@ -21,7 +21,7 @@ internal static partial class ConsumerSmoke
         string approval = string.Create(CultureInfo.InvariantCulture, $"ISLAMU.Release:{version}:{revision}:{original.Length}:{digest}");
         string? expected = Environment.GetEnvironmentVariable("ISLAMU_TOOL_APPROVAL");
         if (expected is null
-            ? revision != await new BuildProcess(root, new Dictionary<string, string?>()).RunAsync("git", ["rev-parse", "HEAD"])
+            ? revision != await new BuildProcess(root, new Dictionary<string, string?>()).RunAsync("checkout", "git", ["rev-parse", "HEAD"])
             : expected != approval)
         {
             throw new InvalidDataException("Candidate differs from the independent producer approval.");
@@ -52,7 +52,7 @@ internal static partial class ConsumerSmoke
             ["MinVerVersionOverride"] = null,
         });
 
-        string sdk = await process.RunAsync("dotnet", ["--version"]);
+        string sdk = await process.RunAsync("sdk-version", "dotnet", ["--version"]);
         if (sdk != pin.RootElement.GetProperty("sdk").GetProperty("version").GetString())
         {
             throw new InvalidDataException($"External consumer selected unexpected SDK {sdk}.");
@@ -83,7 +83,7 @@ internal static partial class ConsumerSmoke
 
         RequireApproved(candidate);
         Console.WriteLine($"consumer_restore approval={approval}");
-        await process.RunAsync("dotnet", ["tool", "restore", "--tool-manifest", manifest, "--configfile", config, "--disable-parallel"]);
+        await process.RunAsync("tool-restore", "dotnet", ["tool", "restore", "--tool-manifest", manifest, "--configfile", config, "--disable-parallel"]);
         string normalized = version.ToLowerInvariant();
         string installed = Path.Combine(packages, "islamu.release", normalized);
         string restored = Path.Combine(installed, $"islamu.release.{normalized}.nupkg");
@@ -100,7 +100,7 @@ internal static partial class ConsumerSmoke
 
         VerifyInstalledTools(original, installed);
         Console.WriteLine("consumer_launch");
-        string identity = await process.RunAsync("dotnet", ["tool", "run", "islamu-release", "--", "--version"]);
+        string identity = await process.RunAsync("tool-version", "dotnet", ["tool", "run", "islamu-release", "--", "--version"]);
         if (identity != $"{version}+{revision}")
         {
             throw new InvalidDataException("Invoked tool version differs from the package manifest.");
@@ -171,12 +171,12 @@ internal static partial class ConsumerSmoke
             """);
 
         string fixtureHooks = Directory.CreateDirectory(Path.Combine(directory, "fixture-hooks")).FullName;
-        await process.RunAsync("git", ["init", "--quiet"]);
+        await process.RunAsync("fixture-init", "git", ["init", "--quiet"]);
         string info = Directory.CreateDirectory(Path.Combine(directory, ".git", "info")).FullName;
         await File.WriteAllTextAsync(Path.Combine(info, "exclude"),
             "/prepared/\n/feed/\n/packages/\n/home/\n/http/\n/plugins/\n/temp/\n");
         await CommitAsync("chore(build): initialize sample");
-        string baseline = await process.RunAsync("git", ["rev-parse", "HEAD"]);
+        string baseline = await process.RunAsync("fixture-head", "git", ["rev-parse", "HEAD"]);
         string inputs = Directory.CreateDirectory(Path.Combine(release, "inputs", "0.1.0")).FullName;
         await File.WriteAllTextAsync(Path.Combine(inputs, "release.yaml"), $"""
             schemaVersion: 1
@@ -186,12 +186,12 @@ internal static partial class ConsumerSmoke
             baseCommitOid: {baseline}
             """);
         await File.WriteAllTextAsync(Path.Combine(inputs, "summary.md"), "External consumer proof");
-        await process.RunAsync("git", ["add", "."]);
+        await process.RunAsync("fixture-stage", "git", ["add", "."]);
         await CommitAsync("fix(cli): restore local notes");
         string[] prefix = command[1..];
-        await process.RunAsync(command[0], [.. prefix, "--help"]);
-        await process.RunAsync(command[0], [.. prefix, "verify-tools", "--tools", "git-cliff,oasdiff"]);
-        await process.RunAsync(command[0], [.. prefix, "prepare", "--version", "0.1.0",
+        await process.RunAsync("consumer-help", command[0], [.. prefix, "--help"]);
+        await process.RunAsync("consumer-tools", command[0], [.. prefix, "verify-tools", "--tools", "git-cliff,oasdiff"]);
+        await process.RunAsync("consumer-prepare", command[0], [.. prefix, "prepare", "--version", "0.1.0",
             "--dry-run", "--output-dir", "prepared"]);
         string notes = await File.ReadAllTextAsync(Path.Combine(directory, "prepared", "release-notes.md"));
         if (!notes.Contains("External consumer proof", StringComparison.Ordinal)
@@ -200,15 +200,15 @@ internal static partial class ConsumerSmoke
             throw new InvalidDataException("Default template did not render the synthetic release.");
         }
 
-        await process.RunAsync(command[0], [.. prefix, "verify-tools", "--invalid-smoke-option"], expectedExit: 64);
-        if ((await process.RunAsync("git", ["status", "--porcelain"])).Length != 0)
+        await process.RunAsync("consumer-usage", command[0], [.. prefix, "verify-tools", "--invalid-smoke-option"], expectedExit: 64);
+        if ((await process.RunAsync("fixture-status", "git", ["status", "--porcelain"])).Length != 0)
         {
             throw new InvalidDataException("Consumer smoke left changes in the fixture checkout.");
         }
 
         Console.WriteLine("resources_ok embedded_lock=verified default_template=rendered usage_exit=64");
 
-        Task<string> CommitAsync(string message) => process.RunAsync("git",
+        Task<string> CommitAsync(string message) => process.RunAsync("fixture-commit", "git",
             ["-c", $"core.hooksPath={fixtureHooks}", "-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "-c", "commit.gpgSign=false",
                 "commit", "--allow-empty", "--message", message]);
     }

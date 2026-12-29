@@ -20,7 +20,7 @@ internal static class TransferDrill
         string order = Required("DRILL_ORDER");
         BuildProcess process = new(root, new Dictionary<string, string?>());
         if (revision != Required("GITHUB_SHA") || revision != Required("GITHUB_WORKFLOW_SHA")
-            || revision != await process.RunAsync("git", ["rev-parse", "HEAD"])
+            || revision != await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"])
             || order is not ("files-first" or "files-last") || !ConsumerSmoke.PackageVersion().IsMatch(version))
         {
             throw new InvalidDataException("Drill inputs do not identify the approved producer.");
@@ -139,7 +139,7 @@ internal static class TransferDrill
         }
 
         BuildProcess process = new(seal, new Dictionary<string, string?>());
-        await process.RunAsync("sha256sum", ["--strict", "--check", "SHA256SUMS"]);
+        await process.RunAsync("transfer-checksums", "sha256sum", ["--strict", "--check", "SHA256SUMS"]);
     }
 
     private static async Task<string> HashAsync(string path)
