@@ -4,7 +4,7 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Release.Infrastructure.FileSystem;
 
-public sealed class ReleaseWorkspace : IArtifactStore, IArchiveReader
+public sealed class ReleaseWorkspace : IComparisonWriter, IPackageCatalog, IReleaseSealer, IArchiveReader
 {
     public Task<OperationResult<SealedReleaseOutcome>> SealAsync(
         ReleaseConfig config, ReleaseIdentity identity, string directory, string? preparedDirectory,

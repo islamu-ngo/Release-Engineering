@@ -21,6 +21,39 @@ public sealed partial class ArchitectureBoundaryTests
     }
 
     [Test]
+    public async Task ArtifactPorts_DoNotRetainTheCombinedStore()
+    {
+        var application = Distribution.Value.Single(image => image.AssemblyName == "Release.Application");
+        await Assert.That(application.DeclaredTypes.Contains("Release.Application.Ports.IArtifactStore")).IsFalse();
+    }
+
+    [Test]
+    [Arguments(typeof(Release.Cli.Commands.DiffContractsCommand), "IComparisonWriter", "WriteAsync(String,ContractDiffDocument,CancellationToken)")]
+    [Arguments(typeof(Release.Cli.Commands.BuildPackageManifestCommand), "IPackageCatalog",
+        "BuildPackagesAsync(DeliverablesConfig,String,SemVerVersion,GitOid,CancellationToken);WriteAsync(String,ReleasePackageManifestDocument,CancellationToken)")]
+    [Arguments(typeof(SealRelease), "IReleaseSealer", "SealAsync(ReleaseConfig,ReleaseIdentity,String,String,String,CancellationToken)")]
+    public async Task ArtifactHandlers_UseOnlyTheirAssignedWorkspaceEffects(Type handler, string portName, string operations)
+    {
+        var workspacePorts = typeof(ReleaseWorkspace).GetInterfaces();
+        string expected = "Release.Application.Ports." + portName;
+        var workspaceTypes = workspacePorts.Append(typeof(ReleaseWorkspace)).Select(type => type.FullName).ToHashSet(StringComparer.Ordinal);
+        var image = Distribution.Value.Single(item => item.AssemblyName == handler.Assembly.GetName().Name);
+        var edges = image.TypeReferences.Where(edge => edge.SourceFullTypeName == handler.FullName
+            && workspaceTypes.Contains(edge.TargetTypeFullName)).ToArray();
+        await Assert.That(string.Join(';', edges.Select(edge => edge.TargetTypeFullName).Distinct().Order(StringComparer.Ordinal)))
+            .IsEqualTo(expected);
+
+        var port = workspacePorts.Single(type => type.FullName == expected);
+        var surface = port.GetInterfaces().Append(port).SelectMany(type => type.GetMethods())
+            .Select(method => $"{method.Name}({string.Join(',', method.GetParameters().Select(parameter => parameter.ParameterType.Name))})");
+        await Assert.That(string.Join(';', surface.Order(StringComparer.Ordinal))).IsEqualTo(operations);
+
+        var invoked = edges.Where(edge => edge.Kind == ReferenceKind.MethodUse).Select(edge => edge.TargetMemberName).Distinct();
+        await Assert.That(string.Join(';', invoked.Order(StringComparer.Ordinal)))
+            .IsEqualTo(string.Join(';', operations.Split(';').Select(signature => signature[..signature.IndexOf('(')])));
+    }
+
+    [Test]
     public async Task Diagnostics_ExcludeDocumentPathsAndParserPayloads()
     {
         var image = Distribution.Value[0] with

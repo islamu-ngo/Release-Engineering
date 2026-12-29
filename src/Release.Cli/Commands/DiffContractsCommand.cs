@@ -6,7 +6,7 @@ namespace Release.Cli.Commands;
 internal sealed class DiffContractsCommand(
     CommandContextLoader contextLoader,
     ContractDiffPipeline pipeline,
-    IArtifactStore store,
+    IComparisonWriter writer,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
@@ -77,7 +77,7 @@ internal sealed class DiffContractsCommand(
             }
 
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-            OperationResult write = await store.WriteAsync(outPath, diffResult.Value!, cancellationToken);
+            OperationResult write = await writer.WriteAsync(outPath, diffResult.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);
