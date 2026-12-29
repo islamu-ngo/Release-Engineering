@@ -43,10 +43,10 @@ public sealed class PrepareRelease(
             return OperationResult.FailFrom<PreparationOutcome>(commits);
         }
 
-        OperationResult links = ValidateLinks(manifest.Fragments, commits.Value!);
-        if (!links.IsSuccess)
+        var publication = PublicationProjector.Bind(request.Policy, manifest, commits.Value!);
+        if (!publication.IsSuccess)
         {
-            return OperationResult.FailFrom<PreparationOutcome>(links);
+            return OperationResult.FailFrom<PreparationOutcome>(publication);
         }
 
         var comparison = await comparisons.RunAsync(request.RepositoryRoot, request.Config.Contracts,
@@ -77,8 +77,8 @@ public sealed class PrepareRelease(
             return OperationResult.FailFrom<PreparationOutcome>(packages);
         }
 
-        var projection = new GitCliffContextEnricher(request.Policy).BuildRenderingContext(
-            context.Value!, manifest, commits.Value!,
+        var projection = publication.Value!.Project(
+            context.Value!,
             new PublicationDiff(diff.Origin, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
             images.Value!, packages.Value!);
         if (!projection.IsSuccess)
@@ -96,38 +96,5 @@ public sealed class PrepareRelease(
         return written.IsSuccess
             ? OperationResult.Ok(new PreparationOutcome(context.Value!, diff, written.Value!))
             : OperationResult.FailFrom<PreparationOutcome>(written);
-    }
-
-    private static OperationResult ValidateLinks(IReadOnlyList<ChangeFragment> fragments, IReadOnlyList<CommitEvaluation> commits)
-    {
-        Dictionary<ChangeId, ChangeFragment> available = fragments.ToDictionary(fragment => fragment.Id);
-        HashSet<ChangeId> linked = [];
-        foreach (CommitEvaluation commit in commits)
-        {
-            if (commit.ChangeId is not { } id)
-            {
-                continue;
-            }
-
-            if (!available.TryGetValue(id, out ChangeFragment? fragment))
-            {
-                return OperationResult.Fail("change_fragment_missing", $"No fragment for {id} in this release.");
-            }
-
-            if (!linked.Add(id))
-            {
-                return OperationResult.Fail("change_fragment_reused", $"Multiple commits reference {id}.");
-            }
-
-            if (commit.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped
-                || commit.Type != fragment.Type || commit.Scope != fragment.Scope)
-            {
-                return OperationResult.Fail("change_fragment_mismatch", $"Fragment {id} must match a visible commit type and scope.");
-            }
-        }
-
-        return linked.Count == available.Count
-            ? OperationResult.Ok()
-            : OperationResult.Fail("change_fragment_unlinked", "Each fragment must be referenced by one visible commit in the selected range.");
     }
 }

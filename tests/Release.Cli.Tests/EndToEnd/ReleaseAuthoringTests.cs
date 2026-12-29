@@ -221,6 +221,9 @@ public sealed class ReleaseAuthoringTests
     [Arguments("orphan", "change_fragment_unlinked")]
     [Arguments("duplicate", "change_fragment_duplicate")]
     [Arguments("reuse", "change_fragment_reused")]
+    [Arguments("type", "change_fragment_mismatch")]
+    [Arguments("scope", "change_fragment_mismatch")]
+    [Arguments("omitted", "change_fragment_mismatch")]
     public async Task Prepare_RejectsAmbiguousGuidanceBeforeWriting(string scenario, string diagnostic)
     {
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
@@ -250,7 +253,16 @@ public sealed class ReleaseAuthoringTests
 
         if (scenario != "orphan")
         {
-            await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", "fix(cli): first", "-m", "Change-Id: CHG-2026-0001");
+            string header = scenario switch
+            {
+                "type" => "feat(cli): first",
+                "scope" => "fix(trust): first",
+                _ => "fix(cli): first",
+            };
+            string trailers = scenario == "omitted"
+                ? "Change-Id: CHG-2026-0001\nChangelog: skip\nChangelog-Reason: internal"
+                : "Change-Id: CHG-2026-0001";
+            await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", header, "-m", trailers);
         }
 
         if (scenario == "reuse")
@@ -262,6 +274,7 @@ public sealed class ReleaseAuthoringTests
         var result = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--release-dir", input, "--output-dir", destination]);
         await Assert.That(result.Error).Contains($"[{diagnostic}]");
         await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(result.Output).IsEqualTo(string.Empty);
         await Assert.That(Path.Exists(destination)).IsFalse();
     }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Release.Cli.Commands;
 using Release.Cli.Tests.Fixtures;
+using Release.Core.Values;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -82,6 +83,107 @@ public sealed class PublicProjectionTests
         string notes = await File.ReadAllTextAsync(Path.Combine(destination, "release-notes.md"));
         await Assert.That(notes.Split("Renew settings").Length).IsEqualTo(2);
         await Assert.That(notes.Split("Upgrade clients").Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Project_UsesBoundGuidanceAfterSourceEntriesAreReplaced()
+    {
+        var policy = PolicyTestFixtures.CreateStandardPolicy();
+        var evaluator = new CommitPolicyEvaluator(policy, PolicyTestFixtures.CreateCliScopeRegistry());
+        var commit = evaluator.EvaluateMessage("fix(cli): restore defaults\n\nChange-Id: CHG-2026-0001");
+        CommitEvaluation[] commits = [commit.Value!];
+        ChangeFragment[] fragments =
+        [
+            new(1, ChangeId.Parse("CHG-2026-0001").Value, "fix", "cli", "Changes", "Restore settings", "Restart workers", false, []),
+        ];
+        ReleaseManifestInput manifest = new(1, SemVerVersion.Parse("0.1.0").Value, new DateOnly(2026, 12, 15),
+            null, new GitOid("1111111111111111111111111111111111111111"), "Release", [], fragments);
+        var context = new ReleaseContextEvaluator(PolicyTestFixtures.CreateSampleReleaseConfig(
+            "islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy).Evaluate(manifest, commits, []);
+        var publication = PublicationProjector.Bind(policy, manifest, commits);
+        await Assert.That(publication.IsSuccess).IsTrue();
+
+        fragments[0] = fragments[0] with { Title = "Replacement title" };
+        commits[0] = commits[0] with { Subject = "replacement subject" };
+        var projection = publication.Value!.Project(context.Value!, contractDiff: null, images: [], packages: []);
+
+        await Assert.That(projection.IsSuccess).IsTrue();
+        var published = projection.Value!.Commits.Single();
+        await Assert.That(published.Title).IsEqualTo("Restore settings");
+        await Assert.That(published.Message).IsEqualTo("restore defaults");
+    }
+
+    [Test]
+    public async Task Prepare_BindsGuidanceByChangeIdAndKeepsOnlyRangeIdsForPrivateCommits()
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        await ArrangeReleaseAsync(fixture, source: "", field: "");
+        string repo = fixture.RootDirectory;
+        string first = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        async Task<string> CommitAsync(string message)
+        {
+            await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", message);
+            return await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        }
+
+        string omitted = await CommitAsync("chore(build): private queue owner@example.invalid");
+        string merge = await CommitAsync("Merge private branch");
+        string plain = await CommitAsync("fix(cli): clarify defaults");
+        // Git returns 0002 before 0001, opposite the fragment filename order.
+        string second = await CommitAsync("fix(cli): adjust retries\n\nChange-Id: CHG-2026-0002");
+        await File.WriteAllTextAsync(Path.Combine(repo, "inputs", "changes", "CHG-2026-0002.yaml"), """
+            schemaVersion: 1
+            id: CHG-2026-0002
+            type: fix
+            scope: cli
+            group: Reliability
+            title: Retry guidance
+            summary: Review retry limits
+            backport: true
+            """);
+
+        string destination = Path.Combine(repo, "output");
+        var result = await PrepareAsync(repo, destination);
+        await Assert.That(result.Error).IsEqualTo(string.Empty);
+        await Assert.That(result.Exit).IsEqualTo(0);
+        foreach (string name in Outputs)
+        {
+            string content = await File.ReadAllTextAsync(Path.Combine(destination, name));
+            await Assert.That(content).DoesNotContain("private queue");
+            await Assert.That(content).DoesNotContain("owner@example.invalid");
+            await Assert.That(content).DoesNotContain("private branch");
+        }
+
+        using JsonDocument rendering = JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(destination, "release-rendering-context.v1.json")));
+        JsonElement release = rendering.RootElement[0];
+        var commits = release.GetProperty("commits").EnumerateArray().ToDictionary(c => c.GetProperty("id").GetString()!);
+        await Assert.That(commits.Count).IsEqualTo(3);
+        JsonElement original = commits[first].GetProperty("extra");
+        await Assert.That(original.GetProperty("displayId").GetString()).IsEqualTo("CHG-2026-0001");
+        await Assert.That(original.GetProperty("title").GetString()).IsEqualTo("Improve guidance");
+        await Assert.That(original.GetProperty("summary").GetString()).IsEqualTo("Updated examples");
+        await Assert.That(commits[second].GetProperty("group").GetString()).IsEqualTo("Reliability");
+        JsonElement backport = commits[second].GetProperty("extra");
+        await Assert.That(backport.GetProperty("displayId").GetString()).IsEqualTo("CHG-2026-0002");
+        await Assert.That(backport.GetProperty("title").GetString()).IsEqualTo("Retry guidance");
+        await Assert.That(backport.GetProperty("summary").GetString()).IsEqualTo("Review retry limits");
+        await Assert.That(backport.GetProperty("backport").GetBoolean()).IsTrue();
+        await Assert.That(commits[plain].GetProperty("extra").GetProperty("displayId").GetString()).IsEqualTo(plain[..12]);
+
+        string notes = await File.ReadAllTextAsync(Path.Combine(destination, "release-notes.md"));
+        await Assert.That(notes).Contains($"clarify defaults (`{plain[..12]}`)");
+        await Assert.That(notes).Contains("Improve guidance (`CHG-2026-0001`)");
+        await Assert.That(notes).Contains("### Reliability");
+        await Assert.That(notes).Contains("Retry guidance (backport) (`CHG-2026-0002`)");
+        await Assert.That(notes.Split("Review retry limits").Length).IsEqualTo(2);
+        string[] ids = [second[..12], plain[..12], merge[..12], omitted[..12], first[..12]];
+        var range = release.GetProperty("extra").GetProperty("rangeDisplayIds").EnumerateArray();
+        await Assert.That(range.Select(id => id.GetString()).SequenceEqual(ids)).IsTrue();
+        foreach (string id in ids)
+        {
+            await Assert.That(notes).Contains($"- `{id}`");
+        }
     }
 
     private static async Task ArrangeReleaseAsync(EphemeralSshTrustFixture fixture, string source, string field)

@@ -36,8 +36,8 @@ public sealed class GitCliffRendererTests
             PreviousPublishedTag: null, BaseCommitOid: new GitOid(SampleOid), MaintainerSummary: "Release", PublicImpacts: [], Fragments: []);
         ReleaseContextEvaluator context = new(PolicyTestFixtures.CreateSampleReleaseConfig(
             "islamu-ngo/sample", "Sample", "islamu.sample.release-checksums"), policy);
-        var projection = new GitCliffContextEnricher(policy).BuildRenderingContext(
-            context.Evaluate(manifest, commits, []).Value!, manifest, commits, contractDiff: null, images: [], packages: []);
+        var projection = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
+            context.Evaluate(manifest, commits, []).Value!, contractDiff: null, images: [], packages: []);
         var config = new GitCliffConfigSynthesizer(policy, scopes).SynthesizeDefaultConfig();
         var notes = await new GitCliffRenderer(new ToolchainStore(), new ProcessRunner()).RenderReleaseNotesAsync(
             config.Value!, JsonSerializer.SerializeToUtf8Bytes(RenderingMapper.Map(projection.Value!), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray),
@@ -108,8 +108,6 @@ public sealed class GitCliffRendererTests
     public async Task BuildRenderingContext_WhenCommitContainsEmailAddress_StripsEmailsFromJsonContextAsync()
     {
         ReleasePolicy policy = PolicyTestFixtures.CreateStandardPolicy();
-        GitCliffContextEnricher enricher = new(policy);
-
         ReleaseContextDocument releaseContext = new(
             SchemaVersion: 1,
             RepositorySlug: "islamu-ngo/sample-tool",
@@ -155,10 +153,8 @@ public sealed class GitCliffRendererTests
                 CommitVisibility.Public),
         ];
 
-        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
             releaseContext,
-            manifest,
-            commits,
             contractDiff: null,
             images: [],
             packages: []);
@@ -178,7 +174,6 @@ public sealed class GitCliffRendererTests
         OperationResult<string> tomlResult = synthesizer.SynthesizeDefaultConfig();
         await Assert.That(tomlResult.IsSuccess).IsTrue();
 
-        GitCliffContextEnricher enricher = new(policy);
         ReleaseContextDocument releaseContext = new(
             SchemaVersion: 1,
             RepositorySlug: "islamu-ngo/sample-hybrid",
@@ -235,10 +230,8 @@ public sealed class GitCliffRendererTests
                 "sample-hybrid-0.1.0-linux-x64.cdx.json"),
         ];
 
-        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
             releaseContext,
-            manifest,
-            commits,
             contractDiff: new PublicationDiff(ComparisonOrigin.InitialRelease, null, new GitOid(SampleOid),
                 [new(ContractDiffFamily.OpenApi, CoverageState.NoBaseline, 0),
                     new(ContractDiffFamily.JsonSchemas, CoverageState.Disabled, 0)], []),
@@ -269,7 +262,6 @@ public sealed class GitCliffRendererTests
         OperationResult<string> tomlResult = synthesizer.SynthesizeDefaultConfig();
         await Assert.That(tomlResult.IsSuccess).IsTrue();
 
-        GitCliffContextEnricher enricher = new(policy);
         ReleaseContextDocument releaseContext = new(
             SchemaVersion: 1,
             RepositorySlug: "islamu-ngo/sample-platform",
@@ -324,10 +316,8 @@ public sealed class GitCliffRendererTests
                 ["ghcr.io/islamu-ngo/sample-platform-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]),
         ];
 
-        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
             releaseContext,
-            manifest,
-            commits,
             contractDiff,
             images,
             packages: []);
@@ -353,7 +343,6 @@ public sealed class GitCliffRendererTests
         OperationResult<string> tomlResult = synthesizer.SynthesizeDefaultConfig();
         await Assert.That(tomlResult.IsSuccess).IsTrue();
 
-        GitCliffContextEnricher enricher = new(policy);
         ReleaseContextDocument releaseContext = new(
             SchemaVersion: 1,
             RepositorySlug: "islamu-ngo/sample-cli",
@@ -400,10 +389,8 @@ public sealed class GitCliffRendererTests
                 2048),
         ];
 
-        OperationResult<PublicationProjection> contextResult = enricher.BuildRenderingContext(
+        OperationResult<PublicationProjection> contextResult = PublicationProjector.Bind(policy, manifest, commits).Value!.Project(
             releaseContext,
-            manifest,
-            commits,
             contractDiff: null,
             images: [],
             packages);

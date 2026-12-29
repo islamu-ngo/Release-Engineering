@@ -102,7 +102,7 @@ No disputed religious-legal issue identified. Qualified authorities, not this do
 
 - E1: RR1 baseline; local review `dev/report/release-engineering-review.md` R01–R16 and `dev/report/release-engineering-verification.md` §4. Local files, not public evidence.
 - E2: [runbook](../../docs/internal/RELEASE_RUNBOOK.md), [ignore rules](../../.gitignore), [workflow](../../.github/workflows/release.yml), [release requirements](../../docs/internal/RELEASE_CHECKLIST.md).
-- E3: [public configuration](../../docs/public/configuration-reference.md), [input policy](../../src/Release.Infrastructure/Yaml/ReleaseInputValidator.cs), [projection](../../src/Release.Application/Operations/GitCliffContextEnricher.cs) and [comparison pipeline](../../src/Release.Application/Strategies/ContractDiffPipeline.cs) at the RR2 baseline.
+- E3: [public configuration](../../docs/public/configuration-reference.md), [input policy](../../src/Release.Infrastructure/Yaml/ReleaseInputValidator.cs), projection (`GitCliffContextEnricher.cs`) and [comparison pipeline](../../src/Release.Application/Strategies/ContractDiffPipeline.cs) at the RR2 baseline based on `a8be43cf96919776b9889989310cb03fff894728`. The [current projection location](../../src/Release.Application/Operations/PublicationProjector.cs) is a navigation aid only, not a revalidation.
 - E4: [security model](../../docs/internal/SECURITY_MODEL.md), [caller identity decision](../../docs/internal/adr/ADR-003-composite-actions-oidc-identity-isolation.md), architecture review and maintainer choice of one-command CI launch.
 
 ## Missing Evidence
