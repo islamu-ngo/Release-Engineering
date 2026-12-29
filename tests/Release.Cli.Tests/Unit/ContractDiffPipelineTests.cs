@@ -82,6 +82,113 @@ public sealed class ContractDiffPipelineTests
     }
 
     [Test]
+    public async Task Configuration_CountsFilesAndComparesTheSameKeySeparatelyPerSelectedFile()
+    {
+        InMemoryGitObjectReader git = new();
+        git.AddFile(BaseOid, "old.env", "PORT=1");
+        git.AddFile(HeadOid, "new.env", "PORT=1");
+        git.AddFile(BaseOid, "shared.env", "PORT=2");
+        git.AddFile(HeadOid, "shared.env", "PORT=3");
+        git.AddFile(HeadOid, ".env.example", "DECOY=1");
+        SingleDiscoveryReader reader = new(git);
+        ContractDiffPipeline pipeline = new([new ConfigurationContractDiffer(reader)], reader);
+        ContractsConfig config = new([ContractDifferConfig.Create(DifferKind.Configuration, [new("shared.env"), new("old.env"), new("new.env")]).Value!]);
+
+        var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var document = result.Value ?? throw new InvalidOperationException("Missing configuration comparison.");
+        await Assert.That(document.Coverage.Single(c => c.Family == "configuration").TargetCount).IsEqualTo(3);
+        await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Path}:{c.Target}").SequenceEqual([
+            "config-key-removed:old.env:PORT",
+            "config-default-changed:shared.env:PORT",
+            "config-key-added:new.env:PORT",
+        ])).IsTrue();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Schemas_CompareTheOrdinalUnionIncludingSharedPathsWithoutBlobIds(bool root)
+    {
+        InMemoryGitObjectReader git = new();
+        git.AddFile(BaseOid, "schemas/A.json", "{}");
+        git.AddFile(HeadOid, "schemas/a.json", "{}");
+        git.AddFile(BaseOid, "schemas/input.json", "{}");
+        git.AddFile(HeadOid, "schemas/input.json", """{"required":["mode"]}""");
+        git.AddFile(HeadOid, "schemas/readme.md", "not a schema");
+        SingleDiscoveryReader reader = new(git);
+        ContractDiffPipeline pipeline = new([new JsonSchemaContractDiffer(reader)], reader);
+        ContractDifferConfig selection = root
+            ? ContractDifferConfig.Create(DifferKind.JsonSchemas, root: new("schemas")).Value!
+            : ContractDifferConfig.Create(DifferKind.JsonSchemas, [new("schemas/A.json"), new("schemas/a.json"), new("schemas/input.json")]).Value!;
+
+        var result = await pipeline.RunAsync("/virtual", new([selection]), BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var document = result.Value ?? throw new InvalidOperationException("Missing schema comparison.");
+        await Assert.That(document.Coverage.Single(c => c.Family == "json-schemas").TargetCount).IsEqualTo(3);
+        await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Target}").SequenceEqual([
+            "schema-removed:schemas/A.json",
+            "schema-required-added:schemas/input.json#$.mode",
+            "schema-added:schemas/a.json",
+        ])).IsTrue();
+    }
+
+    [Test]
+    public async Task Store_CountsLogicalKeysButComparesEverySharedCurationPath()
+    {
+        InMemoryGitObjectReader git = new();
+        git.AddFile(BaseOid, "store/app/v1/a.json", "{}");
+        git.AddFile(BaseOid, "store/app/v1/b.json", "{}");
+        git.AddFile(HeadOid, "store/app/v2/a.json", "{}");
+        git.AddFile(HeadOid, "store/ignored/v3/readme.md", "documentation");
+        foreach (string path in new[] { "store/curation/group/a.json", "store/curation/group/b.json" })
+        {
+            git.AddFile(BaseOid, path, "1");
+            git.AddFile(HeadOid, path, "2");
+        }
+
+        SingleDiscoveryReader reader = new(git);
+        ContractDiffPipeline pipeline = new([new DefinitionStoreContractDiffer(reader)], reader);
+        ContractsConfig config = new([ContractDifferConfig.Create(DifferKind.DefinitionStore, root: new("store")).Value!]);
+
+        var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var document = result.Value ?? throw new InvalidOperationException("Missing store comparison.");
+        await Assert.That(document.Coverage.Single(c => c.Family == "definition-store").TargetCount).IsEqualTo(3);
+        await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Target}").SequenceEqual([
+            "store-entry-removed:app/v1",
+            "store-curation-changed:curation/group/a.json",
+            "store-curation-changed:curation/group/b.json",
+            "store-entry-added:app/v2",
+        ])).IsTrue();
+    }
+
+    [Test]
+    public async Task OpenApi_ReportsBothOneSidedTargetsWithoutLaunchingTheTool()
+    {
+        InMemoryGitObjectReader git = new();
+        git.AddFile(BaseOid, "old.json", "{}");
+        git.AddFile(HeadOid, "new.json", "{}");
+        SingleDiscoveryReader reader = new(git);
+        UnusedOasDiff tool = new();
+        ContractDiffPipeline pipeline = new([new OasDiffContractDiffer(tool, tool, reader)], reader);
+        ContractsConfig config = new([ContractDifferConfig.Create(DifferKind.OasDiff, [new("new.json"), new("old.json")]).Value!]);
+
+        var result = await pipeline.RunAsync("/virtual", config, BaseOid, HeadOid, ComparisonOrigin.ExplicitOids);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var document = result.Value ?? throw new InvalidOperationException("Missing OpenAPI comparison.");
+        await Assert.That(document.Coverage.Single(c => c.Family == "openapi").TargetCount).IsEqualTo(2);
+        await Assert.That(document.Changes.Select(c => $"{c.Kind}:{c.Path}").SequenceEqual([
+            "spec-removed:old.json",
+            "spec-added:new.json",
+        ])).IsTrue();
+    }
+
+    [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]
     [Arguments(false, true)]
@@ -177,5 +284,53 @@ public sealed class ContractDiffPipelineTests
         await Assert.That(result.Value.Changes.Count).IsEqualTo(3);
         await Assert.That(result.Value.Changes[0].Severity).IsEqualTo(ContractDiffSeverity.Breaking);
         await Assert.That(result.Value.Changes[0].Target).IsEqualTo("OLD_KEY");
+    }
+
+    private sealed class SingleDiscoveryReader(InMemoryGitObjectReader git) : IGitObjectReader
+    {
+        private readonly HashSet<(GitOid Endpoint, string? Selector)> _seen = [];
+
+        public Task<OperationResult> RequireCommitAsync(string repositoryRoot, GitOid commitOid, CancellationToken cancellationToken) =>
+            git.RequireCommitAsync(repositoryRoot, commitOid, cancellationToken);
+
+        public Task<OperationResult<string>> ReadBlobTextAsync(
+            string repositoryRoot, GitOid commitOid, SafeRelativePath path, CancellationToken cancellationToken = default) =>
+            git.ReadBlobTextAsync(repositoryRoot, commitOid, path, cancellationToken);
+
+        public Task<OperationResult<bool>> FileExistsAtCommitAsync(
+            string repositoryRoot, GitOid commitOid, SafeRelativePath path, CancellationToken cancellationToken = default)
+        {
+            Record(commitOid, path.Value);
+            return git.FileExistsAtCommitAsync(repositoryRoot, commitOid, path, cancellationToken);
+        }
+
+        public Task<OperationResult<IReadOnlyList<GitTreeFile>>> ListTreeFilesAsync(
+            string repositoryRoot, GitOid commitOid, string? pathPrefix = null, CancellationToken cancellationToken = default)
+        {
+            Record(commitOid, pathPrefix);
+            return git.ListTreeFilesAsync(repositoryRoot, commitOid, pathPrefix, cancellationToken);
+        }
+
+        private void Record(GitOid endpoint, string? selector)
+        {
+            if (!_seen.Add((endpoint, selector)))
+            {
+                throw new InvalidOperationException($"Repeated Git discovery for {endpoint.Value}:{selector}");
+            }
+        }
+    }
+
+    private sealed class UnusedOasDiff : IToolchainStore, IProcessRunner
+    {
+        public string ResolveDefaultCacheDirectory() => "/virtual";
+        public string ResolveCurrentPlatform() => "linux-x64";
+
+        public OperationResult<ToolchainBinaryInfo> VerifyTool(
+            ResolvedToolLockEntry entry, string? cacheDirectory = null) =>
+            OperationResult.Ok(new ToolchainBinaryInfo("oasdiff", "1.0", "linux-x64", "/virtual/oasdiff", Sha256Digest.Compute("fixture"u8)));
+
+        public Task<OperationResult<ProcessExecutionResult>> RunAsync(
+            ProcessExecutionRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("No shared OpenAPI specification to compare.");
     }
 }

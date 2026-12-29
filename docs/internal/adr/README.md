@@ -4,6 +4,7 @@ Permanent record of foundational architectural choices for **`islamu-ngo/Release
 
 | ID | Title | Status | Summary |
 |---|---|---|---|
+| [`ADR-005`](ADR-005-comparison-evidence.md) | One selection for coverage and comparison | Proposed | Use the same endpoint evidence to count targets and produce findings. |
 | [`ADR-004`](ADR-004-offline-project-boundaries.md) | Offline project boundaries | Accepted | Compile policy, orchestration, adapters and host separately while shipping one tool. |
 | [`ADR-001`](ADR-001-three-layer-shared-release-platform.md) | Three-Layer Shared Release Platform | Accepted | Centralize release engine once (`ISLAMU.Release` + SHA-pinned Actions + thin consumer `release.config.yaml`) instead of copying release tooling across ISLAMU repositories. |
 | [`ADR-002`](ADR-002-build-vs-buy-oss-tooling-stack.md) | Build-vs-Buy Permissive OSS Tooling Stack | Accepted | Delegate commodity parsing, packaging, SBOMs, and tag versioning to SHA-256-pinned MIT/Apache-2.0 tools (`git-cliff`, `oasdiff`, `nFPM`, `MinVer`, `Syft`, `Trivy`, `cosign`, `actionlint`, `zizmor`); reject GoReleaser Pro, Cocogitto, `release-please`, and `GitVersion`. |

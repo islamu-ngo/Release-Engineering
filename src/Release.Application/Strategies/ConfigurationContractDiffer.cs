@@ -10,79 +10,44 @@ public sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.BaseCommitOid is null)
-        {
-            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
-        }
-
-        if (request.Targets is not FileSelection { Root: null, Paths.Count: > 0 } files)
+        if (request.Targets.Kind != Kind)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected configuration files.");
         }
 
         List<ContractDiffEntry> entries = [];
-        foreach (SafeRelativePath configPath in files.Paths)
+        foreach (var entry in request.Targets.Entries)
         {
-            OperationResult<IReadOnlyList<ContractDiffEntry>> diff = await DiffSingleFileAsync(
-                request.RepositoryRoot,
-                request.BaseCommitOid.Value,
-                request.HeadCommitOid,
-                configPath,
-                cancellationToken);
-
-            if (!diff.IsSuccess)
+            var before = await ReadKeysAsync(request.RepositoryRoot, request.BaseCommitOid, entry.Before, cancellationToken);
+            if (!before.IsSuccess)
             {
-                return diff;
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(before);
             }
 
-            entries.AddRange(diff.Value!);
+            var after = await ReadKeysAsync(request.RepositoryRoot, request.HeadCommitOid, entry.After, cancellationToken);
+            if (!after.IsSuccess)
+            {
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(after);
+            }
+
+            CompareKeyDictionaries(before.Value!, after.Value!, entry.Path, entries);
         }
 
         return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(entries);
     }
 
-    private async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffSingleFileAsync(
-        string repoRoot,
-        GitOid baseOid,
-        GitOid headOid,
-        SafeRelativePath path,
-        CancellationToken cancellationToken)
-    {
-        OperationResult<Dictionary<string, string>> baseKeys = await ReadKeysIfExistsAsync(repoRoot, baseOid, path, cancellationToken);
-        OperationResult<Dictionary<string, string>> headKeys = await ReadKeysIfExistsAsync(repoRoot, headOid, path, cancellationToken);
-        if (!baseKeys.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseKeys);
-        }
-
-        if (!headKeys.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headKeys);
-        }
-
-        List<ContractDiffEntry> findings = [];
-        CompareKeyDictionaries(baseKeys.Value!, headKeys.Value!, path.Value, findings);
-        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
-    }
-
-    private async Task<OperationResult<Dictionary<string, string>>> ReadKeysIfExistsAsync(
+    private async Task<OperationResult<Dictionary<string, string>>> ReadKeysAsync(
         string repoRoot,
         GitOid oid,
-        SafeRelativePath path,
+        GitTreeFile? file,
         CancellationToken cancellationToken)
     {
-        OperationResult<bool> exists = await _gitObjectReader.FileExistsAtCommitAsync(repoRoot, oid, path, cancellationToken);
-        if (!exists.IsSuccess)
-        {
-            return OperationResult.FailFrom<Dictionary<string, string>>(exists);
-        }
-
-        if (!exists.Value)
+        if (file is null)
         {
             return OperationResult.Ok<Dictionary<string, string>>(new Dictionary<string, string>(StringComparer.Ordinal));
         }
 
-        OperationResult<string> content = await _gitObjectReader.ReadBlobTextAsync(repoRoot, oid, path, cancellationToken);
+        OperationResult<string> content = await _gitObjectReader.ReadBlobTextAsync(repoRoot, oid, file.Path, cancellationToken);
         if (!content.IsSuccess)
         {
             return OperationResult.FailFrom<Dictionary<string, string>>(content);

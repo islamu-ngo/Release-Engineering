@@ -78,9 +78,10 @@ public sealed class OasDiffContractDifferTests
             }
 
             OasDiffContractDiffer differ = new(store, runner, reader);
+            var targets = await PairedTargets.DiscoverAsync(reader, root.FullName,
+                ContractDifferConfig.Create(DifferKind.OasDiff, paths).Value!, BaseOid, HeadOid, CancellationToken.None);
             return await differ.DiffAsync(new ContractDiffRequest(
-                root.FullName, BaseOid, HeadOid, false, new FileSelection(paths, null, paths.Length),
-                ToolchainCacheDirectory: root.FullName, Pins: ToolchainLockLoader.LoadFromFile(lockPath).Value));
+                targets.Value!, root.FullName, ToolchainLockLoader.LoadFromFile(lockPath).Value));
         }
         finally
         {
@@ -165,16 +166,7 @@ public sealed class OasDiffContractDifferTests
         reader.AddFile(BaseOid, "docs/openapi/v1.json", baseSpec);
         reader.AddFile(HeadOid, "docs/openapi/v1.json", headSpec);
 
-        OasDiffContractDiffer differ = new(new ToolchainStore(), new ProcessRunner(), reader);
-        ContractDiffRequest request = new(
-            RepositoryRoot: "/virtual",
-            BaseCommitOid: BaseOid,
-            HeadCommitOid: HeadOid,
-            IsInitialRelease: false,
-            Targets: new FileSelection([new SafeRelativePath("docs/openapi/v1.json")], null, 1),
-            Pins: ToolchainLockLoader.LoadEmbedded().Value);
-
-        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(request);
+        var result = await CompareAsync(reader);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e =>
@@ -193,21 +185,22 @@ public sealed class OasDiffContractDifferTests
         reader.AddFile(BaseOid, "docs/openapi/v1.json", "not a valid openapi document {{{");
         reader.AddFile(HeadOid, "docs/openapi/v1.json", """{"openapi":"3.1.0","info":{"title":"A","version":"1.0.0"},"paths":{}}""");
 
-        OasDiffContractDiffer differ = new(new ToolchainStore(), new ProcessRunner(), reader);
-        ContractDiffRequest request = new(
-            RepositoryRoot: "/virtual",
-            BaseCommitOid: BaseOid,
-            HeadCommitOid: HeadOid,
-            IsInitialRelease: false,
-            Targets: new FileSelection([new SafeRelativePath("docs/openapi/v1.json")], null, 1),
-            Pins: ToolchainLockLoader.LoadEmbedded().Value);
-
-        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(request);
+        var result = await CompareAsync(reader);
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.OasDiffSpecParseFailed);
         await Assert.That(result.TryGetValue(out var changes)).IsFalse();
         await Assert.That(changes).IsNull();
+    }
+
+    private static async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> CompareAsync(InMemoryGitObjectReader reader)
+    {
+        var targets = await PairedTargets.DiscoverAsync(reader, "/virtual",
+            ContractDifferConfig.Create(DifferKind.OasDiff, [new("docs/openapi/v1.json")]).Value!, BaseOid, HeadOid, CancellationToken.None);
+        await Assert.That(targets.IsSuccess).IsTrue();
+        await Assert.That(targets.Value!.Count).IsEqualTo(1);
+        OasDiffContractDiffer differ = new(new ToolchainStore(), new ProcessRunner(), reader);
+        return await differ.DiffAsync(new ContractDiffRequest(targets.Value, pins: ToolchainLockLoader.LoadEmbedded().Value));
     }
 }

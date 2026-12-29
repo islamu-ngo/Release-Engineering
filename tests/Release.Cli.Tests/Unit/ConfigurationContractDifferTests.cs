@@ -20,12 +20,11 @@ public sealed class ConfigurationContractDifferTests
         reader.AddFile(HeadOid, ".env.example", "DB_HOST=localhost\nPORT=9090\nOTEL_ENDPOINT=http://otel:4317\n");
 
         ConfigurationContractDiffer differ = new(reader);
-        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(new ContractDiffRequest(
-            "/virtual",
-            BaseOid,
-            HeadOid,
-            false,
-            new FileSelection([new SafeRelativePath(".env.example")], null, 1)));
+        var targets = await PairedTargets.DiscoverAsync(reader, "/virtual",
+            ContractDifferConfig.Create(DifferKind.Configuration, [new(".env.example")]).Value!, BaseOid, HeadOid, CancellationToken.None);
+        await Assert.That(targets.IsSuccess).IsTrue();
+        await Assert.That(targets.Value!.Count).IsEqualTo(1);
+        var result = await differ.DiffAsync(new ContractDiffRequest(targets.Value));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e => e.Target == "LEGACY_FLAG" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();

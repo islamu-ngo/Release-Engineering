@@ -67,9 +67,8 @@ public sealed class ContractDiffPipeline
                     $"Configured contract differ '{differConfig.Kind}' is not registered.");
             }
 
-            var targets = differConfig.Kind == DifferKind.EfMigrations
-                ? await MigrationSelection.DiscoverAsync(_reader, repositoryRoot, differConfig, baseCommitOid, headCommitOid, cancellationToken)
-                : await SelectFilesAsync(repositoryRoot, differConfig, endpoints, cancellationToken);
+            var targets = await PairedTargets.DiscoverAsync(
+                _reader, repositoryRoot, differConfig, baseCommitOid, headCommitOid, cancellationToken);
             if (!targets.IsSuccess)
             {
                 return OperationResult.FailFrom<ContractDiffDocument>(targets);
@@ -83,10 +82,6 @@ public sealed class ContractDiffPipeline
             }
 
             ContractDiffRequest request = new(
-                repositoryRoot,
-                baseCommitOid,
-                headCommitOid,
-                origin == ComparisonOrigin.InitialRelease,
                 targets.Value!,
                 toolchainCacheDirectory,
                 pins);
@@ -117,60 +112,4 @@ public sealed class ContractDiffPipeline
             HasBreakingChanges: ContractDiffVocabulary.ContainsBreaking(sorted),
             Changes: sorted));
     }
-
-    private async Task<OperationResult<ComparisonTargets>> SelectFilesAsync(
-        string repositoryRoot, ContractDifferConfig plan, GitOid[] endpoints, CancellationToken cancellationToken)
-    {
-        HashSet<string> targets = new(StringComparer.Ordinal);
-        IEnumerable<SafeRelativePath> selections = plan.Root is { } root ? [root] : plan.Paths;
-        foreach (SafeRelativePath selection in selections)
-        {
-            HashSet<string> selected = new(StringComparer.Ordinal);
-            foreach (GitOid endpoint in endpoints.Distinct())
-            {
-                if (plan.Root is null)
-                {
-                    var exists = await _reader.FileExistsAtCommitAsync(repositoryRoot, endpoint, selection, cancellationToken);
-                    if (!exists.IsSuccess)
-                    {
-                        return OperationResult.FailFrom<ComparisonTargets>(exists);
-                    }
-
-                    if (exists.Value)
-                    {
-                        selected.Add(selection.Value);
-                    }
-
-                    continue;
-                }
-
-                var files = await _reader.ListTreeFilesAsync(repositoryRoot, endpoint, selection.Value, cancellationToken);
-                if (!files.IsSuccess)
-                {
-                    return OperationResult.FailFrom<ComparisonTargets>(files);
-                }
-
-                selected.UnionWith(SelectTargets(plan.Kind, selection, files.Value!.Select(file => file.Path).ToArray()));
-            }
-
-            if (selected.Count == 0)
-            {
-                return OperationResult.Fail<ComparisonTargets>("contract_target_missing", $"No {plan.Kind} targets at '{selection.Value}' in the selected commits.");
-            }
-
-            targets.UnionWith(selected);
-        }
-
-        return targets.Count == 0
-            ? OperationResult.Fail<ComparisonTargets>("contract_target_missing", $"No targets configured for {plan.Kind}.")
-            : OperationResult.Ok<ComparisonTargets>(new FileSelection(plan.Paths, plan.Root, targets.Count));
-    }
-
-    private static IEnumerable<string> SelectTargets(DifferKind kind, SafeRelativePath root, IReadOnlyList<SafeRelativePath> files) =>
-        kind switch
-        {
-            DifferKind.JsonSchemas => files.Select(path => path.Value).Where(path => path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)),
-            DifferKind.DefinitionStore => DefinitionStoreContractDiffer.ExtractStoreKeys(root.Value, files),
-            _ => throw new InvalidOperationException("The selected differ does not support root discovery."),
-        };
 }

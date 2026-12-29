@@ -71,12 +71,12 @@ public sealed class ScaleContractTests
             GitProcessObjectReader reader = new(runner);
             EfMigrationContractDiffer differ = new(reader);
             Stopwatch clock = Stopwatch.StartNew();
-            var targets = await MigrationSelection.DiscoverAsync(reader, repository.FullName,
+            var targets = await PairedTargets.DiscoverAsync(reader, repository.FullName,
                 ContractDifferConfig.Create(DifferKind.EfMigrations, [new("db/Migrations"), new("db")]).Value!,
                 baseline, head, CancellationToken.None);
             await Assert.That(targets.IsSuccess).IsTrue();
             await Assert.That(targets.Value!.Count).IsEqualTo(64);
-            var result = await differ.DiffAsync(new ContractDiffRequest(repository.FullName, baseline, head, false, targets.Value));
+            var result = await differ.DiffAsync(new ContractDiffRequest(targets.Value));
             await RecordAsync("migrations", clock, runner, count * 14);
             await Assert.That(result.IsSuccess).IsTrue();
             var finding = result.Value!.Single();

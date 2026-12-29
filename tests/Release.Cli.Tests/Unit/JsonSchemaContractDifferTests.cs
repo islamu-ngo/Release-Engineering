@@ -55,9 +55,16 @@ public sealed class JsonSchemaContractDifferTests
         InMemoryGitObjectReader reader = new();
         reader.AddFile(BaseOid, "schemas/input.json", before);
         reader.AddFile(HeadOid, "schemas/input.json", after);
-        return new JsonSchemaContractDiffer(reader).DiffAsync(new ContractDiffRequest(
-            "/virtual", BaseOid, HeadOid, IsInitialRelease: false,
-            Targets: new FileSelection([], new SafeRelativePath("schemas"), 1)));
+        return CompareAsync(reader);
+    }
+
+    private static async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> CompareAsync(InMemoryGitObjectReader reader)
+    {
+        var targets = await PairedTargets.DiscoverAsync(reader, "/virtual",
+            ContractDifferConfig.Create(DifferKind.JsonSchemas, root: new("schemas")).Value!, BaseOid, HeadOid, CancellationToken.None);
+        await Assert.That(targets.IsSuccess).IsTrue();
+        await Assert.That(targets.Value!.Count).IsEqualTo(1);
+        return await new JsonSchemaContractDiffer(reader).DiffAsync(new ContractDiffRequest(targets.Value));
     }
 
     [Test]
@@ -91,13 +98,7 @@ public sealed class JsonSchemaContractDifferTests
         reader.AddFile(BaseOid, "schemas/sample.schema.json", baseSchema);
         reader.AddFile(HeadOid, "schemas/sample.schema.json", headSchema);
 
-        JsonSchemaContractDiffer differ = new(reader);
-        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(new ContractDiffRequest(
-            "/virtual",
-            BaseOid,
-            HeadOid,
-            false,
-            new FileSelection([], new SafeRelativePath("schemas"), 1)));
+        var result = await CompareAsync(reader);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e => e.Kind == "schema-required-added" && e.Severity == ContractDiffSeverity.Breaking)).IsTrue();

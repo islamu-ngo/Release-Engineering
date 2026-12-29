@@ -7,14 +7,14 @@ public sealed class EfMigrationContractDiffer(IGitObjectReader gitObjectReader) 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request, CancellationToken cancellationToken = default)
     {
-        if (request.BaseCommitOid is not { } baseline || request.Targets is not MigrationSelection migrations)
+        if (request.Targets.Kind != Kind)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ContractDiffFailed,
                 "Migration comparison requires a baseline and selected migration sources.");
         }
 
         List<ContractDiffEntry> findings = [];
-        foreach (var entry in migrations.Entries)
+        foreach (var entry in request.Targets.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string path = entry.Path;
@@ -32,7 +32,7 @@ public sealed class EfMigrationContractDiffer(IGitObjectReader gitObjectReader) 
             else if (!entry.Before.HasSameContent(entry.After))
             {
                 var previous = await gitObjectReader.ReadBlobTextAsync(
-                    request.RepositoryRoot, baseline, entry.Before.Path, cancellationToken);
+                    request.RepositoryRoot, request.BaseCommitOid, entry.Before.Path, cancellationToken);
                 if (!previous.IsSuccess)
                 {
                     return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(previous);

@@ -13,132 +13,56 @@ public sealed class JsonSchemaContractDiffer(IGitObjectReader gitObjectReader) :
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.BaseCommitOid is null)
-        {
-            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
-        }
-
-        if (request.Targets is not FileSelection files)
+        if (request.Targets.Kind != Kind)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected schema files.");
         }
 
-        string? prefix = files.Root?.Value;
-        OperationResult<IReadOnlyList<GitTreeFile>> baseFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, prefix, files.Paths, cancellationToken);
-        OperationResult<IReadOnlyList<GitTreeFile>> headFiles = await ListSchemaFilesAsync(request.RepositoryRoot, request.HeadCommitOid, prefix, files.Paths, cancellationToken);
-        if (!baseFiles.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseFiles);
-        }
-
-        if (!headFiles.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headFiles);
-        }
-
-        var baseIndex = baseFiles.Value!.ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
-        var headIndex = headFiles.Value!.ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
-        var baseSet = baseIndex.Keys;
-        var headSet = headIndex.Keys;
         List<ContractDiffEntry> findings = [];
-
-        foreach (string removed in baseSet.Where(p => !headSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
+        foreach (var entry in request.Targets.Entries)
         {
-            findings.Add(ContractDiffEntry.Create(
-                ContractDiffFamily.JsonSchemas,
-                ContractDiffSeverity.Breaking,
-                "schema-removed",
-                removed,
-                $"Removed JSON Schema file '{removed}'.",
-                path: removed));
-        }
-
-        foreach (string added in headSet.Where(p => !baseSet.Contains(p)).OrderBy(p => p, StringComparer.Ordinal))
-        {
-            var schema = await _gitObjectReader.ReadBlobTextAsync(
-                request.RepositoryRoot, request.HeadCommitOid, headIndex[added].Path, cancellationToken);
-            if (!schema.IsSuccess)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.After is null)
             {
-                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(schema);
+                findings.Add(ContractDiffEntry.Create(ContractDiffFamily.JsonSchemas, ContractDiffSeverity.Breaking,
+                    "schema-removed", entry.Path, $"Removed JSON Schema file '{entry.Path}'.", path: entry.Path));
+                continue;
             }
 
-            var validation = DiffSchemaDocuments(added, baseJson: null, schema.Value!, findings);
-            if (!validation.IsSuccess)
+            string? previous = null;
+            if (entry.Before is { } before && !before.HasSameContent(entry.After))
             {
-                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(validation);
+                var baseText = await _gitObjectReader.ReadBlobTextAsync(
+                    request.RepositoryRoot, request.BaseCommitOid, before.Path, cancellationToken);
+                if (!baseText.IsSuccess)
+                {
+                    return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseText);
+                }
+
+                previous = baseText.Value;
             }
 
-            findings.Add(ContractDiffEntry.Create(
-                ContractDiffFamily.JsonSchemas,
-                ContractDiffSeverity.Info,
-                "schema-added",
-                added,
-                $"Added JSON Schema file '{added}'.",
-                path: added));
-        }
-
-        foreach (string shared in baseSet.Where(headSet.Contains).OrderBy(p => p, StringComparer.Ordinal))
-        {
-            SafeRelativePath relPath = baseIndex[shared].Path;
-            OperationResult<string> baseText = await _gitObjectReader.ReadBlobTextAsync(request.RepositoryRoot, request.BaseCommitOid.Value, relPath, cancellationToken);
-            bool unchanged = baseIndex[shared].HasSameContent(headIndex[shared]);
-            var headText = unchanged ? baseText : await _gitObjectReader.ReadBlobTextAsync(
-                request.RepositoryRoot, request.HeadCommitOid, relPath, cancellationToken);
-            if (!baseText.IsSuccess)
-            {
-                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseText);
-            }
-
+            var headText = await _gitObjectReader.ReadBlobTextAsync(
+                request.RepositoryRoot, request.HeadCommitOid, entry.After.Path, cancellationToken);
             if (!headText.IsSuccess)
             {
                 return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headText);
             }
 
-            OperationResult diffResult = DiffSchemaDocuments(shared, unchanged ? null : baseText.Value, headText.Value!, findings);
+            OperationResult diffResult = DiffSchemaDocuments(entry.Path, previous, headText.Value!, findings);
             if (!diffResult.IsSuccess)
             {
                 return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(diffResult);
             }
+
+            if (entry.Before is null)
+            {
+                findings.Add(ContractDiffEntry.Create(ContractDiffFamily.JsonSchemas, ContractDiffSeverity.Info,
+                    "schema-added", entry.Path, $"Added JSON Schema file '{entry.Path}'.", path: entry.Path));
+            }
         }
 
         return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
-    }
-
-    private async Task<OperationResult<IReadOnlyList<GitTreeFile>>> ListSchemaFilesAsync(
-        string repoRoot,
-        GitOid oid,
-        string? rootPrefix,
-        IReadOnlyList<SafeRelativePath> explicitPaths,
-        CancellationToken cancellationToken)
-    {
-        if (explicitPaths.Count > 0)
-        {
-            List<GitTreeFile> present = [];
-            foreach (SafeRelativePath path in explicitPaths)
-            {
-                OperationResult<bool> exists = await _gitObjectReader.FileExistsAtCommitAsync(repoRoot, oid, path, cancellationToken);
-                if (!exists.IsSuccess)
-                {
-                    return OperationResult.FailFrom<IReadOnlyList<GitTreeFile>>(exists);
-                }
-
-                if (exists.Value)
-                {
-                    present.Add(new GitTreeFile(path, BlobOid: null));
-                }
-            }
-
-            return OperationResult.Ok<IReadOnlyList<GitTreeFile>>(present);
-        }
-
-        OperationResult<IReadOnlyList<GitTreeFile>> listed = await _gitObjectReader.ListTreeFilesAsync(repoRoot, oid, rootPrefix, cancellationToken);
-        if (!listed.IsSuccess)
-        {
-            return listed;
-        }
-
-        return OperationResult.Ok<IReadOnlyList<GitTreeFile>>(
-            listed.Value!.Where(p => p.Path.Value.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList());
     }
 
     private static OperationResult DiffSchemaDocuments(
