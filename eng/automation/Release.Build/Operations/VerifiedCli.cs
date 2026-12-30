@@ -12,7 +12,7 @@ internal sealed class VerifiedCli(BuildProcess process, string executable, strin
     public Task<string> ToolsAsync(List<string> names) =>
         process.RunReceiptAsync("prepare-tools", executable, [.. prefix, "ensure-tools", "--tools", string.Join(',', names), "--json"]);
 
-    public static async Task<VerifiedCli> ResolveAsync(BuildProcess process, string scratch)
+    public static async Task<VerifiedCli> ResolveAsync(BuildProcess process, string scratch, string version, string commit)
     {
         string revision = Value("CLI_REVISION");
         if (!IsHex(revision, 40))
@@ -21,7 +21,8 @@ internal sealed class VerifiedCli(BuildProcess process, string executable, strin
         }
 
         VerifiedCli cli;
-        switch (Value("CLI_MODE"))
+        string mode = Value("CLI_MODE");
+        switch (mode)
         {
             case "source":
                 if (Value("GITHUB_REPOSITORY").Length == 0 || Value("CLI_ACTION_REPOSITORY") != Value("GITHUB_REPOSITORY")
@@ -36,8 +37,6 @@ internal sealed class VerifiedCli(BuildProcess process, string executable, strin
                     throw new InvalidDataException("Expected a fresh source checkout.");
                 }
 
-                await process.RunAsync("source-build", "dotnet", ["build", "src/Release.Cli/Release.Cli.csproj",
-                    "--configuration", "Release", "-m:1", "-nr:false", "--verbosity", "quiet", "-p:RestoreLockedMode=true"]);
                 cli = new(process, "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll"]);
                 break;
             case "standalone":
@@ -47,6 +46,13 @@ internal sealed class VerifiedCli(BuildProcess process, string executable, strin
                 throw new InvalidDataException("cli-mode must be source or standalone.");
         }
 
+        await VerifyEventAsync(process, version, commit);
+        if (mode == "source")
+        {
+            await process.RunAsync("source-build", "dotnet", ["build", "src/Release.Cli/Release.Cli.csproj",
+                "--configuration", "Release", "-m:1", "-nr:false", "--verbosity", "quiet", "-p:RestoreLockedMode=true"]);
+        }
+
         if (!(await cli.RunAsync("cli-identity", "--version")).EndsWith("+" + revision, StringComparison.Ordinal))
         {
             throw new InvalidDataException("CLI producer revision mismatch.");
@@ -54,6 +60,21 @@ internal sealed class VerifiedCli(BuildProcess process, string executable, strin
 
         return cli;
     }
+
+    private static async Task VerifyEventAsync(BuildProcess process, string version, string commit)
+    {
+        if (version.Length == 0 || Value("GITHUB_REF") != "refs/tags/v" + version)
+        {
+            throw new InvalidDataException("Event tag differs from verified release version.");
+        }
+
+        if (Value("GITHUB_SHA") != commit || await HeadAsync(process) != commit)
+        {
+            throw new InvalidDataException("Checkout or event differs from verified release commit.");
+        }
+    }
+
+    internal static Task<string> HeadAsync(BuildProcess process) => process.RunAsync("prepare-head", "git", ["rev-parse", "HEAD"]);
 
     private static async Task<string> CaptureAsync(BuildProcess process, string scratch, string revision)
     {

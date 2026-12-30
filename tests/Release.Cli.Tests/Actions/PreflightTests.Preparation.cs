@@ -19,6 +19,32 @@ public sealed partial class PreflightTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Preparation_RejectsWrongEventBeforeBuildingOrProbingTheCli(bool source)
+    {
+        using var work = new ActionWorkspace();
+        var fixture = await CreateAsync(work);
+        fixture.UsePreparation();
+        work.Env["GITHUB_REF"] = "refs/tags/v0.1.1";
+        if (source)
+        {
+            fixture.UseSource();
+            // No SDK is on PATH: a premature build would obscure the event failure.
+            UsePreparationPath(work);
+        }
+        else
+        {
+            // This independently pinned binary would fail the identity probe if started.
+            work.Env["CLI_REVISION"] = work.Env["CLI_ACTION_REF"] = Other;
+        }
+
+        await fixture.RunAsync("Event tag differs");
+        await Assert.That(Directory.EnumerateFileSystemEntries(fixture.Stage).Any()).IsFalse();
+        await Assert.That(Directory.Exists(Path.Combine(fixture.Checkout, "src/Release.Cli/obj"))).IsFalse();
+    }
+
+    [Test]
     [Arguments("GITHUB_REF", "refs/tags/v0.1.1", "Event tag differs")]
     [Arguments("GITHUB_SHA", Other, "Checkout or event differs")]
     [Arguments("RELEASE_COMMIT", Other, "Checkout or event differs")]

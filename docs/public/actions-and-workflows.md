@@ -58,7 +58,7 @@ trust root. The producer's read-only preparation job targets the `islamu-release
 Callers must select an equivalently isolated, provisioned runner for this job only. See
 [provisioning](../internal/RELEASE_RUNBOOK.md#provision-preparation-independently).
 
-Bash only launches this host. In standalone mode the host verifies the independently pinned archive,
+Bash only launches this host. After validating the selected CLI inputs, the host requires the event tag, event SHA and checkout to match preflight before starting a source build or probing a standalone executable. In standalone mode the host verifies the independently pinned archive,
 executable and revision before asking the CLI for tool paths. No installed .NET runtime or SDK is
 needed. Source mode is reserved for self-release and still needs the SDK and a pristine verified
 checkout. The host retains preparation with `--output-dir`, checks the seal and only then emits

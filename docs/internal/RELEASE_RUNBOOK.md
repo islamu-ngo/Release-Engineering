@@ -30,6 +30,7 @@ Use only single-use, freshly provisioned Linux x64 runners. Do not reuse runners
 across jobs. A group name does not prove isolation: the auditor-level `self-hosted-runner` warning
 requires steward verification of the runner lifecycle. Restrict group access to the authorized
 release workflow, never pull-request jobs. Confirm actual access with the steward before activation.
+The host validates the CLI inputs, then checks the event and checkout before a source build or identity probe. It checks the checkout again before sealing.
 Without an eligible group member, preparation cannot run. There is no stock-runner fallback.
 If the host is missing, incompatible or has changed, halt and restore the reviewed image. Never
 bootstrap it from the candidate or use the caller checkout as a fallback.

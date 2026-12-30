@@ -78,16 +78,7 @@ internal static class PrepareAndSeal
         try
         {
             string bootstrap = Directory.CreateDirectory(Path.Combine(scratch, "bootstrap")).FullName;
-            var cli = await VerifiedCli.ResolveAsync(process, bootstrap);
-            if (version.Length == 0 || Value("GITHUB_REF") != "refs/tags/v" + version)
-            {
-                throw new InvalidDataException("Event tag differs from verified release version.");
-            }
-
-            if (Value("GITHUB_SHA") != commit || await HeadAsync(process) != commit)
-            {
-                throw new InvalidDataException("Checkout or event differs from verified release commit.");
-            }
+            var cli = await VerifiedCli.ResolveAsync(process, bootstrap, version, commit);
 
             List<string> tools = ["git-cliff", "oasdiff"];
             if (formats.Length > 0)
@@ -228,8 +219,6 @@ internal static class PrepareAndSeal
 
         return JsonDocument.Parse(content, new JsonDocumentOptions { AllowDuplicateProperties = false });
     }
-
-    private static Task<string> HeadAsync(BuildProcess process) => process.RunAsync("prepare-head", "git", ["rev-parse", "HEAD"]);
 
     private static string FullPath(string key) => Value(key) is { Length: > 0 } value && !value.Any(char.IsControl)
         ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(value)) : throw new InvalidDataException($"Invalid {key} path.");
