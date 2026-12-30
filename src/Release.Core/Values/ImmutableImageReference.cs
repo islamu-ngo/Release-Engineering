@@ -1,9 +1,9 @@
-using System.Text.RegularExpressions;
+using System.Buffers;
 using Release.Core.Diagnostics;
 
 namespace Release.Core.Values;
 
-public readonly partial record struct ImmutableImageReference
+public readonly record struct ImmutableImageReference
 {
     private ImmutableImageReference(string value, string registry)
     {
@@ -22,10 +22,11 @@ public readonly partial record struct ImmutableImageReference
             && Sha256Digest.Parse(declaredDigest[prefix.Length..]).IsSuccess)
         {
             int separator = reference.IndexOf('@');
-            if (separator > 0 && reference.AsSpan(separator + 1).SequenceEqual(declaredDigest)
-                && IsRepository(reference.AsSpan(0, separator)))
+            int slash = reference.IndexOf('/');
+            if (slash > 0 && separator > slash && reference.AsSpan(separator + 1).SequenceEqual(declaredDigest)
+                && IsRegistry(reference.AsSpan(0, slash)) && IsRepository(reference.AsSpan(slash + 1, separator - slash - 1)))
             {
-                return OperationResult.Ok(new ImmutableImageReference(reference, reference[..reference.IndexOf('/')]));
+                return OperationResult.Ok(new ImmutableImageReference(reference, reference[..slash]));
             }
         }
 
@@ -33,19 +34,48 @@ public readonly partial record struct ImmutableImageReference
             "Use a lowercase registry/repository reference pinned to the declared SHA-256 digest.");
     }
 
-    private static bool IsRepository(ReadOnlySpan<char> value)
-    {
-        try
-        {
-            return Repository().IsMatch(value);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
-    }
+    private const string NameCharacters = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-    [GeneratedRegex(@"\A[a-z0-9][a-z0-9.-]*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 100)]
-    private static partial Regex Repository();
+    private static readonly SearchValues<char> NameAlphabet = SearchValues.Create(NameCharacters);
+
+    private static bool IsRegistry(ReadOnlySpan<char> registry) =>
+        NameCharacters.Contains(registry[0]) && !registry.ContainsAnyExcept(NameCharacters + ".-");
+
+    // A component starts and ends with a lowercase alphanumeric run. Between
+    // runs the signer permits a dot, one or two underscores, or a run of dashes.
+    private static bool IsRepository(ReadOnlySpan<char> name)
+    {
+        while (!name.IsEmpty)
+        {
+            int end = name.IndexOfAnyExcept(NameAlphabet);
+            if (end < 0)
+            {
+                return true;
+            }
+
+            if (end == 0)
+            {
+                return false;
+            }
+
+            name = name[end..];
+            switch (name[0])
+            {
+                case '/':
+                case '.':
+                    name = name[1..];
+                    break;
+                case '_':
+                    name = name.Length > 1 && name[1] == '_' ? name[2..] : name[1..];
+                    break;
+                case '-':
+                    name = name.TrimStart('-');
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        return false;
+    }
 }

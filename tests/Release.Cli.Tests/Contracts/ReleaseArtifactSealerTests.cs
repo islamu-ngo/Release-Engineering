@@ -234,7 +234,7 @@ public sealed class ReleaseArtifactSealerTests
                 new GitOid(SampleCommit),
                 outputDir);
 
-            await Assert.That(sealedOutcome.IsSuccess).IsTrue();
+            await Assert.That(sealedOutcome.IsSuccess).IsTrue().Because(sealedOutcome.DiagnosticCode ?? "valid hybrid release");
             await Assert.That(sealedOutcome.Value!.Sha256SumsContent.Contains("\r\n", StringComparison.Ordinal)).IsFalse();
             await Assert.That(sealedOutcome.Value.Manifest.Artifacts.Any(a =>
                 a.FileName == "sample-desktop-0.1.0-linux-x64.tar.gz"

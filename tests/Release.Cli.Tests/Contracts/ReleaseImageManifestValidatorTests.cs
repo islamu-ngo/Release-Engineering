@@ -13,6 +13,17 @@ public sealed class ReleaseImageManifestValidatorTests
     private const string DigestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     [Test]
+    public async Task RepositorySeparators_AreRecognizedAcrossTheMetadataBudget()
+    {
+        string name = "ghcr.io/islamu-ngo/" + string.Concat(Enumerable.Repeat("sample--a__b.c_d/", 800_000));
+        var valid = ImmutableImageReference.Parse($"{name}browser@{DigestA}", DigestA);
+        await Assert.That(valid.IsSuccess).IsTrue();
+        await Assert.That(valid.Value.Registry).IsEqualTo("ghcr.io");
+        var invalid = ImmutableImageReference.Parse($"{name}browser___app@{DigestA}", DigestA);
+        await Assert.That(invalid.DiagnosticCode).IsEqualTo(DiagnosticCodes.ImageManifestInvalid);
+    }
+
+    [Test]
     [Arguments("null")]
     [Arguments("{}")]
     [Arguments("""{"schemaVersion":1,"version":"0.1.0","commitOid":"HEAD","images":null}""")]
