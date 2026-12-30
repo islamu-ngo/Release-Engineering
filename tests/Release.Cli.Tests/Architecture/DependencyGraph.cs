@@ -6,7 +6,19 @@ namespace Release.Cli.Tests.Architecture;
 
 internal static class DependencyGraph
 {
-    private sealed record Subject(string Project, string Role, string[] References, string[] BuildOnly)
+    private enum AssemblyRole
+    {
+        Core,
+        Application,
+        Adapters,
+        Host,
+        Build,
+        Peer,
+        Probe,
+        Tests,
+    }
+
+    private sealed record Subject(string Project, AssemblyRole Role, string[] References, string[] BuildOnly)
     {
         public string Name => Path.GetFileNameWithoutExtension(Project);
         public bool Shipped => Project.StartsWith("src/", StringComparison.Ordinal);
@@ -14,14 +26,14 @@ internal static class DependencyGraph
 
     private static readonly Subject[] Subjects =
     [
-        new("src/Release.Core/Release.Core.csproj", "core", [], []),
-        new("src/Release.Application/Release.Application.csproj", "application", ["Release.Core"], []),
-        new("src/Release.Infrastructure/Release.Infrastructure.csproj", "adapters", ["Release.Core", "Release.Application"], []),
-        new("src/Release.Cli/Release.Cli.csproj", "host", ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
-        new("eng/automation/Release.Build/Release.Build.csproj", "build", [], []),
-        new("tests/TestChild/TestChild.csproj", "peer", [], []),
-        new("tests/TrimProbe/TrimProbe.csproj", "probe", ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
-        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", "tests", ["Release.Cli", "Release.Core", "Release.Application", "Release.Infrastructure"], ["Release.Build", "TestChild", "TrimProbe"]),
+        new("src/Release.Core/Release.Core.csproj", AssemblyRole.Core, [], []),
+        new("src/Release.Application/Release.Application.csproj", AssemblyRole.Application, ["Release.Core"], []),
+        new("src/Release.Infrastructure/Release.Infrastructure.csproj", AssemblyRole.Adapters, ["Release.Core", "Release.Application"], []),
+        new("src/Release.Cli/Release.Cli.csproj", AssemblyRole.Host, ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
+        new("eng/automation/Release.Build/Release.Build.csproj", AssemblyRole.Build, [], []),
+        new("tests/TestChild/TestChild.csproj", AssemblyRole.Peer, [], []),
+        new("tests/TrimProbe/TrimProbe.csproj", AssemblyRole.Probe, ["Release.Core", "Release.Application", "Release.Infrastructure"], []),
+        new("tests/Release.Cli.Tests/Release.Cli.Tests.csproj", AssemblyRole.Tests, ["Release.Cli", "Release.Core", "Release.Application", "Release.Infrastructure"], ["Release.Build", "TestChild", "TrimProbe"]),
     ];
 
     internal static IReadOnlyList<AssemblyInspectionResult> InspectDistribution() =>
@@ -61,7 +73,7 @@ internal static class DependencyGraph
         using JsonDocument document = JsonDocument.Parse(evaluation);
         JsonElement properties = document.RootElement.GetProperty("Properties");
         JsonElement items = document.RootElement.GetProperty("Items");
-        RequireSame($"{subject.Name} trimmer roots", subject.Role == "probe" ? subject.References : [],
+        RequireSame($"{subject.Name} trimmer roots", subject.Role == AssemblyRole.Probe ? subject.References : [],
             items.GetProperty("TrimmerRootAssembly").EnumerateArray().Select(item => item.GetProperty("Identity").GetString()!));
         string target = properties.GetProperty("TargetPath").GetString()!;
         if (!File.Exists(target))
@@ -89,7 +101,7 @@ internal static class DependencyGraph
         {
             RequireSame($"{subject.Name} compiled references", subject.References,
                 assembly.ReferencedAssemblies.Where(IsFirstParty));
-            if (subject.Role == "tests" && (!assembly.ReferencedAssemblies.Contains("AsmResolver.DotNet", StringComparer.Ordinal)
+            if (subject.Role == AssemblyRole.Tests && (!assembly.ReferencedAssemblies.Contains("AsmResolver.DotNet", StringComparer.Ordinal)
                 || assembly.ReferencedAssemblies.Any(IsCecil)))
             {
                 throw new InvalidDataException("test reader reference");
@@ -108,13 +120,10 @@ internal static class DependencyGraph
             string[] documents = assembly.SourceFileToTopLevelTypes.Keys.Select(path => path.Replace('\\', '/')).ToArray();
             RequireSame($"{subject.Name} declarations", sources,
                 documents.SelectMany(path => sources.Where(source => path.EndsWith('/' + source, StringComparison.Ordinal))));
-            foreach (string declaration in assembly.SourceFileToTopLevelTypes.Values.SelectMany(types => types))
-            {
-                RequireClassified(declaration);
-            }
+            RequireClassified(subject.Name, assembly.SourceFileToTopLevelTypes.Values.SelectMany(types => types));
         }
 
-        report.Add($"role={subject.Role} project={subject.Project} assembly={assembly.AssemblyName} sources={sources.Length} types={assembly.DeclaredTypes.Count}");
+        report.Add($"role={subject.Role.ToString().ToLowerInvariant()} project={subject.Project} assembly={assembly.AssemblyName} sources={sources.Length} types={assembly.DeclaredTypes.Count}");
         report.Add($"references={string.Join(',', assembly.ReferencedAssemblies.Select(ProductImagePolicy.SafeIdentifier))}");
         report.Add($"declarations={string.Join(',', assembly.DeclaredTypes.Select(ProductImagePolicy.SafeIdentifier))}");
     }
@@ -142,7 +151,7 @@ internal static class DependencyGraph
 
     internal static void VerifyProductReferences(string expectedName, IEnumerable<string> references)
     {
-        var product = Subjects.Single(subject => subject.Shipped && subject.Name == expectedName);
+        var product = Product(expectedName);
         List<string> observed = [];
         foreach (string reference in references)
         {
@@ -174,32 +183,26 @@ internal static class DependencyGraph
     private static bool Matches(string name, string prefix) => name.Equals(prefix, StringComparison.OrdinalIgnoreCase)
         || name.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase);
 
-    internal static void RequireClassified(string declaration)
-    {
-        if (declaration.StartsWith("Release.Core.Values.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Core.Models.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Core.Collections.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Core.Rules.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Core.Diagnostics.", StringComparison.Ordinal)
-            || declaration == "Release.Cli.Program" || declaration.StartsWith("Release.Application.Inputs.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Application.Outputs.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Application.Strategies.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Application.Operations.", StringComparison.Ordinal)
-            || declaration.StartsWith("Release.Application.Ports.", StringComparison.Ordinal))
-        {
-            return;
-        }
+    private static Subject Product(string expectedName) =>
+        Subjects.Single(subject => subject.Shipped && subject.Name == expectedName);
 
-        string[] parts = declaration.Split('.');
-        bool known = parts.Length >= 4 && parts[0] == "Release" && parts[1] switch
+    internal static void RequireClassified(string expectedName, IEnumerable<string> declarations)
+    {
+        var product = Product(expectedName);
+        foreach (string declaration in declarations)
         {
-            "Cli" => parts[2] is "Binding" or "Commands" or "Composition" or "Presentation",
-            "Infrastructure" => parts[2] is "FileSystem" or "Git" or "OpenSsh" or "Processes" or "Tools" or "Json" or "Yaml",
-            _ => false,
-        };
-        if (!known)
-        {
-            throw new InvalidDataException($"Unclassified declaration: {ProductImagePolicy.SafeIdentifier(declaration)}");
+            var owner = declaration.Split('.', 4) switch
+            {
+                ["Release", "Core", "Values" or "Models" or "Collections" or "Rules" or "Diagnostics", _] => AssemblyRole.Core,
+                ["Release", "Application", "Inputs" or "Outputs" or "Strategies" or "Operations" or "Ports", _] => AssemblyRole.Application,
+                ["Release", "Infrastructure", "FileSystem" or "Git" or "OpenSsh" or "Processes" or "Tools" or "Json" or "Yaml", _] => AssemblyRole.Adapters,
+                ["Release", "Cli", "Program"] or ["Release", "Cli", "Binding" or "Commands" or "Composition" or "Presentation", _] => AssemblyRole.Host,
+                _ => throw new InvalidDataException($"Unclassified declaration: {ProductImagePolicy.SafeIdentifier(declaration)}"),
+            };
+            if (owner != product.Role)
+            {
+                throw new InvalidDataException($"declaration owner mismatch: {product.Name}");
+            }
         }
     }
 

@@ -1,3 +1,5 @@
+using Release.Cli.Tests.Actions;
+
 namespace Release.Cli.Tests.Architecture;
 
 public sealed partial class ArchitectureBoundaryTests
@@ -101,8 +103,29 @@ public sealed partial class ArchitectureBoundaryTests
             .Throws<InvalidDataException>().WithMessageContaining("Release.Cli");
         await Assert.That(() => DependencyGraph.RequireSame("packed", ["Release.Cli"], ["Release.Cli", "Release.Cli"]))
             .Throws<InvalidDataException>().WithMessageContaining("packed");
-        await Assert.That(() => DependencyGraph.RequireClassified("Release.Cli.Unknown.Adapter"))
+        await Assert.That(() => DependencyGraph.RequireClassified("Release.Cli", ["Release.Cli.Unknown.Adapter"]))
             .Throws<InvalidDataException>().WithMessageContaining("Unknown.Adapter");
+    }
+
+    [Test]
+    public async Task ProductPolicy_RejectsSubstitutedAssemblyNameWithUnchangedModuleAndEntryPoint()
+    {
+        using ActionWorkspace work = new();
+        var inputs = ProductImagePolicy.Inputs.Read(work.Root);
+        var core = Distribution.Value.Single(image => image.AssemblyName == "Release.Core");
+        ProductImagePolicy.Verify("Release.Core", core, inputs);
+        await Assert.That(() => ProductImagePolicy.Verify("Release.Core", core with { AssemblyName = "Release.Application" }, inputs))
+            .Throws<InvalidDataException>().WithMessageContaining("assembly identity");
+    }
+
+    [Test]
+    public async Task Inspector_MapsJsonPartialToAuthoredDocumentOnly()
+    {
+        var image = Distribution.Value.Single(product => product.AssemblyName == "Release.Infrastructure");
+        var documents = image.SourceFileToTopLevelTypes
+            .Where(item => item.Value.Contains("Release.Infrastructure.Json.ReleaseJsonContext"))
+            .Select(item => Path.GetFileName(item.Key));
+        await Assert.That(documents.Single()).IsEqualTo("ReleaseJsonContext.cs");
     }
 
     [Test]

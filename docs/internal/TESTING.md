@@ -40,7 +40,11 @@ Run `ArchitectureBoundaryTests` from the Release test build. Its serial distribu
 
 Check `Release.Cli.Tests.dll` assembly references, not just filenames: require `AsmResolver.DotNet`, reject Cecil. Review `project.assets.json`, the test `.deps.json` and the selected files together. Coverage can supply `Mono.Cecil.dll` to the test output; ILLink carries a separate tool copy. Neither belongs in the CLI package. After changing these dependencies, run `PrimitivesTests` with `--coverage --coverage-output-format cobertura` and check for covered product lines.
 
-The gate compares first-party project and assembly identities, not arbitrary reflection targets, runtime plugin behavior or third-party dependency safety. The embedded PDB check includes methodless types, but does not attribute generated `.g.cs` code to authored files. Inspect the actual published and trimmed executables separately.
+For the four shipping projects, the census matches compile inputs to embedded PDB documents and checks each mapped declaration against the project's assembly role. A known namespace in the wrong product fails even if the assembly identity and references are correct. `Release.Cli.Program` belongs only to the host. Run `Census_RejectsKnownDeclarationInWrongProduct` for the four cross-product controls.
+
+The document check includes methodless types and excludes generated `.g.cs` documents. A partial type may appear in several authored files, but a second distinct top-level type in one file fails. For Build, TestChild, TrimProbe and the test suite, review changed files manually for this rule. The census checks compile inputs there, not a declaration map.
+
+The gate compares first-party project and assembly identities, not arbitrary reflection targets, runtime plugin behavior or third-party dependency safety. Inspect the actual published and trimmed executables separately.
 
 Keep the platform `CustomAttribute.DecodeValue` provider limited to `InternalsVisibleTo`, `AssemblyMetadata`, `JsonSerializable` and the reviewed `JsonSourceGenerationOptions` shapes. It interprets type names locally and knows the underlying types of the selected JSON enums. A new named option needs an explicit case and fixture. Other attribute constructor dependencies do not imply their payloads were decoded.
 

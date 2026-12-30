@@ -15,6 +15,8 @@ check the approved signer policy rather than retrying with a broader key set.
 
 Because the maintainer's private SSH key never touches GitHub Actions, even a compromised CI runner cannot forge a release tag or an offline `SHA256SUMS.sig` countersignature.
 
+The architecture checks use embedded debug information to match authored files and namespaces to the four shipping assemblies. Reviewers check the one-type-per-file rule manually for nonshipping build and test code. Neither check authenticates a downloaded asset.
+
 ---
 
 If a writer reports `output_exists_no_clobber`, inspect the existing destination and choose a fresh
