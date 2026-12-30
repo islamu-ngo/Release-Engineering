@@ -61,12 +61,21 @@ internal sealed class PreflightFixture(ActionWorkspace work)
         string action = Path.Combine(work.Root, "actions", prepare ? "prepare-and-seal" : "preflight-tag");
         work.Env["GITHUB_ACTION_PATH"] = action;
         await File.WriteAllTextAsync(work.Output, string.Empty);
+        bool productRefusal = !prepare && rejection is ("git_tag_not_annotated" or "git_tag_signature_invalid" or "config_yaml_invalid");
+        int refused = productRefusal ? 2 : 1;
         var result = await work.RunAsync("bash", [Path.Combine(action, prepare ? "prepare.sh" : "preflight.sh")],
-            Checkout, expectedExit: rejection is null ? 0 : -1);
+            Checkout, expectedExit: rejection is null ? 0 : refused);
         if (rejection is not null)
         {
             await Assert.That(new FileInfo(work.Output).Length).IsEqualTo(0L);
-            await Assert.That(result.StandardError + result.StandardOut).Contains(rejection);
+            bool matches = (prepare, rejection, productRefusal) switch
+            {
+                (true, "config_yaml_invalid", _) => string.Equals(result.StandardError.TrimEnd(),
+                    "Release.Build: prepare-tools exited 2; expected 0. [config_yaml_invalid]", StringComparison.Ordinal),
+                (_, _, true) => result.StandardError.StartsWith($"[{rejection}] ", StringComparison.Ordinal),
+                _ => result.StandardError.Contains(rejection, StringComparison.Ordinal),
+            };
+            await Assert.That(matches).IsTrue().Because(rejection);
             return [];
         }
 

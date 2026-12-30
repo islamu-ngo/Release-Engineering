@@ -1,3 +1,4 @@
+using Release.Cli.Tests.Fixtures;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -42,9 +43,67 @@ public sealed partial class PreflightTests
         await File.WriteAllTextAsync(message, "feat(cli): verify trimmed single-file binary\n");
         await work.RunAsync(Binary.Executable, ["preflight-commit", message]);
         await File.WriteAllTextAsync(message, "invalid\n");
-        await work.RunAsync(Binary.Executable, ["preflight-commit", message], expectedExit: -1);
+        var refusal = await work.RunAsync(Binary.Executable, ["preflight-commit", message], expectedExit: 2);
+        await Assert.That(refusal.StandardError.StartsWith("[commit_format_invalid] ", StringComparison.Ordinal)).IsTrue();
         await work.RunAsync(Binary.Executable, ["verify-tools", "--tools", "git-cliff,oasdiff"]);
         await work.RunAsync("dotnet", [work.BuildHost, "binary-smoke", Binary.Executable]);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SigningRefusal_DoesNotAcceptUnrelatedChildFailure(bool crash)
+    {
+        using var work = new ActionWorkspace();
+        SigningRelease release = new(work);
+        release.Seal();
+        await release.RejectAsync("missing.zip", SigningRelease.SubjectRefusal);
+
+        // Fail before subject validation. Both paths leave GITHUB_OUTPUT empty.
+        string bin = Directory.CreateDirectory(Path.Combine(work.Path, "bin")).FullName;
+        string child = Path.Combine(bin, "mktemp");
+        if (crash)
+        {
+            work.UseTransport("mktemp");
+            work.Env["RELEASE_TEST_TOOL"] = "curl";
+            work.Env["TAG"] = null; // Unhandled missing fixture input in GitHubTransport.
+        }
+        else
+        {
+            File.CreateSymbolicLink(child, "/usr/bin/false");
+            work.Env["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        }
+
+        await work.RunAsync(child, ["-d", Path.Combine(work.Path, "sign.XXXXXXXX")], work.Path,
+            expectedExit: crash ? 134 : 1);
+        await Assert.That(async () => await release.RejectAsync("missing.zip", SigningRelease.SubjectRefusal)).Throws<InvalidOperationException>();
+        await Assert.That(new FileInfo(work.Output).Length).IsEqualTo(0L);
+    }
+
+    [Test]
+    public async Task SigningRefusal_DoesNotAcceptAnotherRefusalCategory()
+    {
+        using var work = new ActionWorkspace();
+        SigningRelease release = new(work);
+        release.Seal();
+        work.Env["GITHUB_REF_TYPE"] = "branch";
+
+        await Assert.That(async () => await release.RejectAsync("missing.zip", SigningRelease.SubjectRefusal))
+            .Throws<InvalidOperationException>();
+        await release.RejectAsync("missing.zip", SigningRelease.CallerRefusal);
+    }
+
+    [Test]
+    public async Task UnexpectedChildExit_DoesNotDiscloseDiagnosticPayload()
+    {
+        using var work = new ActionWorkspace();
+        string child = Path.Combine(work.Root, "tests/TestChild/bin/Release/net10.0/TestChild");
+        const string marker = "private-child-diagnostic";
+        var error = await Assert.That(async () =>
+        {
+            await work.RunAsync(child, ["diagnostic", marker], expectedExit: 1);
+        }).Throws<InvalidOperationException>();
+        await Assert.That(error?.Message).DoesNotContain(marker);
     }
 
     [Test]
@@ -158,7 +217,7 @@ public sealed partial class PreflightTests
         string trace = Path.Combine(work.Path, "executed");
         work.Env["DOTNET_HOST_TRACE"] = "1";
         work.Env["DOTNET_HOST_TRACEFILE"] = trace;
-        await work.RunAsync(substitute, ["--version"], expectedExit: -1);
+        await work.RunAsync(substitute, ["--version"], ExitExpectation.NonZero);
         await Assert.That(await File.ReadAllTextAsync(trace)).Contains("TestChild.dll");
         File.Delete(trace);
         if (prepare)

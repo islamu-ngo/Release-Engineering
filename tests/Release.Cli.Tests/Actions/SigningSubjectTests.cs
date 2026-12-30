@@ -32,7 +32,7 @@ public sealed class SigningSubjectTests
         await Assert.That(actual.Order(StringComparer.Ordinal).SequenceEqual(inventory.Order(StringComparer.Ordinal))).IsTrue();
         if (!includeCatalogs)
         {
-            await release.RejectAsync("cli.zip");
+            await release.RejectAsync("cli.zip", SubjectRefusal);
         }
     }
 
@@ -76,29 +76,29 @@ public sealed class SigningSubjectTests
         await Assert.That((await File.ReadAllBytesAsync(output["sbom"])).SequenceEqual(original)).IsTrue();
         if (!includeImages)
         {
-            await release.RejectAsync(Reference);
+            await release.RejectAsync(Reference, SubjectRefusal);
         }
 
         await File.AppendAllTextAsync(sbom, " ");
         await Assert.That((await File.ReadAllBytesAsync(output["sbom"])).SequenceEqual(original)).IsTrue();
         release.Seal();
-        await release.RejectAsync(name);
+        await release.RejectAsync(name, SubjectRefusal);
     }
 
     [Test]
-    [Arguments("files", "GITHUB_WORKFLOW_REF", "other/repo/.github/workflows/release.yml@refs/tags/v0.1.0")]
-    [Arguments("cli.zip", "GITHUB_WORKFLOW_REF", Repository + "/.github/workflows/audit.yml@refs/tags/v0.1.0")]
-    [Arguments(Reference, "GITHUB_WORKFLOW_REF", Repository + "/.github/workflows/release.yml@refs/tags/v0.2.0")]
-    [Arguments("files", "GITHUB_REF_TYPE", "branch")]
-    [Arguments("files", "GITHUB_SHA", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
-    [Arguments(Image + ":latest@" + Digest, null, null)]
-    [Arguments("ghcr.io/other/sample@" + Digest, null, null)]
-    [Arguments("cli.zip\nmode=image", null, null)]
-    [Arguments("release-notes.md", null, null)]
-    [Arguments("library.nupkg", null, null)]
-    [Arguments("missing.zip", null, null)]
-    [Arguments(Image + "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde0", null, null)]
-    public async Task InvalidCallerOrSubject_EmitsNothingAsync(string subject, string? variable, string? value)
+    [Arguments("files", "GITHUB_WORKFLOW_REF", "other/repo/.github/workflows/release.yml@refs/tags/v0.1.0", CallerRefusal)]
+    [Arguments("cli.zip", "GITHUB_WORKFLOW_REF", Repository + "/.github/workflows/audit.yml@refs/tags/v0.1.0", CallerRefusal)]
+    [Arguments(Reference, "GITHUB_WORKFLOW_REF", Repository + "/.github/workflows/release.yml@refs/tags/v0.2.0", CallerRefusal)]
+    [Arguments("files", "GITHUB_REF_TYPE", "branch", CallerRefusal)]
+    [Arguments("files", "GITHUB_SHA", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SubjectRefusal)]
+    [Arguments(Image + ":latest@" + Digest, null, null, SubjectRefusal)]
+    [Arguments("ghcr.io/other/sample@" + Digest, null, null, SubjectRefusal)]
+    [Arguments("cli.zip\nmode=image", null, null, SubjectRefusal)]
+    [Arguments("release-notes.md", null, null, SubjectRefusal)]
+    [Arguments("library.nupkg", null, null, SubjectRefusal)]
+    [Arguments("missing.zip", null, null, SubjectRefusal)]
+    [Arguments(Image + "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde0", null, null, SubjectRefusal)]
+    public async Task InvalidCallerOrSubject_EmitsNothingAsync(string subject, string? variable, string? value, string category)
     {
         using var work = new ActionWorkspace();
         SigningRelease release = new(work);
@@ -106,16 +106,16 @@ public sealed class SigningSubjectTests
         release.AddImages();
         release.Seal();
         if (variable is not null) work.Env[variable] = value;
-        await release.RejectAsync(subject);
+        await release.RejectAsync(subject, category);
     }
 
     [Test]
-    [Arguments("missing")]
-    [Arguments("extra")]
-    [Arguments("hidden symlink")]
-    [Arguments("same length")]
-    [Arguments("stale manifest")]
-    public async Task ChangedInventory_EmitsNothingAsync(string change)
+    [Arguments("missing", ChecksumsRefusal)]
+    [Arguments("extra", ChecksumsRefusal)]
+    [Arguments("hidden symlink", FilesRefusal)]
+    [Arguments("same length", ChecksumsRefusal)]
+    [Arguments("stale manifest", SubjectRefusal)]
+    public async Task ChangedInventory_EmitsNothingAsync(string change, string category)
     {
         using var work = new ActionWorkspace();
         SigningRelease release = new(work);
@@ -135,7 +135,7 @@ public sealed class SigningSubjectTests
             default: throw new ArgumentOutOfRangeException(nameof(change));
         }
 
-        await release.RejectAsync("files");
+        await release.RejectAsync("files", category);
     }
 
     [Test]
@@ -162,7 +162,7 @@ public sealed class SigningSubjectTests
             }
         });
         release.Seal();
-        await release.RejectAsync(subject);
+        await release.RejectAsync(subject, SubjectRefusal);
     }
 
     [Test]
@@ -186,6 +186,6 @@ public sealed class SigningSubjectTests
         }
 
         release.Seal();
-        await release.RejectAsync(subject);
+        await release.RejectAsync(subject, SubjectRefusal);
     }
 }

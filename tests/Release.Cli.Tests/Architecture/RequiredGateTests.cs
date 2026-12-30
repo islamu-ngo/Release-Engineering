@@ -1,3 +1,4 @@
+using Release.Cli.Tests.Fixtures;
 using YamlDotNet.RepresentationModel;
 
 namespace Release.Cli.Tests.Architecture;
@@ -262,20 +263,9 @@ public sealed partial class RequiredGateTests
     private static YamlMappingNode FindStep(YamlSequenceNode steps, string id) =>
         RoleStep(steps, id) ?? throw new InvalidOperationException($"Mutation fixture needs one '{id}' step.");
 
-    private static string RepositoryRoot()
-    {
-        DirectoryInfo? root = new(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Release.slnx")))
-        {
-            root = root.Parent;
-        }
-
-        return root?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
-    }
-
     private static YamlMappingNode ReadWorkflow(string file = "ci.yml")
     {
-        using StreamReader reader = File.OpenText(Path.Combine(RepositoryRoot(), ".github", "workflows", file));
+        using StreamReader reader = File.OpenText(Path.Combine(RepositoryLayout.FindRoot(), ".github", "workflows", file));
         YamlStream stream = new();
         stream.Load(reader);
         return (YamlMappingNode)stream.Documents.Single().RootNode;

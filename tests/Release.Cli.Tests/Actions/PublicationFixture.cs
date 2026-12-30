@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Release.Cli.Tests.Fixtures;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 
@@ -102,10 +103,24 @@ internal sealed class PublicationFixture
             sums.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Value}  {pair.Key}"));
     }
 
-    internal async Task PublishAsync(string scenario = "create", int expectedExit = 0)
+    internal Task PublishAsync(string scenario = "create", int expectedExit = 0) =>
+        PublishAsync(scenario, ExitExpectation.Exact(expectedExit));
+
+    internal async Task PublishAsync(string scenario, ExitExpectation expectation)
     {
         _work.Env["PUBLICATION_SCENARIO"] = scenario;
-        await _work.RunAsync("bash", [Path.Combine(_work.Root, "actions/publish-release/publish.sh")], expectedExit: expectedExit);
+        var result = await _work.RunAsync("bash", [Path.Combine(_work.Root, "actions/publish-release/publish.sh")], expectation);
+        if (result.ExitCode != 0)
+        {
+            // jq, cmp and the offline curl peer can refuse independently. A missing
+            // executable, signal or unexpected transport route isn't such a refusal.
+            if (scenario is "collision" or "published")
+            {
+                await Assert.That(result.StandardError.Contains("Published or ambiguous release", StringComparison.Ordinal))
+                    .IsTrue().Because(scenario);
+            }
+            await Assert.That(result.ExitCode is 1 or 4 or 5 or 22).IsTrue().Because(scenario);
+        }
     }
 
     internal async Task CreditAsync(string scenario)

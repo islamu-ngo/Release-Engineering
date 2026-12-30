@@ -82,7 +82,8 @@ public sealed class PublicationRegistryTests
 
         async Task<(string Receipt, bool Accepted)> AttemptAsync(JsonObject needs, string directory, bool reject = false)
         {
-            string ready = await VerifyAsync("registry-ready", needs, reject);
+            string ready = await VerifyAsync("registry-ready", needs,
+                reject ? "A retry cannot produce a new candidate or request another push." : null);
             if (ready.Length == 0) return ("", false);
             await File.AppendAllTextAsync(requests, $"PUT {Package}\n");
             try
@@ -138,25 +139,40 @@ public sealed class PublicationRegistryTests
         {
             needs["registry-ready"] = Job(new JsonObject { ["receipt"] = receipt });
             needs["publish-nuget"] = Job(new JsonObject { ["accepted"] = acknowledgement ?? (accepted ? receipt : "") }, accepted);
-            string confirmed = await VerifyAsync("registry-confirm", needs, reject: publication is null);
+            string? refusal = null;
+            if (publication is null)
+            {
+                refusal = !accepted
+                    ? "Required job publish-nuget did not succeed."
+                    : "No matching original push acknowledgement. Hold for operator review.";
+            }
+            string confirmed = await VerifyAsync("registry-confirm", needs, refusal);
             if (confirmed.Length == 0) return;
             await Assert.That(confirmed).IsEqualTo(receipt);
             JsonNode evidence = JsonNode.Parse(confirmed)!;
             api.SelectArtifacts(evidence["sealId"]!.GetValue<string>(), evidence["bundleId"]!.GetValue<string>());
-            await api.PublishAsync(publication ?? "create", expectedExit: publication == "moved" ? -1 : 0);
+            await api.PublishAsync(publication ?? "create", expectedExit: publication == "moved" ? 1 : 0);
         }
 
-        async Task<string> VerifyAsync(string command, JsonObject needs, bool reject = false)
+        async Task<string> VerifyAsync(string command, JsonObject needs, string? refusal = null)
         {
             string evidence = Path.Combine(work.Path, "evidence");
             await File.WriteAllTextAsync(evidence, "");
             work.Env["GITHUB_OUTPUT"] = evidence;
             work.Env["RELEASE_NEEDS"] = needs.ToJsonString();
-            await work.RunAsync("dotnet", [work.BuildHost, command], expectedExit: reject ? 1 : 0);
-            work.Env["GITHUB_OUTPUT"] = work.Output;
-            string output = await File.ReadAllTextAsync(evidence);
-            if (reject)
+            ProcessExecutionResult process;
+            try
             {
+                process = await work.RunAsync("dotnet", [work.BuildHost, command], expectedExit: refusal is null ? 0 : 1);
+            }
+            finally
+            {
+                work.Env["GITHUB_OUTPUT"] = work.Output;
+            }
+            string output = await File.ReadAllTextAsync(evidence);
+            if (refusal is not null)
+            {
+                await Assert.That(process.StandardError.TrimEnd() == $"Release.Build: {refusal}").IsTrue().Because(refusal);
                 await Assert.That(output).IsEmpty();
                 return "";
             }

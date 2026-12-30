@@ -12,6 +12,10 @@ internal sealed class SigningRelease
     internal const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     internal const string Reference = Image + "@" + Digest;
     internal const string Sums = "SHA256SUMS";
+    internal const string CallerRefusal = "Expected the caller release.yml at the release tag";
+    internal const string FilesRefusal = "Expected flat regular release files";
+    internal const string ChecksumsRefusal = "Noncanonical checksums, changed bytes or unexpected files";
+    internal const string SubjectRefusal = "Release identity, inventory or signing subject mismatch";
     private const string Commit = "9d1588801234567890abcdef1234567890abcdef";
     private const string Manifest = "release-artifact-manifest.v1.json";
     private readonly ActionWorkspace _work;
@@ -98,16 +102,22 @@ internal sealed class SigningRelease
             .ToDictionary(parts => parts[0], parts => parts[1], StringComparer.Ordinal);
     }
 
-    internal async Task RejectAsync(string subject)
+    internal async Task RejectAsync(string subject, string category)
     {
-        await RunAsync(subject, -1);
+        var refusal = await RunAsync(subject, 1);
+        string diagnostic = refusal.StandardError.TrimEnd().Split('\n')[^1];
+        if (!string.Equals(diagnostic, "sign-and-attest: " + category, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Signing fixture did not observe the expected refusal category.");
+        }
+
         await Assert.That(new FileInfo(_work.Output).Length).IsEqualTo(0L);
     }
 
-    private async Task RunAsync(string subject, int expectedExit)
+    private async Task<ProcessExecutionResult> RunAsync(string subject, int expectedExit)
     {
         await File.WriteAllTextAsync(_work.Output, string.Empty);
         _work.Env["SUBJECT"] = subject;
-        await _work.RunAsync("bash", [Path.Combine(_work.Root, "actions/sign-and-attest/subjects.sh")], Folder, expectedExit);
+        return await _work.RunAsync("bash", [Path.Combine(_work.Root, "actions/sign-and-attest/subjects.sh")], Folder, expectedExit);
     }
 }

@@ -1,3 +1,4 @@
+using Release.Cli.Tests.Fixtures;
 using IOPath = System.IO.Path;
 
 namespace Release.Cli.Tests.Actions;
@@ -9,13 +10,7 @@ internal sealed class ActionWorkspace : IDisposable
 
     public ActionWorkspace()
     {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(IOPath.Combine(directory.FullName, "Release.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        Root = directory?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
+        Root = RepositoryLayout.FindRoot();
         Env["RUNNER_TEMP"] = Path;
         Env["GITHUB_OUTPUT"] = Output;
     }
@@ -63,20 +58,19 @@ internal sealed class ActionWorkspace : IDisposable
         Env["RELEASE_TEST_TOOL"] = command;
     }
 
-    public async Task<ProcessExecutionResult> RunAsync(string executable, string[] arguments, string? directory = null, int expectedExit = 0)
+    public Task<ProcessExecutionResult> RunAsync(string executable, string[] arguments, string? directory = null, int expectedExit = 0) =>
+        RunAsync(executable, arguments, ExitExpectation.Exact(expectedExit), directory);
+
+    public async Task<ProcessExecutionResult> RunAsync(string executable, string[] arguments, ExitExpectation expectation, string? directory = null)
     {
         var result = await _runner.RunAsync(new(executable, arguments, directory ?? Root, Env, Timeout: TimeSpan.FromMinutes(5)));
         if (!result.IsSuccess)
         {
-            throw new InvalidOperationException(result.Message);
+            throw new InvalidOperationException($"Action fixture child failed: {result.Failure.Code}.");
         }
 
-        var process = result.Value!;
-        if (expectedExit == -1 ? process.ExitCode == 0 : process.ExitCode != expectedExit)
-        {
-            throw new InvalidOperationException($"{executable} exited {process.ExitCode}, expected {expectedExit}: {process.StandardError} {process.StandardOut}");
-        }
-
+        var process = result.Value ?? throw new InvalidOperationException("Action fixture child returned no process result.");
+        expectation.Require(process.ExitCode);
         return process;
     }
 
