@@ -70,12 +70,18 @@ public sealed class ArchiveRoundTripTests
         await Assert.That(verified.IsSuccess).IsTrue();
         await Assert.That(verified.Value!.ReleaseCount).IsEqualTo(1);
 
+        ReleaseConfig current = Config with { Deliverables = new DeliverablesConfig(["browser"], []) };
+        var replay = await sync.SynchronizeAsync(current, checkout, allowedSignersOverridePath: signers, checkOnly: true);
+        await Assert.That(replay.IsSuccess).IsTrue();
+        await Assert.That(replay.Value!.ReleaseCount).IsEqualTo(1);
+        await Assert.That(Inventory(restored, names)).IsEqualTo(expected);
+
         string package = Path.Combine(restored, Package);
         await File.WriteAllBytesAsync(package, new byte[64]);
-        var changed = await sync.SynchronizeAsync(currentConfig, checkout, allowedSignersOverridePath: signers, checkOnly: true);
+        var changed = await sync.SynchronizeAsync(current, checkout, allowedSignersOverridePath: signers, checkOnly: true);
         await Assert.That(changed.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactDigestMismatch);
         File.Delete(package);
-        var missing = await sync.SynchronizeAsync(currentConfig, checkout, allowedSignersOverridePath: signers, checkOnly: true);
+        var missing = await sync.SynchronizeAsync(current, checkout, allowedSignersOverridePath: signers, checkOnly: true);
         await Assert.That(missing.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactMissing);
     }
 

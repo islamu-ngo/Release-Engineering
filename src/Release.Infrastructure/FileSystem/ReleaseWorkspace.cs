@@ -21,7 +21,7 @@ public sealed class ReleaseWorkspace : IComparisonWriter, IPackageCatalog, IRele
 
     public Task<OperationResult<VerifiedBundle>> ReadAsync(
         ReleaseConfig config, string directory, SemVerVersion version, GitOid? expectedCommit, CancellationToken cancellationToken) =>
-        new ReleaseArtifactSealer(config).VerifySealedDirectoryAsync(directory, version, expectedCommit, cancellationToken);
+        new SealedArchiveReader(config.Repository.Slug, version, expectedCommit).ReadAsync(directory, cancellationToken);
 
     public OperationResult<IReadOnlyList<string>> ListVersionDirectories(string archiveRoot)
     {

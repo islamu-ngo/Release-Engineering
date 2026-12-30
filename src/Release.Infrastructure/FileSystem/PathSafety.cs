@@ -2,6 +2,42 @@ namespace Release.Infrastructure.FileSystem;
 
 public static class PathSafety
 {
+    internal static OperationResult EnsureCleanFlatDirectory(string directory)
+    {
+        OperationResult rootCheck = EnsureNoSymlinkOrReparsePointInChain(directory, directory);
+        if (!rootCheck.IsSuccess)
+        {
+            return OperationResult.Fail(DiagnosticCodes.ArtifactSymlinkRejected, rootCheck.Message!);
+        }
+
+        string[] subdirs = Directory.GetDirectories(directory, "*", SearchOption.TopDirectoryOnly);
+        if (subdirs.Length > 0)
+        {
+            return OperationResult.Fail(
+                DiagnosticCodes.ArtifactExtraFileRejected,
+                $"Unexpected subdirectory '{Path.GetFileName(subdirs[0])}' inside release artifact directory.");
+        }
+
+        foreach (string entry in Directory.GetFileSystemEntries(directory, "*", SearchOption.TopDirectoryOnly))
+        {
+            string name = Path.GetFileName(entry);
+            OperationResult<SafeRelativePath> safe = SafeRelativePath.Parse(name);
+            if (!safe.IsSuccess)
+            {
+                return safe;
+            }
+
+            if (IsSymlinkOrReparsePoint(entry))
+            {
+                return OperationResult.Fail(
+                    DiagnosticCodes.ArtifactSymlinkRejected,
+                    $"Symlink or reparse point '{name}' is forbidden inside release artifact directory.");
+            }
+        }
+
+        return OperationResult.Ok();
+    }
+
     public static bool Overlap(string first, string second) =>
         Contains(first, second) || Contains(second, first);
 

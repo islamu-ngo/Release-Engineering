@@ -143,7 +143,8 @@ public sealed class ReleaseArtifactSealerTests
         string accepted = Path.Combine(work.Path, "accepted");
         var result = await sealer.SealAsync(source, version, commit, accepted);
         await Assert.That(result.IsSuccess).IsTrue();
-        await Assert.That((await sealer.VerifySealedDirectoryAsync(accepted, version, commit)).IsSuccess).IsTrue();
+        await Assert.That((await new ReleaseWorkspace().ReadAsync(
+            MetadataConfig(), accepted, version, commit, CancellationToken.None)).IsSuccess).IsTrue();
 
         await File.AppendAllTextAsync(notes, "\n");
         string refused = Path.Combine(work.Path, "refused");
@@ -173,19 +174,23 @@ public sealed class ReleaseArtifactSealerTests
         string exact = Path.Combine(work.Path, "exact");
         var exactSealer = MetadataSealer(largest);
         await Assert.That((await exactSealer.SealAsync(source, version, commit, exact)).IsSuccess).IsTrue();
-        await Assert.That((await exactSealer.VerifySealedDirectoryAsync(exact, version, commit)).IsSuccess).IsTrue();
+        await Assert.That((await new ReleaseWorkspace().ReadAsync(
+            MetadataConfig(), exact, version, commit, CancellationToken.None)).IsSuccess).IsTrue();
 
         string refused = Path.Combine(work.Path, "refused");
         var over = await MetadataSealer(length - 1).SealAsync(source, version, commit, refused);
         await Assert.That(over.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
         await Assert.That(Directory.Exists(refused)).IsFalse();
         await Assert.That(Directory.GetFileSystemEntries(work.Path).Length).IsEqualTo(3);
-        await Assert.That((await exactSealer.VerifySealedDirectoryAsync(original, version, commit)).IsSuccess).IsTrue();
+        await Assert.That((await new ReleaseWorkspace().ReadAsync(
+            MetadataConfig(), original, version, commit, CancellationToken.None)).IsSuccess).IsTrue();
     }
 
     private static ReleaseArtifactSealer MetadataSealer(long maximumMetadataFileBytes = 16L * 1024 * 1024) =>
-        new(PolicyTestFixtures.CreateSampleReleaseConfig(slug: "islamu-ngo/sample", displayName: "Sample",
-            checksumNamespace: "islamu.sample.release-checksums"), maximumMetadataFileBytes);
+        new(MetadataConfig(), maximumMetadataFileBytes);
+
+    private static ReleaseConfig MetadataConfig() => PolicyTestFixtures.CreateSampleReleaseConfig(
+        slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums");
 
     private static async Task<string> CreateMetadataAsync(string root, string name)
     {
@@ -236,10 +241,12 @@ public sealed class ReleaseArtifactSealerTests
                 && a.Tier == "binary"
                 && a.SizeBytes == LargeBinaryBytes)).IsTrue();
 
-            OperationResult<VerifiedBundle> verified = await sealer.VerifySealedDirectoryAsync(
+            OperationResult<VerifiedBundle> verified = await new ReleaseWorkspace().ReadAsync(
+                config,
                 outputDir,
                 SemVerVersion.Parse("0.1.0").Value,
-                new GitOid(SampleCommit));
+                new GitOid(SampleCommit),
+                CancellationToken.None);
             await Assert.That(verified.IsSuccess).IsTrue();
 
             // Verify existing output clobber fails closed.

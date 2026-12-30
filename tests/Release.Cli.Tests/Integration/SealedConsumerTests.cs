@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Release.Cli.Commands;
 using Release.Core.Values;
 using Release.Cli.Tests.Fixtures;
@@ -21,6 +22,8 @@ public sealed class SealedConsumerTests
     [Arguments("foreign", "checksum_signature_invalid", "checksum_signature_invalid")]
     [Arguments("altered", "artifact_digest_mismatch", "artifact_digest_mismatch")]
     [Arguments("bom", "artifact_digest_mismatch", "artifact_digest_mismatch")]
+    [Arguments("missing-lf", "artifact_digest_mismatch", "artifact_digest_mismatch")]
+    [Arguments("reordered", "artifact_digest_mismatch", "artifact_digest_mismatch")]
     [Arguments("signed", "signer=steward@openislamu.invalid", "signer=steward@openislamu.invalid")]
     public async Task OnlyVerifiedSignaturesAuthorizeLedgerPublication(string mode, string optional, string required)
     {
@@ -53,6 +56,18 @@ public sealed class SealedConsumerTests
         string signers = await steward.WriteAllowedSignersAsync("allowed-signers", ChecksumNamespace + ",islamu.other.release-checksums");
         string archive = Path.Combine(root, "docs/internal/releases/0.1.0");
         string sums = await SealAsync(archive, "original");
+        if (mode == "missing-lf")
+        {
+            string content = await File.ReadAllTextAsync(sums);
+            await File.WriteAllTextAsync(sums, content.TrimEnd('\n'));
+        }
+        else if (mode == "reordered")
+        {
+            string[] lines = await File.ReadAllLinesAsync(sums);
+            (lines[0], lines[1]) = (lines[1], lines[0]);
+            await File.WriteAllTextAsync(sums, string.Join('\n', lines) + "\n");
+        }
+
         if (mode == "invalid")
         {
             await File.WriteAllTextAsync(sums + ".sig", "invalid");
@@ -114,6 +129,38 @@ public sealed class SealedConsumerTests
             await Assert.That(File.Exists(page)).IsFalse();
             await Assert.That(File.Exists(manifest)).IsFalse();
         }
+    }
+
+    [Test]
+    [Arguments("retired.md", "artifact_missing")]
+    [Arguments("release-Notes.md", "artifact_digest_mismatch")]
+    [Arguments("SHA256SUMS.sigstore.json", "artifact_digest_mismatch")]
+    public async Task Read_RejectsConflictingOwnersBeforeCheckingMissingContent(string claim, string expected)
+    {
+        using var steward = await EphemeralSshTrustFixture.CreateAsync();
+        string archive = Path.Combine(steward.RootDirectory, "archive");
+        string sums = await SealAsync(archive, "original");
+        const string manifestName = "release-artifact-manifest.v1.json";
+        string path = Path.Combine(archive, manifestName);
+        var schema = ReleaseJsonContext.Default.ReleaseArtifactManifestDocument;
+        var manifest = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path), schema)
+            ?? throw new InvalidDataException("Missing sealed manifest.");
+        var notes = manifest.Artifacts.Single(entry => entry.FileName == "release-notes.md");
+        var amended = manifest with { Artifacts = [.. manifest.Artifacts, notes with { FileName = claim }] };
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(amended, schema);
+        await File.WriteAllBytesAsync(path, bytes);
+
+        // Keep the manifest digest and checksum count valid so neither can mask a missed collision.
+        string[] lines = await File.ReadAllLinesAsync(sums);
+        int index = Array.FindIndex(lines, line => line.EndsWith("  " + manifestName, StringComparison.Ordinal));
+        lines[index] = $"{Convert.ToHexStringLower(SHA256.HashData(bytes))}  {manifestName}";
+        var entries = lines.Append($"{notes.Sha256}  {claim}").OrderBy(line => line[66..], StringComparer.Ordinal);
+        await File.WriteAllTextAsync(sums, string.Join('\n', entries) + "\n");
+        File.Delete(Path.Combine(archive, "contract-diff.v1.json"));
+
+        var result = await new ReleaseWorkspace().ReadAsync(Config, archive, SemVerVersion.Parse("0.1.0").Value,
+            new GitOid(Commit), CancellationToken.None);
+        await Assert.That(result.DiagnosticCode).IsEqualTo(expected);
     }
 
     [Test]
