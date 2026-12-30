@@ -11,7 +11,9 @@ namespace Release.Cli.Tests.Actions;
 public sealed class PublicationRegistryTests
 {
     private const string Package = "ISLAMU.Release.1.0.0-rc.1.nupkg";
-    private static readonly string[] Subjects = ["files", "linux-x64.tar.gz", "linux-arm64.tar.gz", "osx-arm64.tar.gz", "windows.zip"];
+    private static readonly string[] Subjects = ["files", "islamu-release-cli-1.0.0-rc.1-linux-x64.tar.gz",
+        "islamu-release-cli-1.0.0-rc.1-linux-arm64.tar.gz", "islamu-release-cli-1.0.0-rc.1-osx-arm64.tar.gz",
+        "islamu-release-cli-1.0.0-rc.1-win-x64.zip"];
 
     [Test]
     [NotInParallel]
@@ -28,6 +30,7 @@ public sealed class PublicationRegistryTests
         work.Env["GITHUB_RUN_ATTEMPT"] = "1";
         work.Env["SEAL_ID"] = "101";
         work.Env["SEAL_DIGEST"] = new string('c', 64);
+        work.Env["SIGNING_SUBJECTS"] = JsonSerializer.Serialize(Subjects);
 
         // Same producer, signing labels and artifact IDs. Only the package byte
         // and its dependent digests distinguish these two valid candidates.

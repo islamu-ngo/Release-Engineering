@@ -105,9 +105,11 @@ internal static class RegistryRecovery
         CheckSum(package, digest);
         CheckSum(Packages, catalogDigest);
         CheckSum(Manifest, Hash(manifest));
+        string[] subjects = SigningSubjects.FromCatalog(catalogEntries, producer.Version).Subjects;
+        SigningSubjects.RequireMatch(subjects, Required("SIGNING_SUBJECTS"));
         return new Candidate(producer, ExpectedPackageId, length, digest, Hash(sums),
             SealId: PositiveId(Required("SEAL_ID")), SealDigest: Hex(Required("SEAL_DIGEST")),
-            Subjects: SigningSubjects.FromCatalog(catalogEntries));
+            Subjects: subjects);
 
         void CheckSum(string file, string sha256)
         {
@@ -136,7 +138,13 @@ internal static class RegistryRecovery
         JsonElement signing = SuccessfulOutputs(needs, "sign-and-attest");
         Candidate candidate = JsonSerializer.Deserialize<Candidate>(Text(preparation, "candidate"), Wire)
             ?? throw new InvalidDataException("Missing package identity.");
-        SigningSubjects.RequireMatch(candidate.Subjects, Text(preparation, "subjects"));
+        string[] expected = SigningSubjects.Expected(producer.Version);
+        if (candidate.Subjects is null || !candidate.Subjects.SequenceEqual(expected, StringComparer.Ordinal))
+        {
+            throw new InvalidDataException("Candidate subjects differ from the reviewed distribution.");
+        }
+
+        SigningSubjects.RequireMatch(expected, Text(preparation, "subjects"));
         string seal = PositiveId(Text(preparation, "sealed"));
         string bundle = PositiveId(Text(signing, "bundle"));
         if (candidate.Producer != producer || candidate.PackageId != ExpectedPackageId || candidate.Length <= 0

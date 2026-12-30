@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Release.Cli.Tests.Actions;
 using Release.Core.Values;
@@ -10,9 +11,11 @@ using YamlDotNet.RepresentationModel;
 
 namespace Release.Cli.Tests.Commands;
 
-public sealed class RegistryRecoveryTests
+public sealed partial class RegistryRecoveryTests
 {
     private const string Package = "ISLAMU.Release.1.2.3.nupkg";
+    private static readonly string[] Subjects = ["files", "islamu-release-cli-1.2.3-linux-x64.tar.gz",
+        "islamu-release-cli-1.2.3-linux-arm64.tar.gz", "islamu-release-cli-1.2.3-osx-arm64.tar.gz", "islamu-release-cli-1.2.3-win-x64.zip"];
     private const string DigestA = "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd";
     private const string DigestB = "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c";
     private static readonly string Commit = new('a', 40);
@@ -64,6 +67,15 @@ public sealed class RegistryRecoveryTests
         YamlStream workflow = new();
         workflow.Load(reader);
         YamlNode jobs = workflow.Documents.Single().RootNode["jobs"];
+        YamlNode preparation = jobs["prepare-and-seal"];
+        YamlNode identity = Steps(preparation).Single(step =>
+            step.Children.TryGetValue("id", out var id) && id.ToString() == "identity");
+        await Assert.That(identity["env"]["SIGNING_SUBJECTS"].ToString()).IsEqualTo("${{ steps.prepare.outputs.subjects }}");
+        await Assert.That(preparation["outputs"]["subjects"].ToString()).IsEqualTo("${{ steps.prepare.outputs.subjects }}");
+        await Assert.That(jobs["sign-and-attest"]["strategy"]["matrix"]["subject"].ToString())
+            .IsEqualTo("${{ fromJSON(needs.prepare-and-seal.outputs.subjects) }}");
+        await Assert.That(((YamlMappingNode)preparation["permissions"]).Children.Count).IsEqualTo(1);
+        await Assert.That(preparation["permissions"]["contents"].ToString()).IsEqualTo("read");
         YamlNode nuget = jobs["publish-nuget"];
         YamlNode push = Steps(nuget).Single(step => step.Children.TryGetValue("run", out var run)
             && run.ToString().Contains("dotnet nuget push", StringComparison.Ordinal));
@@ -157,7 +169,7 @@ public sealed class RegistryRecoveryTests
             SetProducer(environment, temp.FullName, "1.2.3");
             string original = await CandidateAsync("A", DigestA);
             JsonObject seal = new() { ["candidate"] = original, ["sealed"] = "101", ["seal-digest"] = SealDigest };
-            seal["subjects"] = """["files","linux-x64.tar.gz","linux-arm64.tar.gz","osx-arm64.tar.gz","windows.zip"]""";
+            seal["subjects"] = JsonSerializer.Serialize(Subjects);
             JsonObject signing = new() { ["bundle"] = "102", ["bundle-digest"] = BundleDigest, ["signed-seal"] = "101" };
             needs["prepare-and-seal"] = Success(seal);
             needs["sign-and-attest"] = Success(signing);
@@ -200,7 +212,7 @@ public sealed class RegistryRecoveryTests
                 case "bundle-id": signing["bundle"] = "103"; break;
                 case "missing-leg": seal["subjects"] = """["files"]"""; break;
                 case "substituted-leg":
-                    seal["subjects"] = """["files","linux-x64.tar.gz","linux-arm64.tar.gz","osx-arm64.tar.gz","other.zip"]""";
+                    seal["subjects"] = JsonSerializer.Serialize(Subjects.SkipLast(1).Append("other.zip"));
                     await Assert.That(await InvokeAsync("registry-ready", expectedExit: 1)).IsEqualTo(string.Empty);
                     break;
                 case "signing-failed": needs["sign-and-attest"]!["result"] = "failure"; break;
@@ -274,21 +286,35 @@ public sealed class RegistryRecoveryTests
         environment["SEALED_DIRECTORY"] = directory;
         environment["SEAL_ID"] = "101";
         environment["SEAL_DIGEST"] = SealDigest;
+        environment["SIGNING_SUBJECTS"] = JsonSerializer.Serialize(Subjects.Select(name =>
+            name.Replace("1.2.3", version, StringComparison.Ordinal)));
     }
 
     private static async Task WriteFixtureAsync(string directory, string version, (string Bytes, string Digest) payload,
-        (bool Catalog, string Original, string Replacement)? mutation = null)
+        (bool Catalog, string Original, string Replacement)? mutation = null, string? role = null)
     {
         string file = $"ISLAMU.Release.{version}.nupkg";
         await File.WriteAllTextAsync(Path.Combine(directory, file), payload.Bytes);
         string package = $$"""{"fileName":"{{file}}","sha256":"{{payload.Digest}}","sizeBytes":1}""";
-        string packages = $$"""
-            {"schemaVersion":1,"version":"{{version}}","commitOid":"{{Commit}}","packages":[{{package}},
-            {"fileName":"linux-x64.tar.gz","sbomFileName":"linux-x64.tar.gz.cdx.json"},
-            {"fileName":"linux-arm64.tar.gz","sbomFileName":"linux-arm64.tar.gz.cdx.json"},
-            {"fileName":"osx-arm64.tar.gz","sbomFileName":"osx-arm64.tar.gz.cdx.json"},
-            {"fileName":"windows.zip","sbomFileName":"windows.zip.cdx.json"}]}
-            """;
+        JsonArray entries = new(JsonNode.Parse(package));
+        foreach (string reviewed in Subjects.Skip(1))
+        {
+            string archive = role == "replacement-rid" && reviewed == Subjects[^1]
+                ? "islamu-release-cli-1.2.3-win-arm64.zip" : reviewed.Replace("1.2.3", version, StringComparison.Ordinal);
+            JsonObject entry = new() { ["fileName"] = archive };
+            if (role == "predicate-on-nuget" && reviewed == Subjects[^1])
+            {
+                entries[0]!["sbomFileName"] = file + ".cdx.json";
+            }
+            else
+            {
+                entry["sbomFileName"] = archive + ".cdx.json";
+            }
+
+            entries.Add(entry);
+        }
+
+        string packages = new JsonObject { ["schemaVersion"] = 1, ["version"] = version, ["commitOid"] = Commit, ["packages"] = entries }.ToJsonString();
         if (mutation is { Catalog: true } catalog)
         {
             packages = Replace(packages, catalog.Original, catalog.Replacement);

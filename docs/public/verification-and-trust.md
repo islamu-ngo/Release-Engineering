@@ -199,6 +199,10 @@ a pending file or a report from another invocation.
 
 Compare required components, versions and target against independent expectations for the exact payload. Two historical macOS arm64 rehearsal reports matched their checksums but lacked `components`. A nonempty report can also describe the wrong version. Hold required evidence on either discrepancy. The self tool `.nupkg` declares `sbom: none`; its file provenance is not a CycloneDX claim.
 
+For a Release Engineering self-release, expect `ISLAMU.Release.<version>.nupkg` without a predicate. The other four packages start with `islamu-release-cli-<version>-` and end in `linux-arm64.tar.gz`, `linux-x64.tar.gz`, `osx-arm64.tar.gz`, and `win-x64.zip`, one of each. Each archive owns `<archive-name>.cdx.json`. The five signing subjects are `files` and the four archive filenames. Five packages and four SBOMs alone do not establish that the right targets were released.
+
+Before reporting a candidate, the read-only preparation job compares its actual signing subjects with the reviewed catalog. Replacing a matrix subject while retaining five subjects is refused without candidate output. The later signing-evidence and retry checks remain required.
+
 For the self tool, producer tests compare the six neutral DLLs in the package with the corresponding publish files. They also check the four product assembly identities, entry point roles, first-party references, test-only friend grants and embedded lock and template. These checks cover untrimmed assemblies from that build. They do not authenticate a downloaded package or replace verification of the signed checksums.
 
 For standalone archives, producer tests compare the designated dependency manifest inside the executable with the SDK's captured publish manifest. They check the runtime configuration and bundled assembly inventory separately from the SBOM. Finding the same bytes elsewhere in an executable does not count. Static inspection does not prove which code a native host executed or that a release was authorized.

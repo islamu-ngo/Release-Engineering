@@ -72,7 +72,7 @@ internal static class Rehearsal
         await process.RunAsync("verify-seal", "dotnet", [RuntimeClosure.CliAssembly, "verify-checksums",
             "--directory", directory, "--version", version, "--tag", $"v{version}", "--commit", commit]);
         await new BuildProcess(directory, environment).RunAsync("verify-digests", "sha256sum", ["--strict", "--check", "SHA256SUMS"]);
-        string[] subjects = ValidateSubjects(directory, subjectsJson, version);
+        var (subjects, packageCount, predicateCount) = ValidateSubjects(directory, subjectsJson, version);
         using JsonDocument seal = ReadDocument(directory, "release-artifact-manifest.v1.json");
         string repository = seal.RootElement.GetProperty("repositorySlug").GetString()
             ?? throw new InvalidDataException("Missing sealed repository identity.");
@@ -88,11 +88,11 @@ internal static class Rehearsal
             Console.WriteLine($"Validated signing subject: {subject}");
         }
 
-        Console.WriteLine($"rehearsal_ok version={version} packages=5 sboms=4 subjects={subjects.Length}");
+        Console.WriteLine($"rehearsal_ok version={version} packages={packageCount} sboms={predicateCount} subjects={subjects.Length}");
         return (directory, packages);
     }
 
-    private static string[] ValidateSubjects(string directory, string subjectsJson, string version)
+    private static (string[] Subjects, int Packages, int Predicates) ValidateSubjects(string directory, string subjectsJson, string version)
     {
         using JsonDocument context = ReadDocument(directory, "release-context.v1.json");
         if (context.RootElement.GetProperty("version").GetString() != version
@@ -104,7 +104,8 @@ internal static class Rehearsal
 
         using JsonDocument manifest = ReadDocument(directory, "release-packages.v1.json");
         JsonElement packages = manifest.RootElement.GetProperty("packages");
-        return SigningSubjects.RequireMatch(SigningSubjects.FromCatalog(packages), subjectsJson);
+        var inventory = SigningSubjects.FromCatalog(packages, version);
+        return (SigningSubjects.RequireMatch(inventory.Subjects, subjectsJson), inventory.Packages, inventory.Predicates);
     }
 
     private static JsonDocument ReadDocument(string directory, string name) =>
