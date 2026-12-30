@@ -47,10 +47,11 @@ internal sealed class HistoryCensus(string census) : IDisposable
         File.Move(Pending, census);
     }
 
-    // The pinned SDK passes only results-directory and pipe arguments for the reviewed invocation.
+    // Accept only the pinned SDK transport and its optional presentation switches.
     // Reject all other options, including filters that select all three history tests.
     private static bool IsUnfiltered(string[] arguments) => arguments is
         [] or
+        ["--no-banner", "--server", "dotnettestcli", "--dotnet-test-pipe", { Length: > 0 }] or
         ["--server", "dotnettestcli", "--dotnet-test-pipe", { Length: > 0 }] or
         ["--results-directory", { Length: > 0 }, "--server", "dotnettestcli", "--dotnet-test-pipe", { Length: > 0 }];
 

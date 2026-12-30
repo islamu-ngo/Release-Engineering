@@ -23,6 +23,8 @@ During qualification, test the `.nupkg` from a local folder only, with an isolat
 
 ---
 
+The four native smoke jobs in Release Engineering CI build from the event checkout and its `global.json`. Redirecting a native job to another ref does not validate the proposed revision.
+
 ## 1. Composite Actions (`actions/*`)
 
 Use fresh Linux runners with full Git history and `contents: read` for preflight and preparation. Neither job needs signing or publication rights. Both require `cli-revision`, the reviewed 40-character lowercase Release Engineering commit. The release steward must supply this independently of the files being released.

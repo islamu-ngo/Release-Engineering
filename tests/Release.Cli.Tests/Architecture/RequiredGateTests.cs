@@ -140,6 +140,10 @@ public sealed partial class RequiredGateTests
     [Arguments("remove-suite", Suite)]
     [Arguments("remove-native", "native")]
     [Arguments("remove-platform", "native")]
+    [Arguments("redirect-native-checkout", "native")]
+    [Arguments("redirect-native-sdk", "native")]
+    [Arguments("skip-native-build", "native")]
+    [Arguments("reorder-native-build", "native")]
     [Arguments("duplicate-native-smoke", "native")]
     public async Task Ci_WhenGateIsWeakened_IdentifiesLostObligationAsync(string mutation, string expected)
     {
@@ -148,6 +152,7 @@ public sealed partial class RequiredGateTests
         YamlMappingNode job = (YamlMappingNode)workflow["jobs"][Job];
         YamlSequenceNode steps = (YamlSequenceNode)job["steps"];
         YamlMappingNode ledger = FindStep(steps, Ledger);
+        var nativeSteps = (YamlSequenceNode)workflow["jobs"]["native"]["steps"];
         switch (mutation)
         {
             case "remove-pr":
@@ -207,6 +212,20 @@ public sealed partial class RequiredGateTests
                 break;
             case "remove-platform":
                 ((YamlSequenceNode)workflow["jobs"]["native"]["strategy"]["matrix"]["include"]).Children.RemoveAt(0);
+                break;
+            case "redirect-native-checkout":
+                ((YamlMappingNode)FindStep(nativeSteps, Checkout)["with"]).Add("ref", "refs/heads/main");
+                break;
+            case "redirect-native-sdk":
+                ((YamlMappingNode)FindStep(nativeSteps, Sdk)["with"]).Children["global-json-file"] = "other/global.json";
+                break;
+            case "skip-native-build":
+                FindStep(nativeSteps, BuildHost).Add("if", "false");
+                break;
+            case "reorder-native-build":
+                var build = FindStep(nativeSteps, BuildHost);
+                nativeSteps.Children.Remove(build);
+                nativeSteps.Children.Add(build);
                 break;
             case "duplicate-native-smoke":
                 var native = (YamlMappingNode)workflow["jobs"]["native"];
@@ -272,9 +291,16 @@ public sealed partial class RequiredGateTests
         string[] expected = ["linux-arm64:ubuntu-24.04-arm", "linux-x64:ubuntu-24.04", "osx-arm64:macos-15", "win-x64:windows-2025"];
         var actual = rows.Children.Select(row => $"{row["rid"]}:{row["runner"]}").Order(StringComparer.Ordinal);
         var nativeSteps = (YamlSequenceNode)matrixJob["steps"];
+        if (matrixJob.Children.ContainsKey("defaults") || matrixJob.Children.ContainsKey("env")
+            || MissingOrderedStep(nativeSteps, [(Checkout, null), (Sdk, null), (BuildHost, HostCommand)]) is not null)
+        {
+            return "native";
+        }
+
         var smoke = RoleStep(nativeSteps, "native-smoke");
-        bool invokesSmoke = smoke is not null && IsRequired(smoke) && Field(smoke, "shell") == "bash"
-            && !smoke.Children.ContainsKey("working-directory") && Field(smoke, "run") == NativeCommand
+        bool invokesSmoke = smoke is not null && IsRequired(smoke)
+            && nativeSteps.Children.IndexOf(smoke) > nativeSteps.Children.IndexOf(FindStep(nativeSteps, BuildHost))
+            && Field(smoke, "shell") == "bash" && !smoke.Children.ContainsKey("working-directory") && Field(smoke, "run") == NativeCommand
             && smoke.Children.TryGetValue("env", out var env) && env is YamlMappingNode { Children.Count: 1 } bindings
             && Field(bindings, "TARGET_RID") == "${{ matrix.rid }}"
             && Steps(matrixJob).Count(step => Field(step, "run") == NativeCommand) == 1;

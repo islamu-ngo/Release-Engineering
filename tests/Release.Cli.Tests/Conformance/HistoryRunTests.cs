@@ -61,6 +61,7 @@ public sealed class HistoryRunTests
 
     [Test]
     [Arguments("full", null, 0, true)]
+    [Arguments("full", "--no-banner", 0, true)]
     [Arguments("full", "--treenode-filter", 0, false)]
     [Arguments("full", "--treenode-filter=/*/*/ReleaseHistoryTests/*", 0, false)]
     [Arguments("full", "@selection.rsp", 0, false)]
@@ -76,6 +77,7 @@ public sealed class HistoryRunTests
         string[] arguments = option switch
         {
             null => transport,
+            "--no-banner" => [option, .. transport],
             "--treenode-filter" => [option, "/*/*/ReleaseHistoryTests/*", .. transport],
             _ => [option, .. transport],
         };

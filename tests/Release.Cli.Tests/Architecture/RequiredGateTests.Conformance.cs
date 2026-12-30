@@ -22,23 +22,26 @@ public sealed partial class RequiredGateTests
     private const string WarmCommand =
         "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- warm-runtime-packs";
 
-    private static string? MissingBuildStep(YamlSequenceNode steps)
-    {
-        int previous = -1;
-        foreach (var (name, command) in new (string Name, string? Command)[]
-        {
+    private static string? MissingBuildStep(YamlSequenceNode steps) =>
+        MissingOrderedStep(steps,
+        [
             (Checkout, null), (Sdk, null), (Products, ProductBuildCommand),
             (BuildHost, HostCommand), (Tools, ToolsCommand), (RuntimeClosure, RuntimeCommand),
             (Packs, WarmCommand), (Suite, TestCommand), (Ledger, CheckCommand), (History, HistoryCommand),
             (Consumer, ConsumerCommand),
-        })
+        ]);
+
+    private static string? MissingOrderedStep(YamlSequenceNode steps, (string Name, string? Command)[] required)
+    {
+        int previous = -1;
+        foreach (var (name, command) in required)
         {
             var step = RoleStep(steps, name);
             if (step is null || !IsRequired(step)
                 || !(command is null ? HasBuildSetup(step, name)
                     : Field(step, "shell") == "bash" && !step.Children.ContainsKey("working-directory")
                         && Field(step, "run")?.Trim() == command)
-                || (name is Products or Packs or History) && step.Children.ContainsKey("env"))
+                || name != Suite && step.Children.ContainsKey("env"))
             {
                 return name;
             }
