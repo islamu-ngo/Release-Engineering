@@ -74,6 +74,8 @@ Every workflow under `.github/workflows/` and every Composite Action under `acti
 
 The [self-release workflow](../../.github/workflows/release.yml) transfers package and sealed artifacts by immutable ID with digest mismatch treated as an error. The `files` matrix leg creates a verified Cosign v3 bundle named separately by sealed artifact ID; the remaining legs attest CycloneDX SBOMs for their specific packages. A new draft receives streamed uploads. A resumed draft must already have exactly the expected assets and bytes. Immediately before publishing, the action rechecks draft identity, inventory and the remote annotated tag. Restrict other writers: GitHub's draft update cannot lock the other resources in the same transaction. Enable immutable releases before the first tag.
 
+On retry, `registry-confirm` reconstructs the signed receipt for attempt 1 of the same run. Both the original `registry-ready` output and the successful `publish-nuget` acknowledgement must match that receipt exactly. A lost response means hold, not push again. In the separate transfer drill, `witness.json` binds the producer proof to the seal; the original drill record also binds the bundle ID and digest. Neither is a registry acknowledgement, even when the artifact IDs match.
+
 The public changelog verifies the OpenSSH principal locally. Neither its Markdown nor its JSON projection includes that principal. Optional contributor enrichment uses public GitHub handles from visible commits only and is the sole best-effort publication step.
 
 ---

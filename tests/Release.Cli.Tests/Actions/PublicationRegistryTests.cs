@@ -49,6 +49,17 @@ public sealed class PublicationRegistryTests
         work.Env["GITHUB_RUN_ATTEMPT"] = "2";
         await AttemptAsync(second, replacement, reject: true);
         if (!accepted) await ConfirmAsync(first);
+        if (accepted)
+        {
+            string witness = JsonSerializer.Serialize(new
+            {
+                ProofDigest = new string('a', 64),
+                SealId = "101",
+                SealDigest = new string('c', 64),
+            });
+            await ConfirmAsync(first, acknowledgement: witness);
+        }
+
         await ConfirmAsync(second);
         await Assert.That(api.Writes).IsEmpty();
         await Assert.That(api.Output).IsEmpty();
@@ -123,10 +134,10 @@ public sealed class PublicationRegistryTests
             return needs;
         }
 
-        async Task ConfirmAsync(JsonObject needs, string? publication = null)
+        async Task ConfirmAsync(JsonObject needs, string? publication = null, string? acknowledgement = null)
         {
             needs["registry-ready"] = Job(new JsonObject { ["receipt"] = receipt });
-            needs["publish-nuget"] = Job(new JsonObject { ["accepted"] = accepted ? receipt : "" }, accepted);
+            needs["publish-nuget"] = Job(new JsonObject { ["accepted"] = acknowledgement ?? (accepted ? receipt : "") }, accepted);
             string confirmed = await VerifyAsync("registry-confirm", needs, reject: publication is null);
             if (confirmed.Length == 0) return;
             await Assert.That(confirmed).IsEqualTo(receipt);

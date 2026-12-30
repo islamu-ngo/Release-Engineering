@@ -107,9 +107,35 @@ public sealed class RegistryRecoveryTests
     }
 
     [Test]
+    [Arguments(false, "\"schemaVersion\":1", "\"schemaVersion\":2,\"schemaVersion\":1", "Cannot access or decode build inputs or outputs.")]
+    [Arguments(true, "\"sizeBytes\":1}", "\"\\u0073izeBytes\":2,\"sizeBytes\":1}", "Cannot access or decode build inputs or outputs.")]
+    [Arguments(false, "\"schemaVersion\":1", "\"schemaVersion\":2147483648", "Sealed manifest identity differs from preflight.")]
+    [Arguments(true, "\"schemaVersion\":1", "\"schemaVersion\":\"1\"", "Sealed manifest identity differs from preflight.")]
+    [Arguments(true, "\"sizeBytes\":1}", "\"sizeBytes\":9223372036854775808}", "Sealed member does not match the candidate bytes.")]
+    [Arguments(false, "\"sizeBytes\":1}", "\"sizeBytes\":\"1\"}", "Sealed member does not match the candidate bytes.")]
+    public async Task RegistryCandidate_RejectsMalformedSealedEvidenceWithoutChangingOutput(
+        bool catalog, string original, string replacement, string diagnostic)
+    {
+        using ActionWorkspace work = new();
+        await WriteFixtureAsync(work.Path, "1.2.3", ("A", DigestA), (catalog, original, replacement));
+        SetProducer(work.Env, work.Path, "1.2.3");
+        work.Env["RELEASE_NEEDS"] = new JsonObject { ["preflight"] = Preflight("1.2.3") }.ToJsonString();
+        byte[] before = "existing=preserve\r\n"u8.ToArray();
+        await File.WriteAllBytesAsync(work.Output, before);
+
+        var result = await work.RunAsync("dotnet", [work.BuildHost, "registry-candidate"], expectedExit: 1);
+
+        await Assert.That(result.StandardError).Contains(diagnostic);
+        await Assert.That(result.StandardOut).IsEmpty();
+        await Assert.That((await File.ReadAllBytesAsync(work.Output)).SequenceEqual(before)).IsTrue();
+    }
+
+    [Test]
     [Arguments("lost-reply")]
     [Arguments("duplicate")]
     [Arguments("different-bytes")]
+    [Arguments("acknowledged-other-candidate")]
+    [Arguments("swapped-acknowledgement-ids")]
     [Arguments("bundle")]
     [Arguments("seal")]
     [Arguments("signing-failed")]
@@ -144,6 +170,17 @@ public sealed class RegistryRecoveryTests
             needs["registry-ready"] = Success(new() { ["receipt"] = receipt });
             switch (scenario)
             {
+                case "acknowledged-other-candidate":
+                    seal["candidate"] = await CandidateAsync("B", DigestB);
+                    acceptance["accepted"] = await InvokeAsync("registry-ready", expectedExit: 0);
+                    seal["candidate"] = original;
+                    break;
+                case "swapped-acknowledgement-ids":
+                    var swapped = JsonNode.Parse(receipt)!;
+                    swapped["sealId"] = "102";
+                    swapped["bundleId"] = "101";
+                    acceptance["accepted"] = swapped.ToJsonString();
+                    break;
                 case "duplicate":
                 case "different-bytes":
                     await Assert.That(registry.TryAdd(Package, DigestB)).IsFalse();
@@ -239,7 +276,8 @@ public sealed class RegistryRecoveryTests
         environment["SEAL_DIGEST"] = SealDigest;
     }
 
-    private static async Task WriteFixtureAsync(string directory, string version, (string Bytes, string Digest) payload)
+    private static async Task WriteFixtureAsync(string directory, string version, (string Bytes, string Digest) payload,
+        (bool Catalog, string Original, string Replacement)? mutation = null)
     {
         string file = $"ISLAMU.Release.{version}.nupkg";
         await File.WriteAllTextAsync(Path.Combine(directory, file), payload.Bytes);
@@ -251,16 +289,32 @@ public sealed class RegistryRecoveryTests
             {"fileName":"osx-arm64.tar.gz","sbomFileName":"osx-arm64.tar.gz.cdx.json"},
             {"fileName":"windows.zip","sbomFileName":"windows.zip.cdx.json"}]}
             """;
+        if (mutation is { Catalog: true } catalog)
+        {
+            packages = Replace(packages, catalog.Original, catalog.Replacement);
+        }
+
         string packageHash = Hash(packages);
         string manifest = $$"""
             {"schemaVersion":1,"repositorySlug":"islamu-ngo/sample","version":"{{version}}","tagName":"v{{version}}","commitOid":"{{Commit}}",
             "artifacts":[{{package}},{"fileName":"release-packages.v1.json","sha256":"{{packageHash}}","sizeBytes":{{Encoding.UTF8.GetByteCount(packages)}}}]}
             """;
+        if (mutation is { Catalog: false } seal)
+        {
+            manifest = Replace(manifest, seal.Original, seal.Replacement);
+        }
+
         await File.WriteAllTextAsync(Path.Combine(directory, "release-packages.v1.json"), packages);
         await File.WriteAllTextAsync(Path.Combine(directory, "release-artifact-manifest.v1.json"), manifest);
         await File.WriteAllTextAsync(Path.Combine(directory, "SHA256SUMS"),
             $"{payload.Digest}  {file}\n{Hash(manifest)}  release-artifact-manifest.v1.json\n{packageHash}  release-packages.v1.json\n");
 
         static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+        static string Replace(string json, string original, string replacement)
+        {
+            int offset = json.IndexOf(original, StringComparison.Ordinal);
+            return json.Remove(offset, original.Length).Insert(offset, replacement);
+        }
     }
 }

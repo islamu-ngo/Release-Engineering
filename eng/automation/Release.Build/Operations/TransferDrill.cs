@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using static Release.Build.Operations.EvidenceInputs;
 
 namespace Release.Build.Operations;
 
@@ -8,11 +9,13 @@ internal static class TransferDrill
 {
     private static readonly JsonSerializerOptions Wire = new() { AllowDuplicateProperties = false };
 
+    internal enum Step { Pack, Leg, Record, Resume }
+
     private sealed record Producer(string Repository, string Revision, string Run, string Attempt, string Version, string Order);
     private sealed record Evidence(Producer Producer, string Checksums, TransferredArchive[] Archives, string[] Legs);
     private sealed record Binding(string ProofDigest, string SealId, string SealDigest);
 
-    public static async Task RunAsync(string command, string root, string scratch)
+    public static async Task RunAsync(Step step, string root, string scratch)
     {
         string revision = Required("APPROVED_REVISION");
         string attempt = Id("GITHUB_RUN_ATTEMPT");
@@ -26,13 +29,13 @@ internal static class TransferDrill
             throw new InvalidDataException("Drill inputs do not identify the approved producer.");
         }
 
-        if (command != "drill-resume" && attempt != "1")
+        if (step != Step.Resume && attempt != "1")
         {
             throw new InvalidDataException("A retry cannot replace the original drill evidence.");
         }
 
         Producer producer = new(Required("GITHUB_REPOSITORY"), revision, Id("GITHUB_RUN_ID"), "1", version, order);
-        if (command == "drill-pack")
+        if (step == Step.Pack)
         {
             await PackAsync(root, scratch, producer);
             return;
@@ -43,38 +46,37 @@ internal static class TransferDrill
         if (evidence?.Producer != producer || evidence.Legs is null || !evidence.Legs.SequenceEqual(OrderedLegs(order))
             || evidence.Archives is not { Length: 4 }
             || !evidence.Archives.Select(item => item?.Rid).SequenceEqual(RuntimeClosure.Rids)
-            || !IsDigest(evidence.Checksums)
-            || evidence.Archives.Any(item => !IsDigest(item.ArchiveDigest) || !IsDigest(item.MemberDigest)))
+            || !IsHex(evidence.Checksums, 64)
+            || evidence.Archives.Any(item => !IsHex(item.ArchiveDigest, 64) || !IsHex(item.MemberDigest, 64)))
         {
             throw new InvalidDataException("Missing, stale or incomplete original producer proof.");
         }
 
         var binding = new Binding(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(proof))),
-            Id("SEAL_ID"), Digest("SEAL_DIGEST"));
-        string witness = JsonSerializer.Serialize(binding);
-        if (command == "drill-leg")
+            Id("SEAL_ID"), Hex(Required("SEAL_DIGEST")));
+        if (step == Step.Leg)
         {
-            await CheckLegAsync(root, scratch, evidence, witness);
+            await CheckLegAsync(root, scratch, evidence, binding);
             return;
         }
 
         string bundle = Id("BUNDLE_ID");
-        string bundleDigest = Digest("BUNDLE_DIGEST");
+        string bundleDigest = Hex(Required("BUNDLE_DIGEST"));
         if (bundle == binding.SealId || Required("BOUND_SEAL") != binding.SealId
-            || await File.ReadAllTextAsync(Path.Combine(Required("BUNDLE_DIRECTORY"), "witness.json")) != witness)
+            || await File.ReadAllTextAsync(Path.Combine(Required("BUNDLE_DIRECTORY"), "witness.json")) != JsonSerializer.Serialize(binding))
         {
             throw new InvalidDataException("Hold: transferred witness does not bind the original seal.");
         }
 
         string record = JsonSerializer.Serialize(new { binding, bundle, bundleDigest });
-        if (command == "drill-record")
+        if (step == Step.Record)
         {
             await OutputAsync("record", record);
             Console.WriteLine($"drill_recorded {record}");
             return;
         }
 
-        if (Required("ORIGINAL_RECORD") != record)
+        if (step != Step.Resume || Required("ORIGINAL_RECORD") != record)
         {
             throw new InvalidDataException("Hold: original transfer outputs changed or disappeared.");
         }
@@ -108,7 +110,7 @@ internal static class TransferDrill
     private static string[] OrderedLegs(string order) => order == "files-first"
         ? ["files", .. RuntimeClosure.Rids] : [.. RuntimeClosure.Rids, "files"];
 
-    private static async Task CheckLegAsync(string root, string scratch, Evidence evidence, string witness)
+    private static async Task CheckLegAsync(string root, string scratch, Evidence evidence, Binding binding)
     {
         string seal = Required("SEAL_DIRECTORY");
         string leg = Required("DRILL_LEG");
@@ -117,7 +119,7 @@ internal static class TransferDrill
             await VerifySealAsync(seal, evidence);
             string directory = Directory.CreateDirectory(Required("BUNDLE_DIRECTORY")).FullName;
             await using var file = new FileStream(Path.Combine(directory, "witness.json"), FileMode.CreateNew, FileAccess.Write);
-            await file.WriteAsync(Encoding.UTF8.GetBytes(witness));
+            await file.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(binding));
         }
         else
         {
@@ -128,7 +130,7 @@ internal static class TransferDrill
             await archive.ExerciseAsync(root, scratch, file, $"{version}+{evidence.Producer.Revision}");
         }
 
-        Console.WriteLine($"drill_leg_ok leg={leg} seal={Id("SEAL_ID")} bytes={new DirectoryInfo(seal).GetFiles().Sum(f => f.Length)}");
+        Console.WriteLine($"drill_leg_ok leg={leg} seal={binding.SealId} bytes={new DirectoryInfo(seal).GetFiles().Sum(f => f.Length)}");
     }
 
     private static async Task VerifySealAsync(string seal, Evidence evidence)
@@ -151,21 +153,5 @@ internal static class TransferDrill
     private static Task OutputAsync(string name, string value) =>
         File.AppendAllTextAsync(Required("GITHUB_OUTPUT"), $"{name}={value}\n");
 
-    private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
-
-    private static string Digest(string key)
-    {
-        string value = Required(key);
-        return IsDigest(value) ? value : throw new InvalidDataException($"Invalid {key}.");
-    }
-
-    private static string Id(string key)
-    {
-        string value = Required(key);
-        return value[0] != '0' && value.Length <= 20 && value.All(char.IsAsciiDigit)
-            ? value : throw new InvalidDataException($"Invalid {key}.");
-    }
-
-    private static string Required(string key) =>
-        Environment.GetEnvironmentVariable(key) is { Length: > 0 } value ? value : throw new InvalidDataException($"Missing {key}.");
+    private static string Id(string key) => PositiveId(Required(key));
 }

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using static Release.Build.Operations.EvidenceInputs;
 
 namespace Release.Build.Operations;
 
@@ -11,7 +12,10 @@ internal static class RegistryRecovery
     private const string ExpectedPackageId = "ISLAMU.Release";
     private const string Manifest = "release-artifact-manifest.v1.json";
     private const string Packages = "release-packages.v1.json";
-    private static readonly JsonSerializerOptions Wire = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
+    private static readonly JsonSerializerOptions Wire = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, AllowDuplicateProperties = false };
+
+    internal enum Step { Candidate, Ready, Confirm }
 
     private sealed record Producer(string Repository, string WorkflowSha, string RunId, string Attempt,
         string TagObject, string Commit, string Version);
@@ -19,16 +23,21 @@ internal static class RegistryRecovery
     private sealed record Candidate(Producer Producer, string PackageId, long Length, string PackageSha256,
         string ChecksumsSha256, string SealId, string SealDigest, string[] Subjects);
 
-    private sealed record Receipt(Candidate Candidate, string SealId, string BundleId, string BundleDigest);
-
-    public static async Task RunAsync(string command)
+    private sealed record SignedReceipt(Candidate Candidate, string SealId, string BundleId, string BundleDigest)
     {
-        using JsonDocument document = JsonDocument.Parse(Required("RELEASE_NEEDS"));
+        public string Encode() => JsonSerializer.Serialize(this, Wire);
+    }
+
+    private sealed record Acknowledgement(string OriginalReceipt);
+
+    public static async Task RunAsync(Step step)
+    {
+        using JsonDocument document = JsonDocument.Parse(Required("RELEASE_NEEDS"), DocumentOptions);
         JsonElement needs = document.RootElement;
         JsonElement tag = SuccessfulOutputs(needs, "preflight");
         string version = Text(tag, "version");
         string attempt = PositiveId(Required("GITHUB_RUN_ATTEMPT"));
-        if (command != "registry-confirm" && attempt != "1")
+        if (step != Step.Confirm && attempt != "1")
         {
             throw new InvalidDataException("A retry cannot produce a new candidate or request another push.");
         }
@@ -47,11 +56,11 @@ internal static class RegistryRecovery
             throw new InvalidDataException("Release revision or version differs from the verified tag.");
         }
 
-        string output = command switch
+        string output = step switch
         {
-            "registry-candidate" => "candidate=" + JsonSerializer.Serialize(CaptureCandidate(producer), Wire),
-            "registry-ready" => "receipt=" + BindSigningEvidence(needs, producer),
-            "registry-confirm" => "receipt=" + ConfirmAcceptance(needs, producer),
+            Step.Candidate => "candidate=" + JsonSerializer.Serialize(CaptureCandidate(producer), Wire),
+            Step.Ready => "receipt=" + BindSigningEvidence(needs, producer).Encode(),
+            Step.Confirm => "receipt=" + ConfirmAcceptance(needs, producer).OriginalReceipt,
             _ => throw new InvalidOperationException("Unknown registry operation."),
         };
         await File.AppendAllTextAsync(Required("GITHUB_OUTPUT"), output + "\n");
@@ -64,11 +73,13 @@ internal static class RegistryRecovery
         byte[] manifest = File.ReadAllBytes(Path.Combine(directory, Manifest));
         byte[] packages = File.ReadAllBytes(Path.Combine(directory, Packages));
         byte[] sums = File.ReadAllBytes(Path.Combine(directory, "SHA256SUMS"));
-        using JsonDocument seal = JsonDocument.Parse(manifest);
-        using JsonDocument catalog = JsonDocument.Parse(packages);
+        using JsonDocument seal = JsonDocument.Parse(manifest, DocumentOptions);
+        using JsonDocument catalog = JsonDocument.Parse(packages, DocumentOptions);
         foreach (JsonElement identity in new[] { seal.RootElement, catalog.RootElement })
         {
-            if (Field(identity, "schemaVersion").GetInt32() != 1 || Text(identity, "version") != producer.Version
+            JsonElement schema = Field(identity, "schemaVersion");
+            if (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int schemaVersion)
+                || schemaVersion != 1 || Text(identity, "version") != producer.Version
                 || Text(identity, "commitOid") != producer.Commit)
             {
                 throw new InvalidDataException("Sealed manifest identity differs from preflight.");
@@ -111,13 +122,15 @@ internal static class RegistryRecovery
     private static void CheckMember(JsonElement entries, string file, long length, string digest)
     {
         JsonElement entry = entries.EnumerateArray().Single(item => Text(item, "fileName") == file);
-        if (length <= 0 || Field(entry, "sizeBytes").GetInt64() != length || Text(entry, "sha256") != digest)
+        JsonElement size = Field(entry, "sizeBytes");
+        if (length <= 0 || size.ValueKind != JsonValueKind.Number || !size.TryGetInt64(out long sizeBytes)
+            || sizeBytes != length || Text(entry, "sha256") != digest)
         {
             throw new InvalidDataException("Sealed member does not match the candidate bytes.");
         }
     }
 
-    private static string BindSigningEvidence(JsonElement needs, Producer producer)
+    private static SignedReceipt BindSigningEvidence(JsonElement needs, Producer producer)
     {
         JsonElement preparation = SuccessfulOutputs(needs, "prepare-and-seal");
         JsonElement signing = SuccessfulOutputs(needs, "sign-and-attest");
@@ -135,19 +148,20 @@ internal static class RegistryRecovery
 
         _ = Hex(candidate.PackageSha256);
         _ = Hex(candidate.ChecksumsSha256);
-        return JsonSerializer.Serialize(new Receipt(candidate, seal, bundle, Hex(Text(signing, "bundle-digest"))), Wire);
+        return new SignedReceipt(candidate, seal, bundle, Hex(Text(signing, "bundle-digest")));
     }
 
-    private static string ConfirmAcceptance(JsonElement needs, Producer producer)
+    private static Acknowledgement ConfirmAcceptance(JsonElement needs, Producer producer)
     {
-        string receipt = BindSigningEvidence(needs, producer);
-        if (Text(SuccessfulOutputs(needs, "registry-ready"), "receipt") != receipt
-            || Text(SuccessfulOutputs(needs, "publish-nuget"), "accepted") != receipt)
+        string signed = BindSigningEvidence(needs, producer).Encode();
+        string original = Text(SuccessfulOutputs(needs, "registry-ready"), "receipt");
+        string accepted = Text(SuccessfulOutputs(needs, "publish-nuget"), "accepted");
+        if (original != signed || accepted != original)
         {
             throw new InvalidDataException("No matching original push acknowledgement. Hold for operator review.");
         }
 
-        return receipt;
+        return new Acknowledgement(accepted);
     }
 
     private static JsonElement SuccessfulOutputs(JsonElement needs, string job)
@@ -163,17 +177,6 @@ internal static class RegistryRecovery
 
     private static string Text(JsonElement element, string name) =>
         Field(element, name).GetString() is { Length: > 0 } value ? value : throw new InvalidDataException($"Empty evidence: {name}.");
-
-    private static string Required(string name) =>
-        Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : throw new InvalidDataException($"Missing {name}.");
-
-    private static string PositiveId(string value) =>
-        value[0] != '0' && value.Length <= 20 && value.All(char.IsAsciiDigit)
-            ? value : throw new InvalidDataException("Invalid run or artifact identifier.");
-
-    private static string Hex(string? value, int length = 64) =>
-        value?.Length == length && value.All(char.IsAsciiHexDigitLower)
-            ? value : throw new InvalidDataException("Invalid release digest or Git identity.");
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 }

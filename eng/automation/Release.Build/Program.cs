@@ -59,8 +59,17 @@ internal static class Program
             case ["rehearse", var version]:
                 run = path => Rehearsal.RunAsync(root, path, version);
                 break;
-            case ["drill-pack" or "drill-leg" or "drill-record" or "drill-resume"]:
-                run = path => TransferDrill.RunAsync(args[0], root, path);
+            case ["drill-pack"]:
+                run = path => TransferDrill.RunAsync(TransferDrill.Step.Pack, root, path);
+                break;
+            case ["drill-leg"]:
+                run = path => TransferDrill.RunAsync(TransferDrill.Step.Leg, root, path);
+                break;
+            case ["drill-record"]:
+                run = path => TransferDrill.RunAsync(TransferDrill.Step.Record, root, path);
+                break;
+            case ["drill-resume"]:
+                run = path => TransferDrill.RunAsync(TransferDrill.Step.Resume, root, path);
                 break;
             case ["consumer-smoke", var package]:
                 run = path => ConsumerSmoke.RunAsync(root, path, Path.GetFullPath(package));
@@ -68,8 +77,14 @@ internal static class Program
             case ["binary-smoke", var binary]:
                 run = path => ConsumerSmoke.RunBinaryAsync(root, path, Path.GetFullPath(binary));
                 break;
-            case ["registry-candidate" or "registry-ready" or "registry-confirm"]:
-                await RegistryRecovery.RunAsync(args[0]);
+            case ["registry-candidate"]:
+                await RegistryRecovery.RunAsync(RegistryRecovery.Step.Candidate);
+                return 0;
+            case ["registry-ready"]:
+                await RegistryRecovery.RunAsync(RegistryRecovery.Step.Ready);
+                return 0;
+            case ["registry-confirm"]:
+                await RegistryRecovery.RunAsync(RegistryRecovery.Step.Confirm);
                 return 0;
             default:
                 await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update --baseline ROOT --candidate ROOT --version VERSION --commit OID --cli CLI --history-signers FILE --current-signers FILE [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | drill-pack | drill-leg | drill-record | drill-resume | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
