@@ -24,4 +24,19 @@ public static class MachineResultWriter
         return OperationResult.Ok(JsonSerializer.Serialize(new ToolsReceipt(1, "ensure-tools", tools),
             MachineJsonContext.Default.ToolsReceipt) + "\n");
     }
+
+    internal sealed record LedgerReceipt(int SchemaVersion, string Command, bool Checked, int ReleaseCount,
+        string ManifestPath, string ManifestSha256);
+
+    public static OperationResult<string> SyncPublicChangelog(PublicChangelogSyncResult result)
+    {
+        if (!Path.IsPathFullyQualified(result.ManifestPath) || result.ManifestPath.Any(char.IsControl))
+        {
+            return OperationResult.Fail<string>(DiagnosticCodes.ChangelogLayoutInvalid, "Invalid ledger receipt path.");
+        }
+
+        var receipt = new LedgerReceipt(1, "sync-public-changelog", result.Checked, result.ReleaseCount,
+            result.ManifestPath, result.ManifestSha256.Value);
+        return OperationResult.Ok(JsonSerializer.Serialize(receipt, MachineJsonContext.Default.LedgerReceipt) + "\n");
+    }
 }

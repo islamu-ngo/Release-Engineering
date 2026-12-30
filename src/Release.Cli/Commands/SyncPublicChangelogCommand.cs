@@ -5,6 +5,7 @@ namespace Release.Cli.Commands;
 internal sealed class SyncPublicChangelogCommand(
     CommandContextLoader contextLoader,
     SyncLedger sync,
+    Func<PublicChangelogSyncResult, OperationResult<string>> formatResult,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
@@ -15,20 +16,23 @@ internal sealed class SyncPublicChangelogCommand(
         Option<bool> checkOption = new("--check") { Description = "Verify public changelog and publication-manifest.v1.json are up to date without modifying files." };
         Option<string?> archiveRootOption = new("--sealed-artifacts-root") { Description = "Optional override path to sealed release archive root." };
         Option<string?> allowedSignersOption = new("--allowed-signers") { Description = "Optional override path to allowed-signers." };
+        Option<bool> jsonOption = new("--json") { Description = "Emit one versioned JSON receipt for the synchronized ledger." };
 
         Command command = new("sync-public-changelog", "Verify archived SHA256SUMS.sig files offline and sync or check the public changelog ledger.")
         {
             checkOption,
             archiveRootOption,
             allowedSignersOption,
+            jsonOption,
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
+            bool json = parseResult.GetValue(jsonOption);
             OperationResult<LoadedCommandContext> ctx = await _contextLoader.LoadAsync(parseResult, requireGitRepository: false, cancellationToken);
             if (!ctx.IsSuccess)
             {
-                return _contextLoader.EmitFailure(ctx);
+                return EmitFailure(ctx, json);
             }
 
             var synced = await sync.SynchronizeAsync(ctx.Value!.Config, ctx.Value.RepositoryRoot,
@@ -39,7 +43,19 @@ internal sealed class SyncPublicChangelogCommand(
 
             if (!synced.IsSuccess)
             {
-                return _contextLoader.EmitFailure(synced);
+                return EmitFailure(synced, json);
+            }
+
+            if (json)
+            {
+                var receipt = formatResult(synced.Value!);
+                if (!receipt.IsSuccess)
+                {
+                    return EmitFailure(receipt, json);
+                }
+
+                _output.StandardOut.Write(receipt.Value);
+                return ExitCodes.Success;
             }
 
             _output.WriteLine($"sync_public_changelog_ok: releases={synced.Value!.ReleaseCount} manifest={synced.Value.ManifestPath}");
@@ -48,4 +64,8 @@ internal sealed class SyncPublicChangelogCommand(
 
         return command;
     }
+
+    private int EmitFailure(OperationResult failure, bool json) => _contextLoader.EmitFailure(json
+        ? OperationResult.Fail(failure.Failure.Code, "Cannot produce a verified ledger receipt.", failure.Failure.Kind)
+        : failure);
 }

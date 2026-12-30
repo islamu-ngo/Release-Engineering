@@ -5,10 +5,13 @@ namespace Release.Build.Operations;
 
 internal static class CliResult
 {
+    private static bool HasSingleLine(string output) =>
+        output.StartsWith('{') && output.EndsWith("}\n", StringComparison.Ordinal)
+        && !output.AsSpan(0, output.Length - 1).ContainsAny('\r', '\n');
+
     public static IReadOnlyList<Tool> ReadTools(string output, IReadOnlyList<string> expectedNames)
     {
-        if (!output.StartsWith('{') || !output.EndsWith("}\n", StringComparison.Ordinal)
-            || output.AsSpan(0, output.Length - 1).ContainsAny('\r', '\n') || expectedNames.Count == 0
+        if (!HasSingleLine(output) || expectedNames.Count == 0
             || expectedNames.Distinct(StringComparer.Ordinal).Count() != expectedNames.Count)
         {
             throw InvalidReceipt();
@@ -82,4 +85,40 @@ internal static class CliResult
             return await process.RunAsync(operation, path, arguments);
         }
     }
+
+    internal sealed record Ledger(string ManifestPath, string ManifestSha256, int ReleaseCount);
+
+    public static Ledger ReadLedger(string output)
+    {
+        if (!HasSingleLine(output))
+        {
+            throw InvalidLedger();
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(output, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = document.RootElement;
+            if (root.EnumerateObject().Count() != 6
+                || !root.GetProperty("schemaVersion").TryGetInt32(out int schema) || schema != 1
+                || !root.GetProperty("command").ValueEquals("sync-public-changelog")
+                || root.GetProperty("checked").ValueKind != JsonValueKind.True
+                || !root.GetProperty("releaseCount").TryGetInt32(out int count) || count < 0
+                || root.GetProperty("manifestPath").GetString() is not { Length: > 0 } path
+                || !Path.IsPathFullyQualified(path) || path.Any(char.IsControl)
+                || root.GetProperty("manifestSha256").GetString() is not { Length: 64 } digest
+                || !digest.All(char.IsAsciiHexDigitLower))
+            {
+                throw InvalidLedger();
+            }
+
+            return new Ledger(path, digest, count);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw InvalidLedger();
+        }
+    }
+
+    private static InvalidDataException InvalidLedger() => new("Invalid sync-public-changelog receipt.");
 }

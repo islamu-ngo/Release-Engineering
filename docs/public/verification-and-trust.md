@@ -171,6 +171,12 @@ Then verify your transferred packages or archives against that countersigned `SH
 
 Because each repository uses its own distinct hierarchical namespace (`islamu.<repo-slug>.release-checksums`), a signature generated for one ISLAMU repository will fail verification if replayed against any other repository.
 
+### Read the offline ledger receipt
+
+Use `islamu-release sync-public-changelog --check --json` for a read-only check. Require exit zero and one complete UTF-8 JSON object followed by LF. The six fields are `schemaVersion` (1), `command` (`"sync-public-changelog"`), `checked` (`true`), `releaseCount` (a nonnegative integer), `manifestPath` (an absolute local path) and `manifestSha256` (64 lowercase hexadecimal characters). Keep the receipt private. Never publish its path or parse the human summary.
+
+Without `--check`, `--json` reports an update with `checked: false`, even when no file changed. Reject failed commands and missing or incomplete receipts. Before relying on the inventory, match the digest against the exact manifest bytes, then parse those same bytes and compare the release count. A successful check alone cannot prove that a previously reviewed version was retained.
+
 ---
 
 ## Step 5: Inspect SBOMs

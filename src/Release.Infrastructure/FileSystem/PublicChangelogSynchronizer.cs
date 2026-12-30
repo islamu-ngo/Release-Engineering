@@ -74,8 +74,10 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
                 return OperationResult.FailFrom<PublicChangelogSyncResult>(current);
             }
 
+            Sha256Digest digest;
             if (replaceManifest)
             {
+                digest = Sha256Digest.Compute(manifestBytes);
                 var written = await ReplaceAsync(snapshot.Paths.Manifest, manifestBytes, snapshot.Manifest is not null);
                 if (!written.IsSuccess)
                 {
@@ -83,6 +85,10 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
                 }
 
                 manifestWritten = true;
+            }
+            else
+            {
+                digest = snapshot.CapturedManifest!.Digest;
             }
 
             if (replacePage)
@@ -95,7 +101,7 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
             }
 
             return OperationResult.Ok(new PublicChangelogSyncResult(
-                true, records.Count, snapshot.Paths.Manifest, snapshot.Paths.Page));
+                checkOnly, records.Count, snapshot.Paths.Manifest, digest, snapshot.Paths.Page));
         }
         catch (OperationCanceledException ex) when (manifestWritten)
         {

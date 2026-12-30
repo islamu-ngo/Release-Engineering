@@ -45,7 +45,8 @@ public sealed partial class PublicChangelogSynchronizerTests
         await Assert.That(generated.IsSuccess).IsTrue();
         PublicChangelogSyncResult ledger = generated.Value!;
         string page = await File.ReadAllTextAsync(ledger.PublicPagePath);
-        using JsonDocument manifest = JsonDocument.Parse(await File.ReadAllTextAsync(ledger.ManifestPath));
+        byte[] manifestBytes = await File.ReadAllBytesAsync(ledger.ManifestPath);
+        using JsonDocument manifest = JsonDocument.Parse(manifestBytes);
         string versions = string.Join(',', manifest.RootElement.GetProperty("releases").EnumerateArray()
             .Select(record => record.GetProperty("version").GetString()));
         await Assert.That(versions).IsEqualTo(withReleases ? "0.10.0,0.2.0" : "");
@@ -75,6 +76,20 @@ public sealed partial class PublicChangelogSynchronizerTests
 
         if (withReleases)
         {
+            // A page-only repair is an update, but its receipt binds the manifest already on disk.
+            File.SetLastWriteTimeUtc(ledger.ManifestPath, DateTime.UnixEpoch.AddDays(20000));
+            DateTime manifestTimestamp = File.GetLastWriteTimeUtc(ledger.ManifestPath);
+            var repair = await sync.SynchronizeAsync(config, root, allowedSignersOverridePath: signers);
+            await Assert.That(repair.IsSuccess).IsTrue();
+            await Assert.That(repair.Value!.Checked).IsFalse();
+            await Assert.That(repair.Value.ManifestSha256.Value)
+                .IsEqualTo(Convert.ToHexStringLower(SHA256.HashData(manifestBytes)));
+            byte[] repairedManifest = await File.ReadAllBytesAsync(ledger.ManifestPath);
+            bool manifestUnchanged = manifestBytes.AsSpan().SequenceEqual(repairedManifest);
+            await Assert.That(manifestUnchanged).IsTrue();
+            await Assert.That(File.GetLastWriteTimeUtc(ledger.ManifestPath)).IsEqualTo(manifestTimestamp);
+            await Assert.That(await File.ReadAllTextAsync(ledger.PublicPagePath)).IsEqualTo(page);
+
             string moved = Path.Combine(root, "independent");
             Directory.Move(Path.Combine(root, "docs/internal/releases"), moved);
             string prior = Snapshot(root);

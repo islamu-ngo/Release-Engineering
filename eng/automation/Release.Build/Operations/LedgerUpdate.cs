@@ -21,29 +21,15 @@ internal static class LedgerUpdate
         }
 
         BuildProcess process = new(Directory.GetCurrentDirectory(), new Dictionary<string, string?>());
-        Task<string> RunAsync(string operation, string[] command) => cli.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-            ? process.RunAsync(operation, "dotnet", [cli, .. command], trimOutput: false)
-            : process.RunAsync(operation, cli, command, trimOutput: false);
+        bool managed = cli.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        string executable = managed ? "dotnet" : cli;
+        string[] prefix = managed ? [cli] : [];
 
         async Task<JsonElement> CheckedInventoryAsync(string root)
         {
-            string receipt = await RunAsync("ledger-check", ["sync-public-changelog", "--check", "--repo", root, "--allowed-signers", history]);
-            const string marker = " manifest=";
-            int offset = receipt.IndexOf(marker, StringComparison.Ordinal);
-            if (!receipt.StartsWith("sync_public_changelog_ok: releases=", StringComparison.Ordinal) || offset < 0)
-            {
-                throw new InvalidDataException("Verifier did not identify the checked publication manifest.");
-            }
-
-            string manifest = CheckedPath(receipt[(offset + marker.Length)..].TrimEnd('\r', '\n'));
-            if (!Within(root, manifest))
-            {
-                throw new InvalidDataException("Checked manifest is outside its checkout.");
-            }
-
-            using FileStream stream = File.OpenRead(manifest);
-            using JsonDocument document = await JsonDocument.ParseAsync(stream);
-            return document.RootElement.Clone();
+            string output = await process.RunReceiptAsync("ledger-check", executable,
+                [.. prefix, "sync-public-changelog", "--check", "--json", "--repo", root, "--allowed-signers", history]);
+            return await CaptureAsync(root, CliResult.ReadLedger(output));
         }
 
         JsonElement prior = await CheckedInventoryAsync(baseline);
@@ -98,13 +84,87 @@ internal static class LedgerUpdate
             throw new InvalidDataException("Expected exactly the intended new release version and commit.");
         }
 
-        await RunAsync("ledger-signature", ["verify-checksums", "--repo", candidate, "--directory", ArchiveDirectory(candidate, addition),
+        await process.RunAsync("ledger-signature", executable, [.. prefix, "verify-checksums", "--repo", candidate, "--directory", ArchiveDirectory(candidate, addition),
             "--version", version, "--tag", addition.GetProperty("tagName").GetString()!, "--commit", commit,
             "--require-signature", "--allowed-signers", current]);
     }
 
-    private static string ArchiveDirectory(string root, JsonElement record) =>
-        Path.GetDirectoryName(Path.Combine(root, record.GetProperty("notesRelativePath").GetString()!))!;
+    private static async Task<JsonElement> CaptureAsync(string root, CliResult.Ledger receipt)
+    {
+        const int maximumBytes = 16 * 1024 * 1024;
+        string path = receipt.ManifestPath;
+        if (Path.GetFullPath(path) != path || !Within(root, path) || Path.GetRelativePath(root, path) == ".")
+        {
+            throw new InvalidDataException("Checked manifest is outside its checkout.");
+        }
+
+        FileInfo file = new(CheckedPath(path));
+        if ((file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0 || file.Length == 0)
+        {
+            throw new InvalidDataException("Invalid checked manifest file.");
+        }
+
+        using FileStream stream = file.OpenRead();
+        long length = stream.Length;
+        if (length is <= 0 or > maximumBytes)
+        {
+            throw new InvalidDataException("Invalid checked manifest size.");
+        }
+
+        byte[] bytes = new byte[(int)length];
+        await stream.ReadExactlyAsync(bytes);
+        if (stream.ReadByte() != -1 || Convert.ToHexStringLower(SHA256.HashData(bytes)) != receipt.ManifestSha256)
+        {
+            throw new InvalidDataException("Checked manifest bytes changed.");
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var inventory = document.RootElement;
+            var releases = inventory.GetProperty("releases");
+            if (releases.GetArrayLength() != receipt.ReleaseCount
+                || inventory.GetProperty("repositorySlug").GetString() is not { Length: > 0 }
+                || inventory.GetProperty("checksumNamespace").GetString() is not { Length: > 0 })
+            {
+                throw new InvalidDataException("Checked inventory does not match the ledger receipt.");
+            }
+
+            HashSet<string> versions = new(StringComparer.Ordinal);
+            foreach (var record in releases.EnumerateArray())
+            {
+                if (record.GetProperty("version").GetString() is not { Length: > 0 } version || !versions.Add(version)
+                    || record.GetProperty("commitOid").GetString() is not { Length: > 0 }
+                    || record.GetProperty("tagName").GetString() is not { Length: > 0 })
+                {
+                    throw new InvalidDataException("Invalid or repeated checked release.");
+                }
+
+                ArchiveDirectory(root, record);
+            }
+
+            return inventory.Clone();
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw new InvalidDataException("Invalid checked publication manifest.");
+        }
+    }
+
+    private static string ArchiveDirectory(string root, JsonElement record)
+    {
+        string? notes = record.GetProperty("notesRelativePath").GetString();
+        if (string.IsNullOrEmpty(notes) || Path.IsPathRooted(notes) || notes.Any(char.IsControl)
+            || notes.Contains('\\') || notes.Split('/').Any(part => part is "" or "." or "..")
+            || Path.GetFileName(notes) != "release-notes.md"
+            || Path.GetDirectoryName(Path.Combine(root, notes)) is not { } directory
+            || !Within(root, directory) || Path.GetRelativePath(root, directory) == ".")
+        {
+            throw new InvalidDataException("Invalid checked archive path.");
+        }
+
+        return CheckedPath(directory);
+    }
 
     private static bool Within(string root, string path)
     {

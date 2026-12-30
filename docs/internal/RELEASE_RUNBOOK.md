@@ -176,6 +176,8 @@ After the GitHub Release is live:
 
    The CLI refuses to empty a populated ledger, but `--check` verifies only discovered archives. It cannot infer that an individual version is missing from a nonempty snapshot. An override only changes the verification location, not the public link root.
 
+   Use matching trusted Build and CLI binaries. `ledger-update` requests `sync-public-changelog --check --json` separately for the reviewed baseline and export. Each private v1 receipt must report `checked: true` and identify an unlinked manifest beneath its own root. Build hashes one bounded capture before parsing those bytes and matching the release count. A changed byte invalidates the check even if every JSON value is identical. Stop on mismatch, inspect the checkout and repeat verification from trusted inputs. Never forward receipt paths to logs or retained reports.
+
    Each replacement is atomic, not the pair. `public_changelog_changed` means a destination no longer matched its snapshot. On `public_changelog_partial` or interruption, do not stage either output. Run the read-only check below, inspect both destinations and preserve any competing edit. Restore both reviewed files together or regenerate from unchanged, independently verified archives, then require a fresh successful check. Stop and involve the archive steward if history cannot be recovered.
 
    ```bash

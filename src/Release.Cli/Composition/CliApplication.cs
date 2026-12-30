@@ -62,7 +62,7 @@ internal sealed class CliApplication
         _rootCommand.Subcommands.Add(new PrepareCommand(contextLoader, prepare, output).Build());
         _rootCommand.Subcommands.Add(new SealArtifactsCommand(contextLoader, new SealRelease(workspace), output).Build());
         _rootCommand.Subcommands.Add(new VerifyChecksumsCommand(contextLoader, verify, output).Build());
-        _rootCommand.Subcommands.Add(new SyncPublicChangelogCommand(contextLoader, sync, output).Build());
+        _rootCommand.Subcommands.Add(new SyncPublicChangelogCommand(contextLoader, sync, MachineResultWriter.SyncPublicChangelog, output).Build());
     }
 
     public static CliApplication CreateDefault()

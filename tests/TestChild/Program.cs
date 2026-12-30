@@ -7,6 +7,36 @@ switch (Environment.GetEnvironmentVariable("RELEASE_TEST_TOOL"))
         return await GitHubTransport.RunAsync(args);
     case "gh":
         return TagTransport.Run(args);
+    case "ledger":
+        int index = Array.IndexOf(args, "--repo");
+        if (index < 0 || index + 1 >= args.Length)
+        {
+            return 64;
+        }
+
+        string root = args[index + 1];
+        if (args.Contains("verify-checksums"))
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "signature-requested"), "");
+            return 0;
+        }
+
+        if (!args.Contains("sync-public-changelog") || !args.Contains("--check"))
+        {
+            return 64;
+        }
+
+        string format = args.Contains("--json") ? "json" : "human";
+        await Console.Out.WriteAsync(await File.ReadAllTextAsync(Path.Combine(root, format)));
+        await Console.Out.FlushAsync();
+        string replacement = Path.Combine(root, "replacement");
+        if (File.Exists(replacement))
+        {
+            File.Move(replacement, Path.Combine(root, "manifest.json"), overwrite: true);
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(root, "delivered"), format);
+        return 0;
 }
 
 if (args is ["both"])
