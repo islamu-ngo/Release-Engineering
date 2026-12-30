@@ -65,7 +65,7 @@ internal sealed class SyncPublicChangelogCommand(
         return command;
     }
 
-    private int EmitFailure(OperationResult failure, bool json) => _contextLoader.EmitFailure(json
+    private int EmitFailure(OperationResult failure, bool json) => _contextLoader.EmitFailure(json && failure.DiagnosticCode != DiagnosticCodes.ChangelogPartial
         ? OperationResult.Fail(failure.Failure.Code, "Cannot produce a verified ledger receipt.", failure.Failure.Kind)
         : failure);
 }

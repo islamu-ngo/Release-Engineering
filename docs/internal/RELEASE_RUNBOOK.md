@@ -180,6 +180,8 @@ After the GitHub Release is live:
 
    Each replacement is atomic, not the pair. `public_changelog_changed` means a destination no longer matched its snapshot. On `public_changelog_partial` or interruption, do not stage either output. Run the read-only check below, inspect both destinations and preserve any competing edit. Restore both reviewed files together or regenerate from unchanged, independently verified archives, then require a fresh successful check. Stop and involve the archive steward if history cannot be recovered.
 
+   Resolve both ledger files under a checkout path without control characters. This is checked before any update. Even in `--json` mode a partial write reports recovery instructions on stderr and emits no success document.
+
    ```bash
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check

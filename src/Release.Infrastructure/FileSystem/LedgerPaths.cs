@@ -26,7 +26,8 @@ internal sealed class LedgerPaths
         string configured = Path.GetFullPath(config.ArchiveRoot.Value, root);
         string selected = archiveOverride is null ? configured : Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveOverride));
 
-        if (Overlaps(page, manifest) || Overlaps(page, configured) || Overlaps(manifest, configured)
+        if (page.Any(char.IsControl) || manifest.Any(char.IsControl)
+            || Overlaps(page, manifest) || Overlaps(page, configured) || Overlaps(manifest, configured)
             || Overlaps(page, selected) || Overlaps(manifest, selected)
             || !ValidChain(page, directory: false) || !ValidChain(manifest, directory: false)
             || !ValidChain(configured, directory: true) || !ValidChain(selected, directory: true))
@@ -46,7 +47,7 @@ internal sealed class LedgerPaths
 
     private static OperationResult<LedgerPaths> Invalid() =>
         OperationResult.Fail<LedgerPaths>(DiagnosticCodes.ChangelogLayoutInvalid,
-            "Use distinct, unlinked ledger files outside both archive roots. Archive roots must be directories.");
+            "Use distinct, unlinked ledger files without control characters outside both archive roots. Archive roots must be directories.");
 
     private static bool Overlaps(string left, string right) =>
         IsAncestor(left, right) || IsAncestor(right, left);

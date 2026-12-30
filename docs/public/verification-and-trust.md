@@ -179,6 +179,8 @@ Because each repository uses its own distinct hierarchical namespace (`islamu.<r
 
 Use `islamu-release sync-public-changelog --check --json` for a read-only check. Require exit zero and one complete UTF-8 JSON object followed by LF. The six fields are `schemaVersion` (1), `command` (`"sync-public-changelog"`), `checked` (`true`), `releaseCount` (a nonnegative integer), `manifestPath` (an absolute local path) and `manifestSha256` (64 lowercase hexadecimal characters). Keep the receipt private. Never publish its path or parse the human summary.
 
+Both ledger destinations must resolve to paths without control characters, including the checkout directory. The CLI rejects invalid paths before replacing either file. A `public_changelog_partial` error still explains how to recover; no receipt is emitted.
+
 Without `--check`, `--json` reports an update with `checked: false`, even when no file changed. Reject failed commands and missing or incomplete receipts. Before relying on the inventory, match the digest against the exact manifest bytes, then parse those same bytes and compare the release count. A successful check alone cannot prove that a previously reviewed version was retained.
 
 ---

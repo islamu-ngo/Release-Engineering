@@ -13,6 +13,27 @@ public sealed class LedgerUpdateTests
     private const string Marker = "private-ledger-location";
 
     [Test]
+    public async Task LedgerReceiptRejectsControlCharactersBeforeReplacingEitherFile()
+    {
+        using ActionWorkspace work = new();
+        FixtureRepository notes = new(work, "Notes");
+        string root = Path.Combine(work.Path, Marker + "\nrepo");
+        string config = Directory.CreateDirectory(Path.Combine(root, "eng/release")).FullName;
+        File.Copy(Path.Combine(notes.Data, "release.config.yaml"), Path.Combine(config, "release.config.yaml"));
+        string ledger = Directory.CreateDirectory(Path.Combine(root, FixtureRepository.Public)).FullName;
+        string manifest = Path.Combine(ledger, "publication-manifest.v1.json");
+        string page = Path.Combine(ledger, "README.md");
+        const string previous = "{\"releases\":[]}";
+        await File.WriteAllTextAsync(manifest, previous);
+        var result = await work.RunAsync(notes.Cli, ["sync-public-changelog", "--json"], root, expectedExit: 2);
+        await Assert.That(result.StandardOut).IsEmpty();
+        await Assert.That(result.StandardError).DoesNotContain(Marker);
+        await Assert.That(result.StandardError).Contains("[public_changelog_layout_invalid]");
+        await Assert.That(await File.ReadAllTextAsync(manifest)).IsEqualTo(previous);
+        await Assert.That(File.Exists(page)).IsFalse();
+    }
+
+    [Test]
     [Arguments("update")]
     [Arguments("check")]
     [Arguments("missing")]
