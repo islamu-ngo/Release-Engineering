@@ -148,6 +148,21 @@ Each history verifies the signed tag, direct and Action preparation, all subject
 
 Inspect `tests/Release.Cli.Tests/bin/Release/net10.0/conformance-census.txt` only alongside the matching successful test run. Each row records producer revision, fixture commit, level, stage and archive bytes, cumulative `.git` bytes, case time, non-local clone time and ledger replay time. The first compact publish may include shared setup cost. These are local measurements, not hosted traffic or capacity guarantees. Never transfer an earlier result to different bytes. For a separate local package handoff, set `ISLAMU_TOOL_APPROVAL` to the independently retained `ISLAMU.Release:<version>:<40-character-revision>:<length>:<lowercase-sha256>` before `consumer-smoke`. Without it the check covers a freshly packed local original at HEAD, not independent authorization of an external package.
 
+The test executable invalidates the previous census before starting the runner. Run one invocation
+at a time per output directory. Each invocation has a unique pending path; compact and filtered runs
+are diagnostic only. The report requires `0.1.0` and `0.1.1` exactly once each for
+`ContainerPlatform`, `HybridApplication` and `ToolDistribution`. The test executable checks those
+staged identities and the full mode after the unfiltered runner succeeds, then moves the staged
+file into place. Never use `.pending` as evidence. Retain the census with the matching successful
+`dotnet test` result before starting another run.
+
+For both ToolDistribution versions, the fixture builds Release.Build in the independently tagged clone
+and uses that host for `package` and `binary-smoke`. Warm the producer's NuGet cache during the online
+provisioning above, not just the temporary closure caches. If overriding `NUGET_PACKAGES`, keep the same
+absolute path during provisioning and disconnected replay. The clone uses that local cache for the
+locked host build and its nested pack and publish restores; ordinary locks stay tracked and RID locks
+remain separate. A missing package is a provisioning failure, not a reason to use the outer host.
+
 ## Required check inventory
 
 `RequiredGateTests` reads parsed workflow mappings. In `build-and-test`, `checkout`, `setup-sdk` and `build-products` must select the event checkout and repository SDK, then build the CLI and test project in Release before provisioning. `full-suite` must identify exactly one step that runs the unfiltered test project in full mode using those outputs. In `native`, one `native-smoke` command must use the matrix RID. The reusable audit checks the policy checkout, SDK, validator build, caller checkout, validation, actionlint and offline audit in that order. The actionlint check compares the complete command, not just its last line.

@@ -10,18 +10,10 @@ namespace Release.Cli.Tests.Conformance;
 
 [NotInParallel]
 [RunOn(TUnit.Core.Enums.OS.Linux)]
-public sealed class ReleaseHistoryTests
+[ClassDataSource<HistoryRun>(Shared = SharedType.PerClass)]
+public sealed class ReleaseHistoryTests(HistoryRun run)
 {
-    private static readonly Lazy<ActionWorkspace> Publisher = new();
-    private static PreflightBinary? _binary;
-    private static readonly List<string> Observations = [];
-    private static readonly List<string> Measurements = [];
-    private static bool Full => Environment.GetEnvironmentVariable("RELEASE_CONFORMANCE") switch
-    {
-        null or "compact" => false,
-        "full" => true,
-        _ => throw new InvalidDataException("Expected RELEASE_CONFORMANCE=compact or full."),
-    };
+    private static bool Full => TestSuite.Level == "full";
 
     [Test]
     public async Task ToolDistribution() => await ObserveAsync(nameof(ToolDistribution), "correct verification output");
@@ -32,28 +24,7 @@ public sealed class ReleaseHistoryTests
     [Test]
     public async Task HybridApplication() => await ObserveAsync(nameof(HybridApplication), "allow fractional delays");
 
-    [After(HookType.Class)]
-    public static async Task Complete()
-    {
-        if (Publisher.IsValueCreated)
-        {
-            Publisher.Value.Dispose();
-        }
-
-        if (OperatingSystem.IsLinux() && (Full || Environment.GetEnvironmentVariable("RELEASE_CONFORMANCE") == "compact"))
-        {
-            string[] required = ["ContainerPlatform/0.1.0", "ContainerPlatform/0.1.1", "HybridApplication/0.1.0",
-                "HybridApplication/0.1.1", "ToolDistribution/0.1.0", "ToolDistribution/0.1.1"];
-            if (!Observations.Order(StringComparer.Ordinal).SequenceEqual(required))
-            {
-                throw new InvalidDataException($"Incomplete full release history: {string.Join(", ", Observations)}");
-            }
-
-            await File.WriteAllLinesAsync(Path.Combine(AppContext.BaseDirectory, "conformance-census.txt"), Measurements);
-        }
-    }
-
-    private static async Task ObserveAsync(string shape, string fix)
+    private async Task ObserveAsync(string shape, string fix)
     {
         using ActionWorkspace work = new();
         work.UsePreparationHost();
@@ -76,7 +47,7 @@ public sealed class ReleaseHistoryTests
             }
             else
             {
-                binary = _binary ??= await PreflightBinary.PublishAsync(Publisher.Value);
+                binary = await run.ProducerAsync();
                 Directory.CreateDirectory(repo.Stage);
                 if (shape == nameof(ToolDistribution))
                 {
@@ -110,11 +81,11 @@ public sealed class ReleaseHistoryTests
             await Assert.That(Inventory(Path.Combine(clone, Archive))).IsEqualTo(Inventory(Path.Combine(repo.Export, Archive)));
             timer.Restart();
             await work.RunAsync(repo.Cli, ["sync-public-changelog", "--check"], clone);
-            Measurements.Add($"verified={id} producer={binary.Revision} consumer={repo.Head} full={Full} " +
+            await run.RecordAsync(id, $"verified={id} producer={binary.Revision} consumer={repo.Head} full={Full} " +
                 $"stage={Bytes(repo.Stage)} archive={Bytes(seal)} git={Bytes(Path.Combine(repo.Root, ".git"))} " +
-                $"elapsed={elapsed}ms clone={cloneTime}ms replay={timer.ElapsedMilliseconds}ms");
+                $"elapsed={elapsed}ms clone={cloneTime}ms replay={timer.ElapsedMilliseconds}ms",
+                Full ? HistoryCensus.Current.Pending : null);
             observed.Add(id);
-            Observations.Add(id);
         }
 
         await Assert.That(string.Join(',', observed)).IsEqualTo($"{shape}/0.1.0,{shape}/0.1.1");
