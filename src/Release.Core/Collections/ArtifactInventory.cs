@@ -36,13 +36,13 @@ public sealed class ArtifactInventory
         Sha256SumsFileName,
     ], StringComparer.OrdinalIgnoreCase);
 
-    private ArtifactInventory()
+    private ArtifactInventory(List<ValidatedPackage> packages)
     {
+        packages.Sort((left, right) => StringComparer.Ordinal.Compare(left.Id, right.Id));
+        Packages = packages.AsReadOnly();
     }
 
-    private readonly Dictionary<string, ArtifactFile> _claims = new(StringComparer.OrdinalIgnoreCase);
-    public IEnumerable<ArtifactFile> Claims => _claims.Values;
-    public IReadOnlyList<ArtifactClaim> Packages { get; private set; } = [];
+    public IReadOnlyList<ValidatedPackage> Packages { get; }
 
     public static OperationResult<ArtifactInventory> Create(
         DeliverablesConfig config,
@@ -50,8 +50,15 @@ public sealed class ArtifactInventory
         long maximumPackageBytes,
         long maximumSbomBytes)
     {
-        ArtifactInventory inventory = new();
-        Dictionary<string, PackageDeliverableConfig> expected = config.Packages.ToDictionary(package => package.Id, StringComparer.Ordinal);
+        var declarations = config.Packages.ToArray();
+        Dictionary<string, PackageDeliverableConfig> expected = new(StringComparer.Ordinal);
+        if (declarations.Any(declaration => !expected.TryAdd(declaration.Id, declaration)))
+        {
+            return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid, "Duplicate package declaration.");
+        }
+
+        List<ValidatedPackage> validated = [];
+        HashSet<string> owners = new(StringComparer.OrdinalIgnoreCase);
         foreach (ArtifactClaim package in packages)
         {
             if (package is null || string.IsNullOrEmpty(package.Id) || !expected.Remove(package.Id, out var declaration))
@@ -59,11 +66,20 @@ public sealed class ArtifactInventory
                 return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid, "Unknown, missing or duplicate package id.");
             }
 
-            OperationResult result = inventory.Register(package, declaration, maximumPackageBytes, maximumSbomBytes);
+            var result = Validate(package, declaration, maximumPackageBytes, maximumSbomBytes);
             if (!result.IsSuccess)
             {
                 return OperationResult.FailFrom<ArtifactInventory>(result);
             }
+
+            var owner = result.Value!;
+            if (!owners.Add(owner.File.FileName) || (owner.Predicate is { } predicate && !owners.Add(predicate.FileName)))
+            {
+                return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid,
+                    $"Artifacts for '{owner.Id}' must have exactly one owner.");
+            }
+
+            validated.Add(owner);
         }
 
         if (expected.Count != 0)
@@ -72,22 +88,21 @@ public sealed class ArtifactInventory
                 DiagnosticCodes.PackageManifestInvalid, $"Configured package '{expected.Keys.First()}' missing from manifest.");
         }
 
-        foreach (PackageDeliverableConfig declaration in config.Packages)
+        foreach (PackageDeliverableConfig declaration in declarations)
         {
-            ArtifactClaim? ambiguous = packages.FirstOrDefault(package =>
-                package.Id != declaration.Id && MatchesPackage(package.FileName, declaration));
+            var ambiguous = validated.FirstOrDefault(package =>
+                package.Id != declaration.Id && MatchesPackage(package.File.FileName, declaration));
             if (ambiguous is not null)
             {
                 return OperationResult.Fail<ArtifactInventory>(DiagnosticCodes.PackageManifestInvalid,
-                    $"Package '{ambiguous.FileName}' also matches declaration '{declaration.Id}'; expected exactly one owner.");
+                    $"Package '{ambiguous.File.FileName}' also matches declaration '{declaration.Id}'; expected exactly one owner.");
             }
         }
 
-        inventory.Packages = [.. packages.OrderBy(package => package.Id, StringComparer.Ordinal)];
-        return OperationResult.Ok<ArtifactInventory>(inventory);
+        return OperationResult.Ok(new ArtifactInventory(validated));
     }
 
-    private OperationResult Register(
+    private static OperationResult<ValidatedPackage> Validate(
         ArtifactClaim package,
         PackageDeliverableConfig declaration,
         long maximumPackageBytes,
@@ -111,44 +126,39 @@ public sealed class ArtifactInventory
             return Invalid($"Invalid package {mismatch} for '{package.Id}'.");
         }
 
-        var claim = Claim(package.FileName, isSbom: false, package.Sha256, package.SizeBytes);
-        if (!claim.IsSuccess)
+        var digest = Sha256Digest.Parse(package.Sha256);
+        if (!digest.IsSuccess)
         {
-            return claim;
+            return Invalid($"Invalid digest for '{package.FileName}'.");
         }
 
-        if (declaration.Sbom == "none")
+        ArtifactFile file = new(package.FileName, digest.Value, package.SizeBytes);
+        if (declaration.Sbom == SbomMode.None)
         {
             return package.SbomFileName is null && package.SbomSha256 is null && package.SbomSizeBytes is null
-                ? OperationResult.Ok()
+                ? OperationResult.Ok(new ValidatedPackage(declaration, file, null))
                 : Invalid($"Package '{package.Id}' has unexpected SBOM metadata.");
         }
 
-        if (declaration.Sbom != "cyclonedx-json" || package.SbomFileName != package.FileName + ".cdx.json"
+        if (declaration.Sbom != SbomMode.CycloneDxJson || package.SbomFileName != package.FileName + ".cdx.json"
             || !ArtifactName.IsPortable(package.SbomFileName))
         {
             return Invalid($"Invalid SBOM pair for '{package.Id}'.");
         }
 
-        return package.SbomSizeBytes is > 0 && package.SbomSizeBytes <= maximumSbomBytes
-            ? Claim(package.SbomFileName, isSbom: true, package.SbomSha256, package.SbomSizeBytes.Value)
-            : Invalid($"Invalid SBOM size for '{package.Id}'.");
-    }
-
-    private OperationResult Claim(string name, bool isSbom, string? digest, long size)
-    {
-        var parsed = Sha256Digest.Parse(digest);
-        if (!parsed.IsSuccess)
+        if (package.SbomSizeBytes is not long size || size <= 0 || size > maximumSbomBytes)
         {
-            return Invalid($"Invalid digest for '{name}'.");
+            return Invalid($"Invalid SBOM size for '{package.Id}'.");
         }
 
-        return _claims.TryAdd(name, new ArtifactFile(name, isSbom, parsed.Value, size))
-            ? OperationResult.Ok()
-            : Invalid($"Artifact '{name}' must have exactly one owner.");
+        var predicateDigest = Sha256Digest.Parse(package.SbomSha256);
+        return predicateDigest.IsSuccess
+            ? OperationResult.Ok(new ValidatedPackage(declaration, file, new ArtifactFile(package.SbomFileName, predicateDigest.Value, size)))
+            : Invalid($"Invalid digest for '{package.SbomFileName}'.");
     }
 
-    private static OperationResult Invalid(string message) => OperationResult.Fail(DiagnosticCodes.PackageManifestInvalid, message);
+    private static OperationResult<ValidatedPackage> Invalid(string message) =>
+        OperationResult.Fail<ValidatedPackage>(DiagnosticCodes.PackageManifestInvalid, message);
 
     private static bool HasExtension(string name, PackageDeliverableConfig declaration) =>
         !name.EndsWith(".cdx.json", StringComparison.OrdinalIgnoreCase)

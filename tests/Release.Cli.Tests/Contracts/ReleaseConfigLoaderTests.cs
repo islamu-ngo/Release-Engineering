@@ -151,7 +151,12 @@ public sealed class ReleaseConfigLoaderTests
         await Assert.That(tool.Deliverables.Images.Count).IsEqualTo(1);
         await Assert.That(tool.Deliverables.Packages.Count).IsEqualTo(3);
         await Assert.That(tool.Deliverables.Packages[1].Format).IsEqualTo("pkg.tar.zst");
+        await Assert.That(tool.Deliverables.Packages[0].Sbom).IsEqualTo(SbomMode.CycloneDxJson);
+        await Assert.That(tool.Deliverables.Packages[2].Sbom).IsEqualTo(SbomMode.None);
         await Assert.That(tool.Contracts.Differs.Count).IsEqualTo(2);
+
+        var invalid = _loader.Parse(hybridToolYaml.Replace("sbom: none", "sbom: None", StringComparison.Ordinal));
+        await Assert.That(invalid.DiagnosticCode).IsEqualTo("config_value_invalid");
     }
 
     [Test]

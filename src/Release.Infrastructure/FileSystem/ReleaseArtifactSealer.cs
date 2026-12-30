@@ -336,12 +336,15 @@ internal sealed class ReleaseArtifactSealer(
         }
 
         declared.Add(PackageManifestFileName, new DeclaredArtifactDescriptor(PackageManifestFileName, ArtifactTier.Metadata, Capture: json.Value));
-        var inventory = validated.Value!;
-        foreach (ArtifactFile claim in inventory.Claims)
+        foreach (ValidatedPackage package in validated.Value!.Packages)
         {
-            ArtifactClaim? owner = claim.IsSbom ? inventory.Packages.Single(package => package.SbomFileName == claim.FileName) : null;
-            declared.Add(claim.FileName, new DeclaredArtifactDescriptor(claim.FileName,
-                claim.IsSbom ? ArtifactTier.Metadata : ArtifactTier.Binary, claim.Digest, claim.SizeBytes, PredicateOwner: owner));
+            var file = package.File;
+            declared.Add(file.FileName, new DeclaredArtifactDescriptor(file.FileName, ArtifactTier.Binary, file.Digest, file.SizeBytes));
+            if (package.Predicate is { } predicate)
+            {
+                declared.Add(predicate.FileName, new DeclaredArtifactDescriptor(predicate.FileName,
+                    ArtifactTier.Metadata, PredicateOwner: package));
+            }
         }
 
         return OperationResult.Ok();
@@ -371,13 +374,14 @@ internal sealed class ReleaseArtifactSealer(
             }
 
             capture = report.Value!;
-            if (capture.SizeBytes != owner.SbomSizeBytes || capture.Digest.Value != owner.SbomSha256)
+            if (owner.Predicate is not { } predicate || predicate.FileName != descriptor.FileName
+                || capture.SizeBytes != predicate.SizeBytes || !capture.Digest.FixedTimeEquals(predicate.Digest))
             {
                 return OperationResult.Fail<SealedArtifactEntry>(DiagnosticCodes.ArtifactDigestMismatch,
                     $"Predicate '{descriptor.FileName}' changed after catalog creation.");
             }
 
-            if (!CycloneDxSubject.Matches(capture.Text, owner))
+            if (!CycloneDxSubject.Matches(capture.Text, owner.File))
             {
                 return OperationResult.Fail<SealedArtifactEntry>(DiagnosticCodes.PackageManifestInvalid,
                     $"CycloneDX subject does not match package '{owner.Id}'.");

@@ -19,7 +19,7 @@ public sealed class ArchiveRoundTripTests
         displayName: "Sample",
         checksumNamespace: "islamu.sample.release-checksums") with
     {
-        Deliverables = new DeliverablesConfig([], [new("nuget-tool", "nuget", "any", "nupkg", "none")]),
+        Deliverables = new DeliverablesConfig([], [new("nuget-tool", "nuget", "any", "nupkg", SbomMode.None)]),
     };
 
     [Test]

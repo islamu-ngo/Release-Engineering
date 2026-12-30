@@ -6,4 +6,4 @@ internal sealed record DeclaredArtifactDescriptor(
     Sha256Digest? ExpectedDigest = null,
     long? ExpectedSizeBytes = null,
     CapturedMetadata? Capture = null,
-    ArtifactClaim? PredicateOwner = null);
+    ValidatedPackage? PredicateOwner = null);

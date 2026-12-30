@@ -5,5 +5,5 @@ public sealed record PackageDeliverableConfig(
     string Surface,
     string Rid,
     string Format,
-    string Sbom,
+    SbomMode Sbom,
     string? FilePattern = null);

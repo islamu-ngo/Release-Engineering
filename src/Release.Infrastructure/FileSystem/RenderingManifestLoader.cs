@@ -60,8 +60,9 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
         OperationResult<ArtifactInventory> validated = builder.ParseAndValidateSchema(json.Value!.Text, version, head);
         return validated.IsSuccess
             ? OperationResult.Ok<IReadOnlyList<PublicationPackage>>(validated.Value!.Packages
-                .Select(p => new PublicationPackage(p.Id, p.Surface, p.Rid, p.Format, p.FileName, p.Sha256, p.SizeBytes, p.SbomFileName))
-                .ToList())
+                .Select(p => new PublicationPackage(p.Id, p.Surface, p.Rid, p.Format,
+                    p.File.FileName, p.File.Digest.Value, p.File.SizeBytes, p.Predicate?.FileName))
+                .ToList().AsReadOnly())
             : OperationResult.FailFrom<IReadOnlyList<PublicationPackage>>(validated);
     }
 }

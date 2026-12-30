@@ -39,33 +39,11 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
         "cliffConfigPath",
     ];
 
-    private static readonly HashSet<string> DeliverablesKeys =
-    [
-        "images",
-        "packages",
-    ];
-
-    private static readonly HashSet<string> PackageKeys =
-    [
-        "id",
-        "surface",
-        "rid",
-        "format",
-        "sbom",
-        "filePattern",
-    ];
-
     private static readonly HashSet<string> ChangelogKeys =
     [
         "publicPage",
         "manifestPath",
         "archiveRoot",
-    ];
-
-    private static readonly HashSet<string> AllowedSbomFormats =
-    [
-        "cyclonedx-json",
-        "none",
     ];
 
     private readonly long _maximumConfigBytes = maximumConfigBytes;
@@ -133,10 +111,10 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
             return OperationResult.Fail<ReleaseConfig>(policy.DiagnosticCode!, policy.Message!);
         }
 
-        OperationResult<DeliverablesConfig> deliverables = ParseDeliverables(root);
+        OperationResult<DeliverablesConfig> deliverables = DeliverableSectionReader.Read(root);
         if (!deliverables.IsSuccess)
         {
-            return OperationResult.Fail<ReleaseConfig>(deliverables.DiagnosticCode!, deliverables.Message!);
+            return OperationResult.FailFrom<ReleaseConfig>(deliverables);
         }
 
         OperationResult<ContractsConfig> contracts = ContractSectionReader.Read(root);
@@ -309,143 +287,6 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
             cliffConfig.Value));
     }
 
-    private static OperationResult<DeliverablesConfig> ParseDeliverables(StrictYamlMapping root)
-    {
-        OperationResult<StrictYamlMapping> sectionResult = StrictYamlParser.GetRequiredMapping(root, "deliverables", "root");
-        if (!sectionResult.IsSuccess)
-        {
-            return OperationResult.Fail<DeliverablesConfig>(sectionResult.DiagnosticCode!, sectionResult.Message!);
-        }
-
-        StrictYamlMapping section = sectionResult.Value!;
-        OperationResult keyCheck = StrictYamlParser.ValidateAllowedKeys(section, "deliverables", DeliverablesKeys);
-        if (!keyCheck.IsSuccess)
-        {
-            return OperationResult.Fail<DeliverablesConfig>(keyCheck.DiagnosticCode!, keyCheck.Message!);
-        }
-
-        OperationResult<IReadOnlyList<string>> images = StrictYamlParser.GetStringList(section, "images", "deliverables", required: false);
-        if (!images.IsSuccess)
-        {
-            return OperationResult.Fail<DeliverablesConfig>(images.DiagnosticCode!, images.Message!);
-        }
-
-        HashSet<string> seenImages = new(StringComparer.Ordinal);
-        foreach (string image in images.Value!)
-        {
-            if (!IdentifierRegex().IsMatch(image))
-            {
-                return OperationResult.Fail<DeliverablesConfig>("config_identifier_invalid", $"Deliverable image id '{image}' is invalid.");
-            }
-
-            if (!seenImages.Add(image))
-            {
-                return OperationResult.Fail<DeliverablesConfig>("config_duplicate_value", $"Duplicate deliverable image id '{image}'.");
-            }
-        }
-
-        List<PackageDeliverableConfig> packages = [];
-        if (section.Entries.TryGetValue("packages", out IStrictYamlNode? packagesNode))
-        {
-            if (packagesNode is not StrictYamlSequence packageSeq)
-            {
-                return OperationResult.Fail<DeliverablesConfig>("config_invalid_type", "deliverables.packages must be a sequence.");
-            }
-
-            HashSet<string> seenPackageIds = new(StringComparer.Ordinal);
-            foreach (IStrictYamlNode item in packageSeq.Items)
-            {
-                if (item is not StrictYamlMapping pkgMap)
-                {
-                    return OperationResult.Fail<DeliverablesConfig>("config_invalid_type", "Each deliverables.packages item must be a mapping.");
-                }
-
-                OperationResult<PackageDeliverableConfig> pkgResult = ParsePackageItem(pkgMap, seenPackageIds);
-                if (!pkgResult.IsSuccess)
-                {
-                    return OperationResult.Fail<DeliverablesConfig>(pkgResult.DiagnosticCode!, pkgResult.Message!);
-                }
-
-                packages.Add(pkgResult.Value!);
-            }
-        }
-
-        return OperationResult.Ok<DeliverablesConfig>(new DeliverablesConfig(images.Value, packages));
-    }
-
-    private static OperationResult<PackageDeliverableConfig> ParsePackageItem(
-        StrictYamlMapping pkgMap,
-        HashSet<string> seenPackageIds)
-    {
-        OperationResult pkgKeyCheck = StrictYamlParser.ValidateAllowedKeys(pkgMap, "deliverables.packages[]", PackageKeys);
-        if (!pkgKeyCheck.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(pkgKeyCheck.DiagnosticCode!, pkgKeyCheck.Message!);
-        }
-
-        OperationResult<string> id = StrictYamlParser.GetRequiredString(pkgMap, "id", "deliverables.packages[]");
-        OperationResult<string> surface = StrictYamlParser.GetRequiredString(pkgMap, "surface", "deliverables.packages[]");
-        OperationResult<string> rid = StrictYamlParser.GetRequiredString(pkgMap, "rid", "deliverables.packages[]");
-        OperationResult<string> format = StrictYamlParser.GetRequiredString(pkgMap, "format", "deliverables.packages[]");
-        OperationResult<string> sbom = StrictYamlParser.GetRequiredString(pkgMap, "sbom", "deliverables.packages[]");
-        OperationResult<string?> filePattern = StrictYamlParser.GetOptionalString(pkgMap, "filePattern", "deliverables.packages[]");
-
-        if (!id.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(id.DiagnosticCode!, id.Message!);
-        }
-
-        if (!IdentifierRegex().IsMatch(id.Value!))
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>("config_identifier_invalid", $"Package id '{id.Value}' is invalid.");
-        }
-
-        if (!seenPackageIds.Add(id.Value!))
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>("config_duplicate_value", $"Duplicate package id '{id.Value}'.");
-        }
-
-        if (!surface.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(surface.DiagnosticCode!, surface.Message!);
-        }
-
-        if (!rid.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(rid.DiagnosticCode!, rid.Message!);
-        }
-
-        if (!format.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(format.DiagnosticCode!, format.Message!);
-        }
-
-        if (!sbom.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(sbom.DiagnosticCode!, sbom.Message!);
-        }
-
-        if (!AllowedSbomFormats.Contains(sbom.Value!))
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(
-                "config_value_invalid",
-                $"Package '{id.Value}' has unsupported sbom value '{sbom.Value}'. Allowed: cyclonedx-json, none.");
-        }
-
-        if (!filePattern.IsSuccess)
-        {
-            return OperationResult.Fail<PackageDeliverableConfig>(filePattern.DiagnosticCode!, filePattern.Message!);
-        }
-
-        return OperationResult.Ok<PackageDeliverableConfig>(new PackageDeliverableConfig(
-            id.Value!,
-            surface.Value!,
-            rid.Value!,
-            format.Value!,
-            sbom.Value!,
-            filePattern.Value));
-    }
-
     private static OperationResult<ChangelogConfig> ParseChangelog(StrictYamlMapping root)
     {
         OperationResult<StrictYamlMapping> sectionResult = StrictYamlParser.GetRequiredMapping(root, "changelog", "root");
@@ -523,7 +364,4 @@ public sealed partial class ReleaseConfigLoader(long maximumConfigBytes = 1024 *
 
     [GeneratedRegex(@"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z", RegexOptions.CultureInvariant, RegexTimeoutMs)]
     private static partial Regex RepoSlugRegex();
-
-    [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]*\z", RegexOptions.CultureInvariant, RegexTimeoutMs)]
-    private static partial Regex IdentifierRegex();
 }
