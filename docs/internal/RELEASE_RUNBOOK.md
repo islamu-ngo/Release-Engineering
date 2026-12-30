@@ -34,10 +34,6 @@ Without an eligible group member, preparation cannot run. There is no stock-runn
 If the host is missing, incompatible or has changed, halt and restore the reviewed image. Never
 bootstrap it from the candidate or use the caller checkout as a fallback.
 
-If tool verification fails, preserve the cache and inspect the failing entry and permissions.
-Do not overwrite a mismatch or follow a link. Provision into a fresh private directory with
-`ensure-tools --cache-dir DIR`, then run `verify-tools --cache-dir DIR` offline with the same pins.
-
 - Clean checkout of `main` at the exact release commit (`git status` clean, all CI checks green).
 - Your dedicated offline release SSH private key (`~/.ssh/islamu_release_ed25519` or hardware-backed FIDO2 key) corresponding to the public key enrolled in [`eng/release/trust/allowed-signers`](../../eng/release/trust/allowed-signers) (`SHA256:/+dDHXg2xUiZlIZgYV2gC6/UzxcrdCxC6b5egPbfJEw`).
 - Linux x64 with Bash, `jq`, `tar`, `cosign` 3.1.6, `gh`, `sha256sum`, and `ssh-keygen`. Use the linter versions from the [developer guide](DEVELOPER_GUIDE.md).
@@ -49,6 +45,8 @@ Do not overwrite a mismatch or follow a link. Provision into a fresh private dir
 ---
 
 ## 2. Pre-Tag Verification
+
+If local tool verification fails, preserve the suspect cache and inspect the failing entry and permissions. Do not overwrite a mismatch or follow a link. Set `HOME` to a fresh private directory for `ensure-tools`, `verify-tools`, `prepare`, and `diff-contracts`. Use the same `HOME` and pins for all four commands so they share the default `$HOME/.cache/islamu-release/tools` cache. Run verification offline after provisioning. `--cache-dir` affects only `ensure-tools` and `verify-tools`; it does not redirect preparation or comparison.
 
 After provisioning, run `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --output-dir preview` with `preview` absent. Inspect [visibility, both contexts, Markdown and comparison coverage](../public/configuration-reference.md#preview-visibility). Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
 

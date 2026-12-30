@@ -38,6 +38,25 @@ public sealed partial class RequiredGateTests
     private const string HistoryCommand = FailFast + "\n" + ToolRunner + "preflight-range --target " + ReviewedBaseline + " --head HEAD";
 
     [Test]
+    [Arguments("tests/**")]
+    [Arguments(".editorconfig")]
+    [Arguments("Release.slnx")]
+    public async Task CodeOwners_RequiresExplicitAssuranceRoutingToStewardAsync(string pattern)
+    {
+        var rules = File.ReadLines(Path.Combine(RepositoryLayout.FindRoot(), ".github", "CODEOWNERS"))
+            .Select(line => line.Split('#', 2)[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .ToArray();
+
+        await Assert.That(HasSteward(rules)).IsTrue();
+        await Assert.That(HasSteward(rules.Where(rule => !Matches(rule)))).IsFalse();
+        await Assert.That(HasSteward(rules.Append([pattern]))).IsFalse();
+
+        // Check only exact patterns. A later ownerless entry clears the earlier assignment.
+        bool Matches(string[] rule) => rule.Length > 0 && rule[0] == pattern;
+        bool HasSteward(IEnumerable<string[]> entries) => entries.LastOrDefault(Matches) is [_, "@amirakrari"];
+    }
+
+    [Test]
     public async Task WorkflowSecurity_RequiresStrictOfflineCollectionWithoutCredentials()
     {
         var caller = ReadWorkflow("workflow-security.yml")["jobs"]["security"];

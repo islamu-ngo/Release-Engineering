@@ -55,7 +55,14 @@
 
 ## 2. Layer 1: Lean `Release.Cli` (`ISLAMU.Release`) Design
 
-The solution ([`Release.slnx`](../../Release.slnx)) organizes the CLI under `src/Release.Cli/` (`Release.Cli.*` namespaces, NuGet PackageId `ISLAMU.Release`, command name `islamu-release`) and tests under `tests/Release.Cli.Tests/`.
+The solution ([`Release.slnx`](../../Release.slnx)) places the CLI host in `src/Release.Cli/` and tests in `tests/Release.Cli.Tests/`. The `ISLAMU.Release` NuGet tool package exposes `islamu-release` through `Release.Cli.dll`.
+
+[`Release.Infrastructure.csproj`](../../src/Release.Infrastructure/Release.Infrastructure.csproj) embeds both offline defaults in `Release.Infrastructure.dll`. The `Release.Cli.Resources` prefix is part of each logical resource name, not the owning assembly.
+
+| Source | Logical resource name |
+|---|---|
+| `eng/release/toolchain.lock.json` | `Release.Cli.Resources.toolchain.lock.json` |
+| `src/Release.Infrastructure/Resources/cliff.base.toml` | `Release.Cli.Resources.cliff.base.toml` |
 
 ### Structural Architecture Gates (Enforced via IL & Embedded PDB Tests)
 

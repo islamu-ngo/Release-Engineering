@@ -44,7 +44,7 @@ The NuGet tool package is `ISLAMU.Release`, the command is `islamu-release`, and
 
 ## 3. Commit & PR Taxonomy
 
-All commits and PR titles follow Conventional Commits (`type(scope): subject`), mechanically enforced by [`eng/release/policy/release-policy.yaml`](../../eng/release/policy/release-policy.yaml), [`eng/release/policy/scope-registry.yaml`](../../eng/release/policy/scope-registry.yaml), and [`.githooks/commit-msg`](../../.githooks/commit-msg):
+All commits and PR titles must follow Conventional Commits (`type(scope): subject`). The [commit hook](../../.githooks/commit-msg) checks local commit messages against the [release policy](../../eng/release/policy/release-policy.yaml) and [scope registry](../../eng/release/policy/scope-registry.yaml). Review the PR title separately.
 
 - **Release-visible types (`releaseVisibleTypes`):** `feat`, `fix`, `perf`, `revert`, `docs`
 - **Internal types (`internalTypes`):** `test`, `refactor`, `style`, `build`, `ci`, `chore`
@@ -58,6 +58,12 @@ All commits and PR titles follow Conventional Commits (`type(scope): subject`), 
 
 ## 4. Review & Ownership
 
-- Critical paths (`.github/**`, `actions/**`, `eng/**`, `src/**`, `Directory.*.props`, `global.json`, security & release docs) are protected by [`.github/CODEOWNERS`](../../.github/CODEOWNERS).
+- [CODEOWNERS](../../.github/CODEOWNERS) routes review of `tests/**`, `.editorconfig` and `Release.slnx` to `@amirakrari` alongside workflows, Actions, engineering and product sources, build configuration and selected security and release documents. `RequiredGateTests` checks the last exact entry for each of those three patterns. Confirm effective routing with the steward on the target branch. Local entries do not establish hosted review requests, approval or branch protection.
 - Every PR runs through [`AI_REVIEW.md`](../../AI_REVIEW.md) before review.
 - Durable architectural insights and non-obvious root causes are logged in [`dev/_journal/`](../../dev/_journal/README.md) and promoted to ADRs or `QUICK_REFERENCE.md` per [`PROMOTION_RULES.md`](../../dev/_journal/PROMOTION_RULES.md).
+
+### Dependency proposals
+
+Treat [Dependabot](../../.github/dependabot.yml) updates as proposals. The configured `ci` and `deps` prefixes do not guarantee a conforming title or commit. For a nonbreaking dependency update, require `build(dependencies): <description>` on the PR and on the update entering `main`. Apply the breaking signals in section 3 when required.
+
+Inspect the actual proposal and the commits the chosen merge method would retain. For a squash, check the final message with `islamu-release preflight-commit <message-file>`. If retaining commits, check the proposed history with `preflight-range`. Renaming a PR does not repair retained commits. Hold integration until the subject and preflight checks pass. Record the proposal, merge method, checked subject and result in the review.

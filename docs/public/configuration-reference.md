@@ -1,6 +1,8 @@
 # Configuration Reference
 
-Every consumer repository declares its release surface in **`eng/release/release.config.yaml`**, its commit governance in **`eng/release/policy/`**, its SHA-256 external tool lock in **`eng/release/toolchain.lock.json`** (or relies on the bundled lock embedded inside `Release.Cli`), and its offline operator trust root in **`eng/release/trust/`**. No product-specific constants live inside `ISLAMU.Release` (`Release.Cli`).
+Every consumer repository declares its release surface in **`eng/release/release.config.yaml`**, its commit governance in **`eng/release/policy/`** and its offline operator trust root in **`eng/release/trust/`**. Use the bundled SHA-256 tool lock or configure a repository override such as **`eng/release/toolchain.lock.json`**. The CLI contains no product-specific constants.
+
+The `ISLAMU.Release` NuGet tool package runs `islamu-release` through `Release.Cli.dll`. The bundled lock and git-cliff template live in `Release.Infrastructure.dll` under the logical names `Release.Cli.Resources.toolchain.lock.json` and `Release.Cli.Resources.cliff.base.toml`. These names are not repository paths.
 
 `ReleaseConfigLoader` parses YAML strictly: unknown keys, duplicate keys, YAML anchors/aliases, merge keys (`<<`), symlinks, and path traversal segments (`..`) fail closed immediately.
 
@@ -38,7 +40,7 @@ Top-level declarative manifest describing how `islamu-release` validates commits
 | `trust.checksumNamespace` | Yes | `\Aislamu\.[a-z0-9-]+\.release-checksums\z` | Domain-separated OpenSSH blob-signing namespace preventing cross-repository signature replay. |
 | `policy.releasePolicyPath` | Yes | Safe relative path | Path to `release-policy.yaml` governing commit types, breaking signals, skip trailers, and embargo keywords. |
 | `policy.scopeRegistryPath` | Yes | Safe relative path | Path to `scope-registry.yaml` partitioning allowed scopes into `publicScopes` and `engineeringScopes`. |
-| `policy.toolchainLockPath` | No | Safe relative path or `null` | Optional repository override for `toolchain.lock.json` v2; defaults to the embedded lock inside `Release.Cli`. |
+| `policy.toolchainLockPath` | No | Safe relative path or `null` | Repository override for `toolchain.lock.json` v2. Omit it or use `null` to select the bundled lock in `Release.Infrastructure.dll`. |
 | `policy.cliffConfigPath` | No | Safe relative path or `null` | Custom UTF-8 `cliff.toml` (up to 1 MiB). Only omission or `null` selects the bundled template. An unreadable override stops preparation. |
 | `deliverables.images` | No | List of lowercase IDs (`[a-z0-9][a-z0-9-]*`) | Container image identifiers validated in `release-images.v1.json` (e.g., `[api, blazor, standalone, migration]`). Leave `[]` for non-container repositories. |
 | `deliverables.packages` | No | List of package mappings | Declared binary archives, Linux native packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.apk`), WASM bundles, or `.nupkg` tools sealed into `release-packages.v1.json`. Each item defines `id`, `surface`, `rid`, `format`, `sbom` (`cyclonedx-json` or `none`), and optional `filePattern`. |

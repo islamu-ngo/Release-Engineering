@@ -23,6 +23,12 @@ Record each scope, reviewed revisions, findings and their resolution alongside d
 
 ## What to authorize, in order
 
+Before activating or tagging a caller, confirm its authorized release workflow can use a fresh,
+single-use, isolated Linux preparation runner. Independently review the `Release.Build` host at
+`$RUNNER_TOOL_CACHE/islamu/release-build`, its protection from job writes, and the runner lifecycle.
+Record the host producer revision, executable digest and effective runner access. Do not tag if
+any of this evidence is missing. The stock preflight runner does not supply the preparation host.
+
 1. **Local evidence.** Require the three tracked shapes at both versions, independently authored expectations, local installation, signed archive replay and negative controls. Historical temporary exercises alone are insufficient.
 2. **Producer review.** Record the reviewed full SHA, exact-head CI and security results, four native executions and independently verified Linux archive and executable SHA-256 values. Rehearse transfers and interruption without a publishing path. Do not push a producer release tag for testing.
 3. **Persistent caller.** Reuse the same isolated caller across candidates. Confirm its actual visibility, workflow access, reviewer controls, artifact retention, runner budget and support for attestations before enabling runs. Stop if unavailable rather than weakening a protection. Verify absence of production credentials, production cloud grants, webhooks and deployments. Use only disclosure-safe inputs: identities, digests and transparency records may be public and permanent.
@@ -65,7 +71,7 @@ Copy this table into the review record for the exact candidate. Replace each **n
 | Human approval | Environment settings, allowed tags and approval event | The single steward explicitly approved the matching run. Self-review allowed, administrator bypass forbidden, no branch access. | Not run |
 | Secret isolation | Redacted grant inventory, reviewed workflow chain, effective permissions and external trust policies | No Codecov token reaches release jobs, no unrestricted inheritance and no production signing or deployment access. | Not run |
 | Trusted audit | Effective permissions, checkout order, valid and malformed caller logs | The pinned validator builds before caller checkout. It rejects bad pins without executing caller build targets or using signing or publishing credentials. | Not run |
-| Bootstrap | Approval record, Action SHA, transfer ID and digest, archive and executable hashes, mode and CLI version | All identities match. Missing or substituted evidence stops before a privileged operation. | Not run |
+| Bootstrap | Approval record, Action SHA, transfer ID and digest, archive and executable hashes, mode and CLI version, preparation host revision and digest, runner access and lifecycle | All identities match. Preparation uses the reviewed host on a fresh isolated runner accessible to the authorized workflow. Missing or substituted evidence stops before a privileged operation. | Not run |
 | Caller identity | Verified certificate, issuer, workflow ref, signed tag object and commit, job permissions | The issuer is `https://token.actions.githubusercontent.com`. Require `https://github.com/islamu-ngo/release-acceptance/.github/workflows/release.yml@refs/tags/<test-tag>`. The producer's identity or another tag must not verify. | Not run |
 | Subjects | Independent expected inventory, seal, checksum bundle, attestations and registry digests | Every expected file, paired package predicate and immutable image has matching evidence exactly once. No missing or extra subject. | Not run |
 | Unknown outcome | Disposable registry and GitHub write transcripts; original A and same-size B hashes | Lost response, duplicate and B substitution cannot trigger a second registry push or any GitHub publication. Label simulations explicitly. | Not run |

@@ -47,6 +47,7 @@ The following is the intended self-release contract, not evidence that a tag res
 ## 3. Consumer Rollout Policy
 
 - Require exact local tool versions and full Action SHAs. Review the matching standalone producer revision, URL, archive and executable digests and tool lock changes as one set.
+- Include the independently reviewed preparation host revision and executable digest in that set. Before tagging or switching pins, confirm the caller's authorized workflow has access to a fresh, isolated Linux preparation runner and rehearse the reviewed combination there. Record the host and effective runner access in the [hosted acceptance evidence](HOSTED_ACCEPTANCE.md#passfail-checklist).
 - Dependabot or manual PRs propose changes. The caller steward approves protected settings independently and requires a rehearsal of the complete combination before rollout.
 - Security fixes affecting OIDC identity, tag verification, or manifest sealing trigger immediate coordinated bump PRs across `Event`, `Configurator`, and all active ISLAMU repositories prior to public advisory disclosure.
 
