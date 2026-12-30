@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
 namespace Release.Infrastructure.FileSystem;
@@ -50,7 +48,6 @@ public sealed class ReleaseWorkspace : IComparisonWriter, IPackageCatalog, IRele
 
     private static Task<OperationResult> WriteDocumentAsync<T>(string path, T document, JsonTypeInfo<T> type, CancellationToken cancellationToken)
     {
-        string json = JsonSerializer.Serialize(document, type).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
-        return PathSafety.WriteFileAtomicallyAsync(path, Encoding.UTF8.GetBytes(json), overwrite: true, cancellationToken);
+        return PathSafety.WriteFileAtomicallyAsync(path, CanonicalDocument.Serialize(document, type), overwrite: true, cancellationToken);
     }
 }

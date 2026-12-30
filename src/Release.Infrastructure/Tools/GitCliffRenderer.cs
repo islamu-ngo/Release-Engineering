@@ -1,6 +1,4 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Release.Infrastructure.Tools;
 
@@ -19,7 +17,7 @@ public sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessRun
             return OperationResult.FailFrom<RenderedPublication>(template);
         }
 
-        byte[] context = SerializeDocument(RenderingMapper.Map(projection), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
+        byte[] context = CanonicalDocument.Serialize(RenderingMapper.Map(projection), ReleaseJsonContext.Default.ReleaseRenderingContextEntryArray);
         var notes = await RenderReleaseNotesAsync(template.Value!, context, request.Policy.EmbargoKeywords,
             request.Pins, cancellationToken: cancellationToken);
         return notes.IsSuccess
@@ -56,9 +54,6 @@ public sealed class GitCliffRenderer(IToolchainStore toolchainStore, IProcessRun
 
         return synthesizer.ValidateCustomConfig(template.Value!.Text, customPath.Value!);
     }
-
-    private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, typeInfo).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
 
     internal async Task<OperationResult<string>> RenderReleaseNotesAsync(
         string synthesizedCliffToml,

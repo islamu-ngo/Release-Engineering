@@ -1,6 +1,4 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Release.Infrastructure.FileSystem;
 
@@ -49,9 +47,6 @@ public sealed class PreparedOutput : IPreparedOutput
             : OperationResult.FailFrom<string?>(promoted);
     }
 
-    private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, typeInfo).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
-
     private static async Task<OperationResult> WritePreparedArtifactsAsync(
         string outputDir,
         ContractDiffDocument contractDiff,
@@ -61,8 +56,8 @@ public sealed class PreparedOutput : IPreparedOutput
         IReadOnlyList<string> embargoKeywords,
         CancellationToken cancellationToken)
     {
-        byte[] diff = SerializeDocument(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument);
-        byte[] context = SerializeDocument(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
+        byte[] diff = CanonicalDocument.Serialize(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument);
+        byte[] context = CanonicalDocument.Serialize(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
         foreach (byte[] document in new[] { diff, context })
         {
             OperationResult safety = PublicJsonSafety.CheckPublicJson(document, embargoKeywords);

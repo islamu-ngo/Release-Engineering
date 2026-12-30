@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 
 namespace Release.Infrastructure.FileSystem;
 
@@ -108,9 +107,7 @@ internal sealed class ReleaseArtifactSealer(
             CommitOid: commitOid.Value,
             Artifacts: sealedEntries);
 
-        string manifestJson = JsonSerializer.Serialize(manifest, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument)
-            .Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
-        byte[] manifestBytes = new UTF8Encoding(false).GetBytes(manifestJson);
+        byte[] manifestBytes = CanonicalDocument.Serialize(manifest, ReleaseJsonContext.Default.ReleaseArtifactManifestDocument);
         Sha256Digest manifestDigest = Sha256Digest.Compute(manifestBytes);
         string sha256Sums = ChecksumList.Format(sealedEntries, manifestDigest);
         byte[] sha256SumsBytes = Encoding.UTF8.GetBytes(sha256Sums);
