@@ -2,17 +2,13 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
 namespace Release.Build.Operations;
 
-internal static partial class ConsumerSmoke
+internal static class ConsumerSmoke
 {
-    [GeneratedRegex(@"\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z", RegexOptions.CultureInvariant)]
-    internal static partial Regex PackageVersion();
-
     public static async Task RunAsync(string root, string scratch, string package)
     {
         byte[] original = await File.ReadAllBytesAsync(package);
@@ -266,7 +262,7 @@ internal static partial class ConsumerSmoke
         XElement? metadata = spec.Elements(ns + "metadata").SingleOrDefault();
         string? version = metadata?.Elements(ns + "version").SingleOrDefault()?.Value;
         revision = metadata?.Elements(ns + "repository").SingleOrDefault()?.Attribute("commit")?.Value ?? "";
-        if (metadata?.Elements(ns + "id").SingleOrDefault()?.Value != "ISLAMU.Release" || version is null || !PackageVersion().IsMatch(version)
+        if (metadata?.Elements(ns + "id").SingleOrDefault()?.Value != "ISLAMU.Release" || version is null || !PackageIdentity.IsValidVersion(version)
             || revision.Length != 40 || !revision.All(char.IsAsciiHexDigitLower)
             || Path.GetFileName(path) != $"ISLAMU.Release.{version}.nupkg")
         {

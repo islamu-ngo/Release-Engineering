@@ -9,6 +9,7 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
     public static async Task PackageReleaseAsync(string root, string scratch)
     {
         string version = Required("RELEASE_VERSION");
+        RequirePackageVersion(version);
         string tag = Required("GITHUB_REF");
         BuildProcess process = new(root, new Dictionary<string, string?> { ["MinVerVersionOverride"] = null });
         if (tag != $"refs/tags/v{version}" || await process.RunAsync("tag-object", "git", ["rev-parse", "--verify", tag]) != Required("TAG_OBJECT")
@@ -17,15 +18,29 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
             throw new InvalidDataException("Release tag differs from preflight.");
         }
 
-        await CreateAsync(process, scratch, version);
+        await CreateValidatedAsync(process, scratch, version);
         Directory.Move(Path.Combine(scratch, "stage"), Required("STAGE"));
     }
 
-    public static async Task<CliPackages> CreateAsync(BuildProcess process, string scratch, string version)
+    public static Task<CliPackages> CreateAsync(BuildProcess process, string scratch, string version)
     {
-        if (!OperatingSystem.IsLinux() || !ConsumerSmoke.PackageVersion().IsMatch(version))
+        RequirePackageVersion(version);
+        return CreateValidatedAsync(process, scratch, version);
+    }
+
+    private static void RequirePackageVersion(string version)
+    {
+        if (!PackageIdentity.IsValidVersion(version))
         {
-            throw new InvalidDataException("Packaging requires Linux and a version without build metadata.");
+            throw new InvalidDataException("Packaging requires a valid package version without build metadata.");
+        }
+    }
+
+    private static async Task<CliPackages> CreateValidatedAsync(BuildProcess process, string scratch, string version)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new InvalidDataException("Packaging requires Linux.");
         }
 
         string stage = Path.Combine(scratch, "stage");

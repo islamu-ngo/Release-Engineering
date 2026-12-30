@@ -41,7 +41,7 @@ internal static class RegistryRecovery
             TagObject: Hex(Text(tag, "tag-object"), length: 40),
             Commit: Hex(Text(tag, "commit"), length: 40),
             Version: version);
-        if (!ConsumerSmoke.PackageVersion().IsMatch(version) || Required("GITHUB_REF_NAME") != $"v{version}"
+        if (!PackageIdentity.IsValidVersion(version) || Required("GITHUB_REF_NAME") != $"v{version}"
             || producer.Commit != producer.WorkflowSha)
         {
             throw new InvalidDataException("Release revision or version differs from the verified tag.");

@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Release.Cli.Tests.Actions;
+using Release.Core.Values;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -17,6 +19,42 @@ public sealed class RegistryRecoveryTests
     private static readonly string Tag = new('b', 40);
     private static readonly string SealDigest = new('c', 64);
     private static readonly string BundleDigest = new('d', 64);
+
+    [Test]
+    [Arguments("0.1.0-Issue-01.0.01a", true, true)]
+    [Arguments("1.2.3+build.7", true, false)]
+    [Arguments("01.2.3", false, false)]
+    [Arguments("1.02.3", false, false)]
+    [Arguments("1.2.03", false, false)]
+    [Arguments("2147483648.2.3", false, false)]
+    [Arguments("1.2.3-rc.01", false, false)]
+    [Arguments("1.2.3-.rc", false, false)]
+    [Arguments("1.2.3-a..b", false, false)]
+    [Arguments("1.2.3-rc.", false, false)]
+    [Arguments("1.2.3-İ", false, false)]
+    public async Task RegistryCandidate_OnlyPackageSubsetOfSignedTagsProducesEvidence(string version, bool validTag, bool validPackage)
+    {
+        var tag = SemVerVersion.ParseTag($"v{version}");
+        await Assert.That(tag.IsSuccess).IsEqualTo(validTag);
+        using ActionWorkspace work = new();
+        await WriteFixtureAsync(work.Path, version, ("A", DigestA));
+        SetProducer(work.Env, work.Path, version);
+        work.Env["LC_ALL"] = "tr_TR.UTF-8";
+        work.Env["RELEASE_NEEDS"] = new JsonObject { ["preflight"] = Preflight(version) }.ToJsonString();
+        var result = await work.RunAsync("dotnet", [work.BuildHost, "registry-candidate"], expectedExit: validPackage ? 0 : 1);
+        if (!validPackage)
+        {
+            await Assert.That(result.StandardError).Contains("version");
+            await Assert.That(File.Exists(work.Output)).IsFalse();
+            return;
+        }
+
+        string line = File.ReadLines(work.Output).Single();
+        await Assert.That(line).StartsWith("candidate=");
+        var candidate = JsonNode.Parse(line["candidate=".Length..]);
+        await Assert.That(candidate?["producer"]?["version"]?.GetValue<string>()).IsEqualTo(version);
+        await Assert.That(candidate?["packageSha256"]?.GetValue<string>()).IsEqualTo(DigestA);
+    }
 
     [Test]
     public async Task Workflow_ConflictCannotReportAcceptanceOrReachGitHubByName()
@@ -88,21 +126,9 @@ public sealed class RegistryRecoveryTests
         try
         {
             string root = await RepositoryAsync();
-            var needs = new JsonObject
-            {
-                ["preflight"] = Success(new() { ["version"] = "1.2.3", ["commit"] = Commit, ["tag-object"] = Tag }),
-            };
-            Dictionary<string, string?> environment = new()
-            {
-                ["GITHUB_REPOSITORY"] = "islamu-ngo/sample",
-                ["GITHUB_REF_NAME"] = "v1.2.3",
-                ["GITHUB_WORKFLOW_SHA"] = Commit,
-                ["GITHUB_RUN_ID"] = "1234",
-                ["GITHUB_RUN_ATTEMPT"] = "1",
-                ["SEALED_DIRECTORY"] = temp.FullName,
-                ["SEAL_ID"] = "101",
-                ["SEAL_DIGEST"] = SealDigest,
-            };
+            var needs = new JsonObject { ["preflight"] = Preflight("1.2.3") };
+            Dictionary<string, string?> environment = new();
+            SetProducer(environment, temp.FullName, "1.2.3");
             string original = await CandidateAsync("A", DigestA);
             JsonObject seal = new() { ["candidate"] = original, ["sealed"] = "101", ["seal-digest"] = SealDigest };
             seal["subjects"] = """["files","linux-x64.tar.gz","linux-arm64.tar.gz","osx-arm64.tar.gz","windows.zip"]""";
@@ -156,7 +182,7 @@ public sealed class RegistryRecoveryTests
 
             async Task<string> CandidateAsync(string bytes, string digest)
             {
-                await WriteFixtureAsync(temp.FullName, bytes, digest);
+                await WriteFixtureAsync(temp.FullName, "1.2.3", (bytes, digest));
                 string candidate = await InvokeAsync("registry-candidate", expectedExit: 0);
                 await Assert.That(candidate).Contains(digest);
                 return candidate;
@@ -198,12 +224,28 @@ public sealed class RegistryRecoveryTests
         return result.Value!.StandardOut.Trim();
     }
 
-    private static async Task WriteFixtureAsync(string directory, string bytes, string digest)
+    private static JsonObject Preflight(string version) =>
+        Success(new() { ["version"] = version, ["commit"] = Commit, ["tag-object"] = Tag });
+
+    private static void SetProducer(Dictionary<string, string?> environment, string directory, string version)
     {
-        await File.WriteAllTextAsync(Path.Combine(directory, Package), bytes);
-        string package = $$"""{"fileName":"{{Package}}","sha256":"{{digest}}","sizeBytes":1}""";
+        environment["GITHUB_REPOSITORY"] = "islamu-ngo/sample";
+        environment["GITHUB_REF_NAME"] = $"v{version}";
+        environment["GITHUB_WORKFLOW_SHA"] = Commit;
+        environment["GITHUB_RUN_ID"] = "1234";
+        environment["GITHUB_RUN_ATTEMPT"] = "1";
+        environment["SEALED_DIRECTORY"] = directory;
+        environment["SEAL_ID"] = "101";
+        environment["SEAL_DIGEST"] = SealDigest;
+    }
+
+    private static async Task WriteFixtureAsync(string directory, string version, (string Bytes, string Digest) payload)
+    {
+        string file = $"ISLAMU.Release.{version}.nupkg";
+        await File.WriteAllTextAsync(Path.Combine(directory, file), payload.Bytes);
+        string package = $$"""{"fileName":"{{file}}","sha256":"{{payload.Digest}}","sizeBytes":1}""";
         string packages = $$"""
-            {"schemaVersion":1,"version":"1.2.3","commitOid":"{{Commit}}","packages":[{{package}},
+            {"schemaVersion":1,"version":"{{version}}","commitOid":"{{Commit}}","packages":[{{package}},
             {"fileName":"linux-x64.tar.gz","sbomFileName":"linux-x64.tar.gz.cdx.json"},
             {"fileName":"linux-arm64.tar.gz","sbomFileName":"linux-arm64.tar.gz.cdx.json"},
             {"fileName":"osx-arm64.tar.gz","sbomFileName":"osx-arm64.tar.gz.cdx.json"},
@@ -211,13 +253,13 @@ public sealed class RegistryRecoveryTests
             """;
         string packageHash = Hash(packages);
         string manifest = $$"""
-            {"schemaVersion":1,"repositorySlug":"islamu-ngo/sample","version":"1.2.3","tagName":"v1.2.3","commitOid":"{{Commit}}",
+            {"schemaVersion":1,"repositorySlug":"islamu-ngo/sample","version":"{{version}}","tagName":"v{{version}}","commitOid":"{{Commit}}",
             "artifacts":[{{package}},{"fileName":"release-packages.v1.json","sha256":"{{packageHash}}","sizeBytes":{{Encoding.UTF8.GetByteCount(packages)}}}]}
             """;
         await File.WriteAllTextAsync(Path.Combine(directory, "release-packages.v1.json"), packages);
         await File.WriteAllTextAsync(Path.Combine(directory, "release-artifact-manifest.v1.json"), manifest);
         await File.WriteAllTextAsync(Path.Combine(directory, "SHA256SUMS"),
-            $"{digest}  {Package}\n{Hash(manifest)}  release-artifact-manifest.v1.json\n{packageHash}  release-packages.v1.json\n");
+            $"{payload.Digest}  {file}\n{Hash(manifest)}  release-artifact-manifest.v1.json\n{packageHash}  release-packages.v1.json\n");
 
         static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }

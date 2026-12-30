@@ -1,12 +1,85 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Release.Cli.Tests.Actions;
 using Release.Cli.Tests.Conformance;
 
 namespace Release.Cli.Tests.Commands;
 
 public sealed class RehearsalConsumerTests
 {
+    [Test]
+    [Arguments("01.2.3", "Candidate package identity")]
+    [Arguments("1.2.3-a..b", "Candidate package identity")]
+    [Arguments("1.2.3+build.7", "Candidate package identity")]
+    [Arguments("0.1.0-alpha.0", "independent producer approval")]
+    public async Task ConsumerSmoke_ChecksPackageVersionBeforeApproval(string version, string refusal)
+    {
+        using ActionWorkspace work = new();
+        string package = Path.Combine(work.Path, $"ISLAMU.Release.{version}.nupkg");
+        await using (var archive = await ZipFile.OpenAsync(package, ZipArchiveMode.Create))
+        {
+            await using var spec = await archive.CreateEntry("ISLAMU.Release.nuspec").OpenAsync();
+            await spec.WriteAsync(Encoding.UTF8.GetBytes($"""
+                <package><metadata><id>ISLAMU.Release</id><version>{version}</version>
+                <repository commit="{new string('a', 40)}"/></metadata></package>
+                """));
+        }
+
+        work.Env["ISLAMU_TOOL_APPROVAL"] = "different-producer";
+        var result = await work.RunAsync("dotnet", [work.BuildHost, "consumer-smoke", package], expectedExit: 1);
+        await Assert.That(result.StandardError).Contains(refusal);
+        await Assert.That(result.StandardOut).DoesNotContain("consumer_restore");
+        await Assert.That(result.StandardOut).DoesNotContain("consumer_launch");
+    }
+
+    [Test]
+    [RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task Package_InvalidVersionStopsBeforeTagLookupOrStaging()
+    {
+        using ActionWorkspace work = new();
+        string trace = Path.Combine(work.Path, "git-trace");
+        string stage = Path.Combine(work.Path, "stage");
+        work.Env["GIT_TRACE2_EVENT"] = trace;
+        await work.RunAsync("git", ["rev-parse", "HEAD"]);
+        await Assert.That(await File.ReadAllTextAsync(trace)).Contains("rev-parse");
+        File.Delete(trace);
+        work.Env["STAGE"] = stage;
+        work.Env["RELEASE_VERSION"] = "01.2.3";
+        work.Env["GITHUB_REF"] = "refs/tags/v01.2.3";
+        work.Env["TAG_OBJECT"] = new string('0', 40);
+
+        var result = await work.RunAsync("dotnet", [work.BuildHost, "package"], expectedExit: 1);
+        await Assert.That(File.Exists(trace)).IsFalse();
+        await Assert.That(Directory.Exists(stage)).IsFalse();
+        await Assert.That(result.StandardError).Contains("version");
+    }
+
+    [Test]
+    [Arguments("1.2.3-a..b", 0, "approved producer")]
+    [Arguments("1.2.3-rc.1\n", 0, "approved producer")]
+    [Arguments("1.2.3-", 122, "Missing PRODUCER_PROOF")]
+    [Arguments("1.2.3-", 123, "approved producer")]
+    [Arguments("1.2.3-", 4096, "approved producer")]
+    [Arguments("1.2.3-rc.1", 0, "Missing PRODUCER_PROOF")]
+    public async Task DrillLeg_ChecksVersionBeforeProofHandling(string prefix, int padding, string refusal)
+    {
+        using ActionWorkspace work = new();
+        string revision = (await work.RunAsync("git", ["rev-parse", "HEAD"])).StandardOut.Trim();
+        work.Env["GITHUB_WORKFLOW_SHA"] = work.Env["GITHUB_SHA"] = work.Env["APPROVED_REVISION"] = revision;
+        work.Env["GITHUB_RUN_ATTEMPT"] = "1";
+        work.Env["GITHUB_RUN_ID"] = "801";
+        work.Env["GITHUB_REPOSITORY"] = "islamu-ngo/fixture";
+        work.Env["DRILL_ORDER"] = "files-first";
+        work.Env["DRILL_VERSION"] = prefix + new string('a', padding);
+        work.Env["PRODUCER_PROOF"] = null;
+
+        var result = await work.RunAsync("dotnet", [work.BuildHost, "drill-leg"], expectedExit: 1);
+        await Assert.That(result.StandardError).Contains(refusal);
+        await Assert.That(File.Exists(work.Output)).IsFalse();
+    }
+
     [Test]
     [NotInParallel]
     public async Task ConsumerSmoke_WithConflictingParentAndStaleCache_RequiresExactCandidate()
