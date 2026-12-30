@@ -149,6 +149,8 @@ Run `islamu-release verify-checksums --directory <bundle> --version <version> --
 
 Use a fresh checkout of the post-release archive, not the signed tag. Keep every member under `docs/internal/releases/<version>/` byte-for-byte, including NuGet packages, JSON and Markdown. A missing package, LFS pointer or line-ending conversion invalidates replay. New candidates are limited to 100 MiB (104,857,600 bytes) per Git archive member or a stricter repository limit. This storage policy does not change historical verification.
 
+Prepared metadata, the generated `release-artifact-manifest.v1.json` and `SHA256SUMS` must each fit the metadata limit (16 MiB by default). Limits count encoded bytes, including the final newline, not characters or the combined size of the files. A file exactly at its limit is accepted. If a generated file exceeds its limit, the command refuses to publish the output directory. Historical verification uses the metadata and binary safety limits (16 MiB and 1 GiB by default), not the new-member Git limit.
+
 Once `docs/internal/releases/<version>/SHA256SUMS.sig` is present in the repository, verify completely offline with zero network access:
 
 ```bash

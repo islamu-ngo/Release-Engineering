@@ -126,8 +126,66 @@ public sealed class ReleaseArtifactSealerTests
         await Assert.That(Directory.GetFiles(source).Length).IsEqualTo(4);
     }
 
-    private static ReleaseArtifactSealer MetadataSealer() => new(PolicyTestFixtures.CreateSampleReleaseConfig(
-        slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums"));
+    [Test]
+    public async Task Seal_BudgetAppliesPerMetadataFileNotToTheirCombinedBytes()
+    {
+        using var work = new Actions.ActionWorkspace();
+        string source = await CreateMetadataAsync(work.Path, "source");
+        string notes = Path.Combine(source, "release-notes.md");
+        const int limit = 4096;
+        string exact = new('é', limit / 2);
+        await File.WriteAllTextAsync(notes, exact);
+        await File.WriteAllTextAsync(Path.Combine(source, "release-rendering-context.v1.json"),
+            "[" + new string(' ', limit - 2) + "]");
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var commit = new GitOid(SampleCommit);
+        var sealer = MetadataSealer(limit);
+        string accepted = Path.Combine(work.Path, "accepted");
+        var result = await sealer.SealAsync(source, version, commit, accepted);
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That((await sealer.VerifySealedDirectoryAsync(accepted, version, commit)).IsSuccess).IsTrue();
+
+        await File.AppendAllTextAsync(notes, "\n");
+        string refused = Path.Combine(work.Path, "refused");
+        var over = await sealer.SealAsync(source, version, commit, refused);
+        await Assert.That(over.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
+        await Assert.That(Directory.Exists(refused)).IsFalse();
+        await Assert.That(Directory.GetFileSystemEntries(work.Path).Length).IsEqualTo(2);
+        await Assert.That(await File.ReadAllTextAsync(notes)).IsEqualTo(exact + "\n");
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(accepted, "release-notes.md"))).IsEqualTo(exact);
+    }
+
+    [Test]
+    [Arguments("release-artifact-manifest.v1.json")]
+    [Arguments("SHA256SUMS")]
+    public async Task Seal_BudgetRejectsOversizedGeneratedDocumentsBeforePromotion(string member)
+    {
+        using var work = new Actions.ActionWorkspace();
+        string source = await CreateMetadataAsync(work.Path, "source");
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var commit = new GitOid(SampleCommit);
+        string original = Path.Combine(work.Path, "original");
+        var control = await MetadataSealer().SealAsync(source, version, commit, original);
+        await Assert.That(control.IsSuccess).IsTrue();
+        long length = new FileInfo(Path.Combine(original, member)).Length;
+        long largest = Directory.GetFiles(original).Max(path => new FileInfo(path).Length);
+
+        string exact = Path.Combine(work.Path, "exact");
+        var exactSealer = MetadataSealer(largest);
+        await Assert.That((await exactSealer.SealAsync(source, version, commit, exact)).IsSuccess).IsTrue();
+        await Assert.That((await exactSealer.VerifySealedDirectoryAsync(exact, version, commit)).IsSuccess).IsTrue();
+
+        string refused = Path.Combine(work.Path, "refused");
+        var over = await MetadataSealer(length - 1).SealAsync(source, version, commit, refused);
+        await Assert.That(over.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
+        await Assert.That(Directory.Exists(refused)).IsFalse();
+        await Assert.That(Directory.GetFileSystemEntries(work.Path).Length).IsEqualTo(3);
+        await Assert.That((await exactSealer.VerifySealedDirectoryAsync(original, version, commit)).IsSuccess).IsTrue();
+    }
+
+    private static ReleaseArtifactSealer MetadataSealer(long maximumMetadataFileBytes = 16L * 1024 * 1024) =>
+        new(PolicyTestFixtures.CreateSampleReleaseConfig(slug: "islamu-ngo/sample", displayName: "Sample",
+            checksumNamespace: "islamu.sample.release-checksums"), maximumMetadataFileBytes);
 
     private static async Task<string> CreateMetadataAsync(string root, string name)
     {

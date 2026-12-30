@@ -2,8 +2,6 @@ namespace Release.Infrastructure.FileSystem;
 
 internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, SemVerVersion version, GitOid head)
 {
-    private const long MaximumManifestBytes = 16L * 1024 * 1024;
-
     private static async Task<OperationResult<CapturedMetadata>> LoadManifestAsync(string path, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -14,7 +12,7 @@ internal sealed class RenderingManifestLoader(DeliverablesConfig deliverables, S
 
         string fullPath = Path.GetFullPath(path);
         var result = await CapturedMetadata.ReadAsync(
-            fullPath, Path.GetDirectoryName(fullPath) ?? fullPath, MaximumManifestBytes, cancellationToken);
+            fullPath, Path.GetDirectoryName(fullPath) ?? fullPath, ArtifactLimits.MetadataFileBytes, cancellationToken);
         return result.DiagnosticCode == DiagnosticCodes.ArtifactMissing
             ? OperationResult.Fail<CapturedMetadata>("manifest_unreadable", "Cannot read the selected manifest.", FailureKind.NotConfigured)
             : result;

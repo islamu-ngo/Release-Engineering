@@ -75,11 +75,18 @@ public sealed class PreparedOutput : IPreparedOutput
         // The renderer validated these exact context bytes and the resulting Markdown.
         (string FileName, ReadOnlyMemory<byte> Content)[] files =
         [
-            ("contract-diff.v1.json", diff),
-            ("release-context.v1.json", context),
-            ("release-rendering-context.v1.json", renderingContext),
-            ("release-notes.md", Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
+            (ArtifactInventory.ContractDiffFileName, diff),
+            (ArtifactInventory.ReleaseContextFileName, context),
+            (ArtifactInventory.RenderingContextFileName, renderingContext),
+            (ArtifactInventory.ReleaseNotesFileName, Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
         ];
+        long limit = ArtifactLimits.ForNewMember(ArtifactLimits.MetadataFileBytes);
+        if (files.Any(file => file.Content.Length > limit))
+        {
+            return OperationResult.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                $"Prepared metadata exceeds the per-file limit of {limit} bytes.");
+        }
+
         foreach ((string name, ReadOnlyMemory<byte> content) in files)
         {
             OperationResult write = await PathSafety.WriteFileAtomicallyAsync(

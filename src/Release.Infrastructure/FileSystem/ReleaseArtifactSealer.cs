@@ -5,16 +5,13 @@ namespace Release.Infrastructure.FileSystem;
 
 internal sealed class ReleaseArtifactSealer(
     ReleaseConfig releaseConfig,
-    long maximumMetadataFileBytes = 16L * 1024 * 1024,
-    long maximumBinaryFileBytes = 1024L * 1024 * 1024)
+    long maximumMetadataFileBytes = ArtifactLimits.MetadataFileBytes,
+    long maximumBinaryFileBytes = ArtifactLimits.BinaryFileBytes)
 {
     public const string ArtifactManifestFileName = ArtifactInventory.ArtifactManifestFileName;
     public const string Sha256SumsFileName = ArtifactInventory.Sha256SumsFileName;
     public const string ImageManifestFileName = ArtifactInventory.ImageManifestFileName;
     public const string PackageManifestFileName = ArtifactInventory.PackageManifestFileName;
-
-    // Ordinary Git storage constrains new releases, not verification of existing archives.
-    private const long MaximumArchiveMemberBytes = 100L * 1024 * 1024;
 
     private readonly ReleaseConfig _releaseConfig = releaseConfig;
     private readonly long _maximumMetadataFileBytes = maximumMetadataFileBytes;
@@ -117,11 +114,12 @@ internal sealed class ReleaseArtifactSealer(
         Sha256Digest manifestDigest = Sha256Digest.Compute(manifestBytes);
         string sha256Sums = BuildCanonicalSha256Sums(sealedEntries, manifestDigest);
         byte[] sha256SumsBytes = Encoding.UTF8.GetBytes(sha256Sums);
-        if (manifestBytes.Length > MaximumArchiveMemberBytes || sha256SumsBytes.Length > MaximumArchiveMemberBytes)
+        long generatedLimit = ArtifactLimits.ForNewMember(_maximumMetadataFileBytes);
+        if (manifestBytes.LongLength > generatedLimit || sha256SumsBytes.LongLength > generatedLimit)
         {
             return OperationResult.Fail<SealedReleaseOutcome>(
                 DiagnosticCodes.ArtifactSizeCeilingExceeded,
-                $"Generated manifest or checksums exceed the Git archive limit of {MaximumArchiveMemberBytes} bytes.");
+                $"Generated manifest or checksums exceed the per-file limit of {generatedLimit} bytes.");
         }
 
         string manifestPath = Path.Combine(fullOutput, ArtifactManifestFileName);
@@ -390,7 +388,7 @@ internal sealed class ReleaseArtifactSealer(
 
         if (capture is not null)
         {
-            if (capture.SizeBytes > MaximumArchiveMemberBytes)
+            if (capture.SizeBytes > ArtifactLimits.ForNewMember(_maximumMetadataFileBytes))
             {
                 return OperationResult.Fail<SealedArtifactEntry>(DiagnosticCodes.ArtifactSizeCeilingExceeded,
                     $"Metadata '{descriptor.FileName}' exceeds archive limit.");
@@ -410,7 +408,7 @@ internal sealed class ReleaseArtifactSealer(
             sourcePath,
             fullStaging,
             destPath,
-            maximumBytes: Math.Min(tierLimit, MaximumArchiveMemberBytes),
+            maximumBytes: ArtifactLimits.ForNewMember(tierLimit),
             cancellationToken: cancellationToken);
 
         if (!streamed.IsSuccess)

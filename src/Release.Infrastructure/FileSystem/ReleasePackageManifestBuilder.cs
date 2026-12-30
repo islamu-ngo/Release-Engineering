@@ -4,8 +4,8 @@ namespace Release.Infrastructure.FileSystem;
 
 public sealed class ReleasePackageManifestBuilder(
     DeliverablesConfig deliverables,
-    long maximumPackageBytes = 1024L * 1024 * 1024,
-    long maximumSbomBytes = 16L * 1024 * 1024)
+    long maximumPackageBytes = ArtifactLimits.BinaryFileBytes,
+    long maximumSbomBytes = ArtifactLimits.MetadataFileBytes)
 {
     private readonly DeliverablesConfig _deliverables = deliverables with { Packages = deliverables.Packages.ToArray() };
     private readonly long _maximumPackageBytes = maximumPackageBytes;

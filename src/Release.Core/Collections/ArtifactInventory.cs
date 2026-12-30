@@ -11,13 +11,17 @@ public sealed class ArtifactInventory
     public const string Sha256SumsFileName = "SHA256SUMS";
     public const string ImageManifestFileName = "release-images.v1.json";
     public const string PackageManifestFileName = "release-packages.v1.json";
+    public const string ContractDiffFileName = "contract-diff.v1.json";
+    public const string ReleaseContextFileName = "release-context.v1.json";
+    public const string ReleaseNotesFileName = "release-notes.md";
+    public const string RenderingContextFileName = "release-rendering-context.v1.json";
 
     public static IReadOnlyList<string> CoreRequiredMetadataFiles { get; } =
     [
-        "contract-diff.v1.json",
-        "release-context.v1.json",
-        "release-notes.md",
-        "release-rendering-context.v1.json",
+        ContractDiffFileName,
+        ReleaseContextFileName,
+        ReleaseNotesFileName,
+        RenderingContextFileName,
     ];
 
     public static IReadOnlyList<string> AllowedDetachedVerificationFiles { get; } =
