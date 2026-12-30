@@ -9,6 +9,10 @@ public sealed partial class RequiredGateTests
 {
     [Test]
     [Arguments("intact", true)]
+    [Arguments("remove-pack-id", false)]
+    [Arguments("duplicate-pack-id", false)]
+    [Arguments("swap-pack-upload-ids", false)]
+    [Arguments("redirect-seal-output", false)]
     [Arguments("automatic", false)]
     [Arguments("omit-native", false)]
     [Arguments("replace-leg", false)]
@@ -30,6 +34,21 @@ public sealed partial class RequiredGateTests
         switch (change)
         {
             case "intact":
+                break;
+            case "remove-pack-id":
+                await Assert.That(Steps(candidate).Single(step => step.Children.TryGetValue("id", out var id)
+                    && id.ToString() == "pack").Children.Remove("id")).IsTrue();
+                break;
+            case "duplicate-pack-id":
+                ((YamlSequenceNode)candidate["steps"]).Add(new YamlMappingNode { { "id", "pack" }, { "run", "true" } });
+                break;
+            case "swap-pack-upload-ids":
+                var pack = Steps(candidate).Single(step => step.Children.TryGetValue("id", out var id) && id.ToString() == "pack");
+                Steps(candidate).Single(IsUpload).Children["id"] = "pack";
+                pack.Children["id"] = "upload";
+                break;
+            case "redirect-seal-output":
+                ((YamlMappingNode)candidate["outputs"]).Children["seal"] = "${{ steps.pack.outputs.artifact-id }}";
                 break;
             case "automatic":
                 candidate.Children.Remove("if");
@@ -85,7 +104,11 @@ public sealed partial class RequiredGateTests
             || transfer["strategy"]["max-parallel"].ToString() != "1"
             || transfer["strategy"]["matrix"]["leg"].ToString() != "${{ fromJSON(needs.candidate.outputs.proof).Legs }}"
             || transfer["runs-on"].ToString() != "${{ matrix.leg == 'osx-arm64' && 'macos-15' || matrix.leg == 'win-x64' && 'windows-2025' || matrix.leg == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
-            || !Steps(transfer).Single(IsUpload).Children.TryGetValue("if", out var owner)
+            || RoleStep((YamlSequenceNode)candidate["steps"], "upload") is not { } sealUpload
+            || !IsUpload(sealUpload) || !IsRequired(sealUpload) || Steps(candidate).Count(IsUpload) != 1
+            || RoleStep((YamlSequenceNode)transfer["steps"], "upload") is not { } bundleUpload
+            || !IsUpload(bundleUpload) || Steps(transfer).Count(IsUpload) != 1 || bundleUpload.Children.ContainsKey("continue-on-error")
+            || !bundleUpload.Children.TryGetValue("if", out var owner)
             || owner.ToString() != "matrix.leg == 'files'")
         {
             return false;
@@ -93,21 +116,30 @@ public sealed partial class RequiredGateTests
 
         const string seal = "${{ needs.candidate.outputs.seal || '0' }}";
         const string bundle = "${{ needs.transfer.outputs.bundle || '0' }}";
-        return HasStep(candidate, "pack") && HasStep(transfer, "leg") && HasStep(record, "record")
-            && HasStep(continuation, "resume") && Downloads(transfer, seal) && Downloads(record, bundle)
+        return candidate["outputs"] is YamlMappingNode { Children.Count: 3 } sealedOutputs
+            && Field(sealedOutputs, "proof") == "${{ steps.pack.outputs.proof }}"
+            && Field(sealedOutputs, "seal") == "${{ steps.upload.outputs.artifact-id }}"
+            && Field(sealedOutputs, "digest") == "${{ steps.upload.outputs.artifact-digest }}"
+            && transfer["outputs"] is YamlMappingNode { Children.Count: 3 } transferred
+            && Field(transferred, "bundle") == "${{ steps.upload.outputs.artifact-id }}"
+            && Field(transferred, "digest") == "${{ steps.upload.outputs.artifact-digest }}"
+            && Field(transferred, "bound") == "${{ steps.upload.outcome == 'success' && needs.candidate.outputs.seal || '' }}"
+            && record["outputs"] is YamlMappingNode { Children.Count: 1 } retained && Field(retained, "record") == "${{ steps.capture.outputs.record }}"
+            && HasStep(candidate, "pack", "pack") && HasStep(transfer, "verify-leg", "leg") && HasStep(record, "capture", "record")
+            && HasStep(continuation, "resume", "resume") && Downloads(transfer, seal) && Downloads(record, bundle)
             && Downloads(continuation, bundle, seal);
 
         static bool Needs(YamlMappingNode job, params string[] expected) =>
             ((YamlSequenceNode)job["needs"]).Children.Select(item => item.ToString()).SequenceEqual(expected);
 
-        static bool HasStep(YamlMappingNode job, string step) =>
+        static bool HasStep(YamlMappingNode job, string id, string step) =>
             job["permissions"] is YamlMappingNode { Children.Count: 1 } grants && grants["contents"].ToString() == "read"
             && !job.Children.ContainsKey("environment") && !job.Children.ContainsKey("continue-on-error")
-            && Steps(job).Any(item => IsRequired(item) && item.Children.TryGetValue("run", out var run)
+            && RoleStep((YamlSequenceNode)job["steps"], id) is { } item && IsRequired(item) && item.Children.TryGetValue("run", out var run)
                 && run.ToString() == $"dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll drill-{step}"
                 && item["env"]["APPROVED_REVISION"].ToString() == "${{ inputs.revision }}"
                 && (step != "leg" || item["env"]["DRILL_LEG"].ToString() == "${{ matrix.leg }}")
-                && (step != "resume" || item["env"]["ORIGINAL_RECORD"].ToString() == "${{ needs.record.outputs.record }}"));
+                && (step != "resume" || item["env"]["ORIGINAL_RECORD"].ToString() == "${{ needs.record.outputs.record }}");
 
         static bool Downloads(YamlMappingNode job, params string[] expected)
         {

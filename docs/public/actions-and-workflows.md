@@ -145,6 +145,8 @@ No inputs or secrets. Grant `contents: read`. The [self-caller](../../.github/wo
 - Checks external Action and reusable workflow pins in `.github/workflows`, `actions` and `.github/actions`, including nested Actions. Audit jobs cannot request signing grants.
 - Enforces `@sha256:` digest pinning across Dockerfiles.
 
+Step names are display text. Release Engineering checks the job-local step IDs, their order, and what each step actually runs. Producer CI checks that the event checkout, repository SDK and Release builds precede the full test suite. Renaming a step does not rename a required GitHub check. Verify the required **job check names** separately in the caller's branch protection settings.
+
 Use one YAML mapping per workflow or `action.yml`/`action.yaml`. Duplicate keys, merges, aliases, anchors and explicit tags are not supported. Other YAML data beside an Action is not interpreted as Action metadata. For a local check, run `dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll validate /path/to/caller` **from a trusted, built Release Engineering checkout**, not from the caller.
 
 ---

@@ -17,11 +17,11 @@ public sealed partial class RequiredGateTests
     }
 
     private const string Job = "build-and-test";
-    private const string Suite = "Run full TUnit test suite";
-    private const string Ledger = "Check publication ledger";
-    private const string Consumer = "Verify packed consumer";
-    private const string BuildHost = "Build release automation";
-    private const string RuntimeClosure = "Verify standalone dependency closure and rooted trim probe";
+    private const string Suite = "full-suite";
+    private const string Ledger = "check-ledger";
+    private const string Consumer = "verify-consumer";
+    private const string BuildHost = "build-host";
+    private const string RuntimeClosure = "runtime-closure";
     private const string RuntimeCommand = "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- runtime-closure";
     private const string NativeCommand = "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- native-smoke \"$TARGET_RID\"";
     private const string HostCommand = "dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal";
@@ -41,7 +41,7 @@ public sealed partial class RequiredGateTests
         var job = (YamlMappingNode)ReadWorkflow("_workflow-security.yml")["jobs"]["audit"];
         await Assert.That(IsRequired(job)).IsTrue();
         var steps = (YamlSequenceNode)job["steps"];
-        var audit = FindStep(steps, "Audit caller workflows and composite actions offline");
+        var audit = FindStep(steps, Offline);
         await Assert.That(IsRequired(audit)).IsTrue();
         await Assert.That(audit["env"]["ZIZMOR_OFFLINE"].ToString()).IsEqualTo("true");
         await Assert.That(audit["with"]["online-audits"].ToString()).IsEqualTo("false");
@@ -108,11 +108,14 @@ public sealed partial class RequiredGateTests
     [Arguments("tolerate-step", Ledger)]
     [Arguments("write-ledger", Ledger)]
     [Arguments("wrong-project", Suite)]
+    [Arguments("wrong-suite-id", Suite)]
+    [Arguments("redirect-suite-directory", Suite)]
     [Arguments("remove-consumer", Consumer)]
     [Arguments("remove-closure", RuntimeClosure)]
     [Arguments("remove-suite", Suite)]
     [Arguments("remove-native", "native")]
     [Arguments("remove-platform", "native")]
+    [Arguments("duplicate-native-smoke", "native")]
     public async Task Ci_WhenGateIsWeakened_IdentifiesLostObligationAsync(string mutation, string expected)
     {
         YamlMappingNode workflow = ReadWorkflow();
@@ -152,6 +155,12 @@ public sealed partial class RequiredGateTests
             case "wrong-project":
                 FindStep(steps, Suite).Children["run"] = TestCommand.Replace("Release.Cli.Tests.csproj", "Other.csproj", StringComparison.Ordinal);
                 break;
+            case "wrong-suite-id":
+                FindStep(steps, Suite).Children["id"] = "unrelated-step";
+                break;
+            case "redirect-suite-directory":
+                FindStep(steps, Suite).Add("working-directory", "other");
+                break;
             case "remove-consumer":
                 steps.Children.Remove(FindStep(steps, Consumer));
                 break;
@@ -166,6 +175,13 @@ public sealed partial class RequiredGateTests
                 break;
             case "remove-platform":
                 ((YamlSequenceNode)workflow["jobs"]["native"]["strategy"]["matrix"]["include"]).Children.RemoveAt(0);
+                break;
+            case "duplicate-native-smoke":
+                var native = (YamlMappingNode)workflow["jobs"]["native"];
+                var second = Steps((YamlMappingNode)ReadWorkflow()["jobs"]["native"])
+                    .Single(step => step.Children.TryGetValue("run", out var run) && run.ToString() == NativeCommand);
+                second.Children["id"] = "second-smoke";
+                ((YamlSequenceNode)native["steps"]).Add(second);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(mutation));
@@ -200,7 +216,8 @@ public sealed partial class RequiredGateTests
 
         if (workflow["jobs"] is not YamlMappingNode jobs
             || !jobs.Children.TryGetValue(Job, out YamlNode? candidate)
-            || candidate is not YamlMappingNode job || !IsRequired(job)
+            || candidate is not YamlMappingNode job || !IsRequired(job) || !ReadsContents(workflow, job)
+            || workflow.Children.ContainsKey("defaults") || job.Children.ContainsKey("defaults")
             || !job.Children.TryGetValue("steps", out YamlNode? sequence)
             || sequence is not YamlSequenceNode steps)
         {
@@ -213,7 +230,7 @@ public sealed partial class RequiredGateTests
         }
 
         if (!jobs.Children.TryGetValue("native", out var native) || native is not YamlMappingNode matrixJob || !IsRequired(matrixJob)
-            || matrixJob["runs-on"].ToString() != "${{ matrix.runner }}"
+            || !ReadsContents(workflow, matrixJob) || matrixJob["runs-on"].ToString() != "${{ matrix.runner }}"
             || matrixJob["strategy"]["matrix"] is not YamlMappingNode { Children.Count: 1 } matrix
             || matrix["include"] is not YamlSequenceNode rows)
         {
@@ -222,20 +239,28 @@ public sealed partial class RequiredGateTests
 
         string[] expected = ["linux-arm64:ubuntu-24.04-arm", "linux-x64:ubuntu-24.04", "osx-arm64:macos-15", "win-x64:windows-2025"];
         var actual = rows.Children.Select(row => $"{row["rid"]}:{row["runner"]}").Order(StringComparer.Ordinal);
-        bool invokesSmoke = ((YamlSequenceNode)matrixJob["steps"]).Children.OfType<YamlMappingNode>().Any(step =>
-            IsRequired(step) && step.Children.TryGetValue("run", out var run) && run.ToString() == NativeCommand
-            && step["env"]["TARGET_RID"].ToString() == "${{ matrix.rid }}");
+        var nativeSteps = (YamlSequenceNode)matrixJob["steps"];
+        var smoke = RoleStep(nativeSteps, "native-smoke");
+        bool invokesSmoke = smoke is not null && IsRequired(smoke) && Field(smoke, "shell") == "bash"
+            && !smoke.Children.ContainsKey("working-directory") && Field(smoke, "run") == NativeCommand
+            && smoke.Children.TryGetValue("env", out var env) && env is YamlMappingNode { Children.Count: 1 } bindings
+            && Field(bindings, "TARGET_RID") == "${{ matrix.rid }}"
+            && Steps(matrixJob).Count(step => Field(step, "run") == NativeCommand) == 1;
         return invokesSmoke && actual.SequenceEqual(expected, StringComparer.Ordinal) ? null : "native";
     }
 
     private static bool IsRequired(YamlMappingNode node) =>
         !node.Children.ContainsKey("if") && !node.Children.ContainsKey("continue-on-error");
 
-    private static bool Named(YamlMappingNode step, string name) =>
-        step.Children.TryGetValue("name", out YamlNode? value) && value is YamlScalarNode scalar && scalar.Value == name;
+    private static string? Field(YamlMappingNode node, string key) =>
+        node.Children.TryGetValue(key, out var value) && value is YamlScalarNode scalar ? scalar.Value : null;
 
-    private static YamlMappingNode FindStep(YamlSequenceNode steps, string name) =>
-        steps.Children.OfType<YamlMappingNode>().Single(step => Named(step, name));
+    private static YamlMappingNode? RoleStep(YamlSequenceNode steps, string id) =>
+        steps.Children.OfType<YamlMappingNode>().Where(step => Field(step, "id") == id).Take(2).ToArray()
+            is [var match] ? match : null;
+
+    private static YamlMappingNode FindStep(YamlSequenceNode steps, string id) =>
+        RoleStep(steps, id) ?? throw new InvalidOperationException($"Mutation fixture needs one '{id}' step.");
 
     private static string RepositoryRoot()
     {

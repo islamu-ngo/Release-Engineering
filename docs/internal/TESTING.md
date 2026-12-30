@@ -150,6 +150,10 @@ Inspect `tests/Release.Cli.Tests/bin/Release/net10.0/conformance-census.txt` onl
 
 ## Required check inventory
 
+`RequiredGateTests` reads parsed workflow mappings. In `build-and-test`, `checkout`, `setup-sdk` and `build-products` must select the event checkout and repository SDK, then build the CLI and test project in Release before provisioning. `full-suite` must identify exactly one step that runs the unfiltered test project in full mode using those outputs. In `native`, one `native-smoke` command must use the matrix RID. The reusable audit checks the policy checkout, SDK, validator build, caller checkout, validation, actionlint and offline audit in that order. The actionlint check compares the complete command, not just its last line.
+
+Keep the dispatch drill's output bindings intact: `pack` supplies the proof, the `upload` in each producing job supplies that job's artifact identity, and `capture` supplies the retained record. Reusing `upload` across jobs is valid; duplicating it within one job is not. A display-name edit should pass, while a changed ID, producer role or output reference should fail. Use `--treenode-filter '/*/*/*RequiredGateTests/*'` for the focused check, not as a substitute for the unfiltered CI run.
+
 Both `CI` and `Workflow security` run for pull requests and pushes to `main` and on dispatch. These are **expected** check names; the repository owner must check branch protection separately. CI builds the reviewed checkout with read-only permissions. The reusable audit instead executes policy from the defining workflow SHA against a separate caller directory; it never runs the caller's build or hooks.
 
 | Job / check | Invocation or owner | Negative drill | Positive evidence |
