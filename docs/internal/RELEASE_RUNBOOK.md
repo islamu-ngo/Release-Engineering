@@ -186,7 +186,15 @@ After the GitHub Release is live:
    ```
    - Stage `docs/internal/releases/<VERSION>/**` (including the `.nupkg` and `SHA256SUMS.sig`), [`docs/public/changelog/README.md`](../public/changelog/README.md), and `docs/public/changelog/publication-manifest.v1.json` normally. Never stage a private key.
    - Export the index with `git checkout-index --all --prefix="<absolute-empty-directory>/"`. In that directory rerun `sync-public-changelog --check` with the already built CLI. Compare the exported file list and digests with the verified **local archive after countersigning**, including `SHA256SUMS.sig` and the downloaded Sigstore bundle. Stop on any difference. Submit the archive and ledger together in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
-   - Before approving the archive PR, compare that export to the previously reviewed checkout. A regenerated, internally consistent ledger alone cannot detect deletion. From an independently trusted Release Engineering checkout run `dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll ledger-update BASELINE_ROOT EXPORT VERSION COMMIT CLI HISTORY_SIGNERS CURRENT_SIGNERS`. Use absolute paths. Select the baseline outside the proposed changes, the intended version and peeled commit from the release decision, and the trusted CLI and signer files outside the export. `HISTORY_SIGNERS` covers previously enrolled and current keys; `CURRENT_SIGNERS` authorizes only the new archive. Append `--bootstrap` only for an explicitly reviewed empty baseline. A missing baseline, replaced prior evidence or extra release stops approval. This is a separate operator check, not automatic branch protection.
+   - Before approving the archive PR, compare that export to the previously reviewed checkout. A regenerated, internally consistent ledger alone cannot detect deletion. From the root of an independently trusted Release Engineering checkout run:
+
+     ```text
+     dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll ledger-update --baseline BASELINE_ROOT --candidate EXPORT --version VERSION --commit OID --cli CLI --history-signers HISTORY_SIGNERS --current-signers CURRENT_SIGNERS
+     ```
+
+     Use absolute paths. Keep the baseline separate from the export and the trusted CLI and signer files outside the export. Select the intended version and full peeled commit from the release decision. `HISTORY_SIGNERS` covers previously enrolled and current keys; `CURRENT_SIGNERS` authorizes only the new archive. Supply each named pair once in any order. Add `--bootstrap` exactly once for a reviewed empty first ledger, never to bypass missing or populated history.
+
+     Require exit `0`. On `64`, correct the invocation; positional arguments are no longer accepted. On `1`, stop and investigate verification failure, including unavailable inputs, replaced prior evidence or an unexpected addition. Never regenerate the baseline from the candidate. This is a separate operator check, not automatic branch protection.
 
 ---
 

@@ -189,3 +189,15 @@ Compare required components, versions and target against independent expectation
 For the self tool, producer tests compare the six neutral DLLs in the package with the corresponding publish files. They also check the four product assembly identities, entry point roles, first-party references, test-only friend grants and embedded lock and template. These checks cover untrimmed assemblies from that build. They do not authenticate a downloaded package or replace verification of the signed checksums.
 
 For standalone archives, producer tests compare the designated dependency manifest inside the executable with the SDK's captured publish manifest. They check the runtime configuration and bundled assembly inventory separately from the SBOM. Finding the same bytes elsewhere in an executable does not count. Static inspection does not prove which code a native host executed or that a release was authorized.
+
+## Check archive continuity before accepting an update
+
+A consistent changelog can still omit a prior release. From the root of a trusted Release Engineering checkout, compare the proposed export with a separately retained, reviewed checkout:
+
+```text
+dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll ledger-update --baseline BASELINE_ROOT --candidate EXPORT --version VERSION --commit OID --cli CLI --history-signers HISTORY_SIGNERS --current-signers CURRENT_SIGNERS
+```
+
+Use absolute paths. Keep the two checkouts separate and the trusted CLI and signer files outside the export. Take the exact version and full peeled commit ID from the independently verified tag. `--history-signers` covers both historical and current keys for replay. `--current-signers` must authorize the new archive without relying on retired keys.
+
+Supply each named pair once, in any order. Add `--bootstrap` only for the first release, with a reviewed empty ledger. A missing baseline is not an empty ledger. Exit `64` means invalid syntax, including positional inputs. Exit `1` means verification failed or evidence was unavailable. Require exit `0`: all prior releases and detached evidence must remain intact, with exactly the intended addition.

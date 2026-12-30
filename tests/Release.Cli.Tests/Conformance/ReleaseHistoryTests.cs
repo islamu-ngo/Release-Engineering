@@ -95,8 +95,10 @@ public sealed class ReleaseHistoryTests
             await replay.VerifyAsync(seal, signer);
             if (version == Next)
             {
-                await work.RunAsync("dotnet", [work.BuildHost, "ledger-update", Path.Combine(work.Path, First, "export"),
-                    repo.Export, version, repo.Head, repo.Cli, trust, trust]);
+                await work.RunAsync("dotnet", [work.BuildHost, "ledger-update",
+                    "--baseline", Path.Combine(work.Path, First, "export"), "--candidate", repo.Export,
+                    "--version", version, "--commit", repo.Head, "--cli", repo.Cli,
+                    "--history-signers", trust, "--current-signers", trust]);
             }
 
             string id = $"{repo.Shape}/{repo.Version}";

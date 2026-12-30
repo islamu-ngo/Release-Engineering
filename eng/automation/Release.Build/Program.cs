@@ -22,14 +22,7 @@ internal static class Program
                 throw new InvalidOperationException("Run Release.Build from the repository root.");
             }
 
-            BuildWorkspace workspace = new();
-            int exit;
-            using (workspace)
-            {
-                exit = await DispatchAsync(args, root, workspace);
-            }
-
-            return workspace.CleanupFailed && exit == 0 ? 1 : exit;
+            return await DispatchAsync(args, root);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or JsonException)
         {
@@ -43,45 +36,52 @@ internal static class Program
         }
     }
 
-    private static async Task<int> DispatchAsync(string[] args, string root, BuildWorkspace workspace)
+    private static async Task<int> DispatchAsync(string[] args, string root)
     {
+        Func<string, Task> run;
         switch (args)
         {
-            case ["ledger-update", _, _, _, _, _, _, _] or ["ledger-update", _, _, _, _, _, _, _, "--bootstrap"]:
-                await LedgerUpdate.CheckAsync(args);
-                break;
+            case ["ledger-update", ..] when LedgerRequest.Parse(args.AsSpan(1)) is { } request:
+                await LedgerUpdate.CheckAsync(request);
+                return 0;
             case ["validate", var caller]:
                 WorkflowPolicy.Validate(caller);
-                break;
+                return 0;
             case ["package"]:
-                await CliPackages.PackageReleaseAsync(root, workspace.Path);
+                run = path => CliPackages.PackageReleaseAsync(root, path);
                 break;
             case ["runtime-closure"]:
-                await RuntimeClosure.VerifyAsync(root, workspace.Path);
+                run = path => RuntimeClosure.VerifyAsync(root, path);
                 break;
             case ["native-smoke", var rid]:
-                await RuntimeClosure.RunNativeAsync(root, workspace.Path, rid);
+                run = path => RuntimeClosure.RunNativeAsync(root, path, rid);
                 break;
             case ["rehearse", var version]:
-                await Rehearsal.RunAsync(root, workspace.Path, version);
+                run = path => Rehearsal.RunAsync(root, path, version);
                 break;
             case ["drill-pack" or "drill-leg" or "drill-record" or "drill-resume"]:
-                await TransferDrill.RunAsync(args[0], root, workspace.Path);
+                run = path => TransferDrill.RunAsync(args[0], root, path);
                 break;
             case ["consumer-smoke", var package]:
-                await ConsumerSmoke.RunAsync(root, workspace.Path, Path.GetFullPath(package));
+                run = path => ConsumerSmoke.RunAsync(root, path, Path.GetFullPath(package));
                 break;
             case ["binary-smoke", var binary]:
-                await ConsumerSmoke.RunBinaryAsync(root, workspace.Path, Path.GetFullPath(binary));
+                run = path => ConsumerSmoke.RunBinaryAsync(root, path, Path.GetFullPath(binary));
                 break;
             case ["registry-candidate" or "registry-ready" or "registry-confirm"]:
                 await RegistryRecovery.RunAsync(args[0]);
-                break;
+                return 0;
             default:
-                await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update BASELINE_ROOT CANDIDATE_ROOT VERSION COMMIT CLI HISTORY_SIGNERS CURRENT_SIGNERS [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | drill-pack | drill-leg | drill-record | drill-resume | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
+                await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update --baseline ROOT --candidate ROOT --version VERSION --commit OID --cli CLI --history-signers FILE --current-signers FILE [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | drill-pack | drill-leg | drill-record | drill-resume | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
                 return 64;
         }
 
-        return 0;
+        BuildWorkspace workspace = new();
+        using (workspace)
+        {
+            await run(workspace.Path);
+        }
+
+        return workspace.CleanupFailed ? 1 : 0;
     }
 }

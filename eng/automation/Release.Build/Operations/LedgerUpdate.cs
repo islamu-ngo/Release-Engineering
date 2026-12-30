@@ -5,15 +5,15 @@ namespace Release.Build.Operations;
 
 internal static class LedgerUpdate
 {
-    public static async Task CheckAsync(string[] args)
+    public static async Task CheckAsync(LedgerRequest request)
     {
-        string baseline = CheckedPath(args[1]);
-        string candidate = CheckedPath(args[2]);
-        string version = args[3];
-        string commit = args[4];
-        string cli = CheckedPath(args[5]);
-        string history = CheckedPath(args[6]);
-        string current = CheckedPath(args[7]);
+        string baseline = CheckedPath(request.Baseline);
+        string candidate = CheckedPath(request.Candidate);
+        string version = request.Version;
+        string commit = request.Commit;
+        string cli = CheckedPath(request.Cli);
+        string history = CheckedPath(request.HistorySigners);
+        string current = CheckedPath(request.CurrentSigners);
         if (Within(baseline, candidate) || Within(candidate, baseline)
             || Within(candidate, cli) || Within(candidate, history) || Within(candidate, current))
         {
@@ -41,7 +41,7 @@ internal static class LedgerUpdate
         }
 
         var old = prior.GetProperty("releases");
-        if ((old.GetArrayLength() == 0) != (args.Length == 9))
+        if ((old.GetArrayLength() == 0) != request.Bootstrap)
         {
             throw new InvalidDataException("--bootstrap requires an explicitly reviewed empty ledger and is required for the first release.");
         }

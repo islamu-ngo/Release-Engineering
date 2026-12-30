@@ -153,7 +153,8 @@ public sealed class LedgerUpdateTests
         await PrepareAsync(baseline, true);
         await PrepareAsync(candidate, false);
         var run = await new ProcessRunner().RunAsync(new("dotnet",
-            [work.BuildHost, "ledger-update", baseline, candidate, FixtureRepository.First, commit, peer, policy, policy, "--bootstrap"],
+            [work.BuildHost, "ledger-update", "--baseline", baseline, "--candidate", candidate, "--version", FixtureRepository.First,
+                "--commit", commit, "--cli", peer, "--history-signers", policy, "--current-signers", policy, "--bootstrap"],
             work.Root, work.Env, Timeout: TimeSpan.FromMinutes(1)));
         await Assert.That(run.IsSuccess).IsTrue();
         var result = run.Value!;
@@ -171,6 +172,65 @@ public sealed class LedgerUpdateTests
             byte[] actual = await File.ReadAllBytesAsync(Path.Combine(target, "manifest.json"));
             await Assert.That(actual[^1]).IsEqualTo((byte)' ');
         }
+    }
+
+    [Test]
+    public async Task InvalidLedgerSyntaxStopsBeforeVerifierLaunchOrWrites()
+    {
+        using ActionWorkspace work = new();
+        string baseline = Directory.CreateDirectory(Path.Combine(work.Path, "baseline")).FullName;
+        string candidate = Directory.CreateDirectory(Path.Combine(work.Path, "candidate")).FullName;
+        string history = Path.Combine(work.Path, "history");
+        string current = Path.Combine(work.Path, "current");
+        await File.WriteAllTextAsync(history, "history");
+        await File.WriteAllTextAsync(current, "current");
+
+        // Git records its launch even though it cannot serve a ledger check.
+        const string probe = "/usr/bin/git";
+        string trace = Path.Combine(work.Path, "launches");
+        work.Env["GIT_TRACE2_EVENT"] = trace;
+        const string commit = "1111111111111111111111111111111111111111";
+        string[] pairs = ["--baseline", baseline, "--candidate", candidate, "--version", FixtureRepository.First,
+            "--commit", commit, "--cli", probe, "--history-signers", history, "--current-signers", current];
+        string before = FixtureRepository.Inventory(work.Path);
+        async Task RejectAsync(string[] arguments)
+        {
+            await work.RunAsync("dotnet", [work.BuildHost, .. arguments], expectedExit: 64);
+            await Assert.That(FixtureRepository.Inventory(work.Path)).IsEqualTo(before);
+        }
+
+        for (int i = 0; i < pairs.Length; i += 2)
+        {
+            await RejectAsync(["ledger-update", .. pairs[..i], .. pairs[(i + 2)..]]);
+            await RejectAsync(["ledger-update", .. pairs, pairs[i], pairs[i + 1]]);
+        }
+
+        await RejectAsync(["ledger-update", .. pairs[..^1]]);
+        await RejectAsync(["ledger-update", .. pairs[..^1], " "]);
+        await RejectAsync(["ledger-update", .. pairs[..^1], "--bootstrap"]);
+        await RejectAsync(["ledger-update", .. pairs, "--bootstrap", "--bootstrap"]);
+        await RejectAsync(["ledger-update", .. pairs, "--bootstrap", "true"]);
+        await RejectAsync(["ledger-update", .. pairs, "--unknown", "value"]);
+        await RejectAsync(["ledger-unknown", .. pairs]);
+
+        var launched = await work.RunAsync("dotnet", [work.BuildHost, "ledger-update", .. pairs], expectedExit: 1);
+        await Assert.That(launched.StandardError).Contains("ledger-check");
+        await Assert.That(await File.ReadAllTextAsync(trace)).Contains("sync-public-changelog");
+    }
+
+    [Test]
+    public async Task PositionalLedgerInputsAreUsageErrorsEvenWithBootstrap()
+    {
+        using ActionWorkspace work = new();
+        string baseline = Directory.CreateDirectory(Path.Combine(work.Path, "baseline")).FullName;
+        string candidate = Directory.CreateDirectory(Path.Combine(work.Path, "candidate")).FullName;
+        string policy = Path.Combine(work.Path, "policy");
+        await File.WriteAllTextAsync(policy, "policy");
+        work.Env["GIT_TRACE2_EVENT"] = Path.Combine(work.Path, "launches");
+        string before = FixtureRepository.Inventory(work.Path);
+        await work.RunAsync("dotnet", [work.BuildHost, "ledger-update", baseline, candidate, FixtureRepository.First,
+            "1111111111111111111111111111111111111111", "/usr/bin/git", policy, policy, "--bootstrap"], expectedExit: 64);
+        await Assert.That(FixtureRepository.Inventory(work.Path)).IsEqualTo(before);
     }
 
     [Test]
@@ -213,13 +273,16 @@ public sealed class LedgerUpdateTests
             return sums;
         }
 
-        string[] firstCheck = [work.BuildHost, "ledger-update", empty, prior, FixtureRepository.First,
-            firstCommit, notes.Cli, history, previousPolicy];
-        string[] nextCheck = [work.BuildHost, "ledger-update", prior, candidate, FixtureRepository.Next,
-            nextCommit, notes.Cli, history, current];
+        string[] firstCheck = [work.BuildHost, "ledger-update", "--candidate", prior, "--baseline", empty,
+            "--version", FixtureRepository.First, "--commit", firstCommit, "--cli", notes.Cli,
+            "--current-signers", previousPolicy, "--history-signers", history];
+        string[] NextCheck(string commit) => [work.BuildHost, "ledger-update", "--current-signers", current, "--cli", notes.Cli,
+            "--commit", commit, "--history-signers", history, "--baseline", prior,
+            "--version", FixtureRepository.Next, "--candidate", candidate];
+        string[] nextCheck = NextCheck(nextCommit);
         string firstSums = await AddAsync(prior, FixtureRepository.First, firstCommit, retired);
         await File.WriteAllTextAsync(firstSums + ".sigstore.json", "A");
-        await work.RunAsync("dotnet", [.. firstCheck, "--bootstrap"]);
+        await work.RunAsync("dotnet", [.. firstCheck[..2], "--bootstrap", .. firstCheck[2..]]);
         var implicitBootstrap = await work.RunAsync("dotnet", firstCheck, expectedExit: 1);
         await Assert.That(implicitBootstrap.StandardError).Contains("--bootstrap");
         File.Delete(Path.Combine(empty, FixtureRepository.Public, "publication-manifest.v1.json"));
@@ -228,6 +291,10 @@ public sealed class LedgerUpdateTests
         FixtureRepository.CopyTree(prior, candidate);
         string nextSums = await AddAsync(candidate, FixtureRepository.Next, nextCommit, active);
         await work.RunAsync("dotnet", nextCheck);
+        var repeatedBootstrap = await work.RunAsync("dotnet", [.. nextCheck, "--bootstrap"], expectedExit: 1);
+        await Assert.That(repeatedBootstrap.StandardError).Contains("--bootstrap");
+        var wrongCommit = await work.RunAsync("dotnet", NextCheck(firstCommit), expectedExit: 1);
+        await Assert.That(wrongCommit.StandardError).Contains("intended new release version and commit");
 
         File.Delete(nextSums + ".sig");
         await retired.SignBlobAsync(nextSums, notes.Namespace);
