@@ -33,6 +33,9 @@ public sealed partial class RequiredGateTests
         "\ndotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build";
     private const string CheckCommand =
         "dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check";
+    private const string History = "preflight-range";
+    private const string ReviewedBaseline = "5250ba3f965849cbb1713418206dfcfd2a3672da";
+    private const string HistoryCommand = FailFast + "\n" + ToolRunner + "preflight-range --target " + ReviewedBaseline + " --head HEAD";
 
     [Test]
     public async Task WorkflowSecurity_RequiresStrictOfflineCollectionWithoutCredentials()
@@ -111,6 +114,8 @@ public sealed partial class RequiredGateTests
     [Arguments("wrong-project", Suite)]
     [Arguments("wrong-suite-id", Suite)]
     [Arguments("redirect-suite-directory", Suite)]
+    [Arguments("wrong-target", History)]
+    [Arguments("duplicate-history", History)]
     [Arguments("remove-consumer", Consumer)]
     [Arguments("remove-closure", RuntimeClosure)]
     [Arguments("remove-suite", Suite)]
@@ -161,6 +166,13 @@ public sealed partial class RequiredGateTests
                 break;
             case "redirect-suite-directory":
                 FindStep(steps, Suite).Add("working-directory", "other");
+                break;
+            case "duplicate-history":
+                steps.Children.Add(FindStep(steps, History));
+                break;
+            case "wrong-target":
+                var history = FindStep(steps, History);
+                history.Children["run"] = HistoryCommand.Replace(ReviewedBaseline, "5250ba3f965849cbb1713418206dfcfd2a3672db", StringComparison.Ordinal);
                 break;
             case "remove-consumer":
                 steps.Children.Remove(FindStep(steps, Consumer));

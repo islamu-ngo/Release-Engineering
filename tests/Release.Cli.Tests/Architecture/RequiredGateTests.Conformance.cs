@@ -29,7 +29,8 @@ public sealed partial class RequiredGateTests
         {
             (Checkout, null), (Sdk, null), (Products, ProductBuildCommand),
             (BuildHost, HostCommand), (Tools, ToolsCommand), (RuntimeClosure, RuntimeCommand),
-            (Packs, WarmCommand), (Suite, TestCommand), (Ledger, CheckCommand), (Consumer, ConsumerCommand),
+            (Packs, WarmCommand), (Suite, TestCommand), (Ledger, CheckCommand), (History, HistoryCommand),
+            (Consumer, ConsumerCommand),
         })
         {
             var step = RoleStep(steps, name);
@@ -37,7 +38,7 @@ public sealed partial class RequiredGateTests
                 || !(command is null ? HasBuildSetup(step, name)
                     : Field(step, "shell") == "bash" && !step.Children.ContainsKey("working-directory")
                         && Field(step, "run")?.Trim() == command)
-                || (name is Products or Packs) && step.Children.ContainsKey("env"))
+                || (name is Products or Packs or History) && step.Children.ContainsKey("env"))
             {
                 return name;
             }

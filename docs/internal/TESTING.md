@@ -186,7 +186,7 @@ Both `CI` and `Workflow security` run for pull requests and pushes to `main` and
 | Job / check | Invocation or owner | Negative drill | Positive evidence |
 |---|---|---|---|
 | Build, Test, Format & Packaging Smoke | Serial locked CLI, test and `Release.Build` builds; `ensure-tools`, `verify-tools`, full `dotnet test` | Wrong test project, skipped job, bad lock, altered cached tool | `RequiredGateTests`, `ToolchainStoreTests`, full test count and architecture census |
-| Same | `sync-public-changelog --check`, `dotnet format whitespace`, `preflight-range --target 5250ba3 --head HEAD` | Stale ledger, formatting drift, invalid commit | Unchanged projections, zero diff, accepted range |
+| Same | `sync-public-changelog --check`, `dotnet format whitespace`, `preflight-range --target 5250ba3f965849cbb1713418206dfcfd2a3672da --head HEAD` | Stale ledger, formatting drift, invalid commit, wrong full preflight target with the same prefix | Unchanged projections, zero diff, accepted range; `RequiredGateTests` detects the substituted target |
 | Same | TUnit `Actions` namespace, including `bash -n` on runner entry points | Removed suite, rejected hook message, wrong tag, incomplete subjects or ambiguous transport | CLI preflight, exact signing outputs, disposable write transcript |
 | Same | `dotnet pack`, `consumer-smoke`, `runtime-closure`, Linux trimmed `binary-smoke` | Wrong feed, missing RID/assembly, changed resource | Exact package digest, eight cold/warm results, rooted probe and real embedded rendering |
 | Native smoke (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`) | `native-smoke` on each matching runner | Remove a matrix row or request a foreign RID | One successful execution **on each** native platform |

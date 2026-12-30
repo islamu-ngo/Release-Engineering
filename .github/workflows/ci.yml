@@ -108,10 +108,11 @@ jobs:
           dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 
       - name: Validate repository commit history against self-dogfooding policy
+        id: preflight-range
         shell: bash
         run: |
           set -euo pipefail
-          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3f965849cbb1713418206dfcfd2a3672da --head HEAD
 
       - name: Pack consumer candidate
         shell: bash
