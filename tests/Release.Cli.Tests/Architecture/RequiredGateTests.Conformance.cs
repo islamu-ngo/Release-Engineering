@@ -19,11 +19,8 @@ public sealed partial class RequiredGateTests
         "\ndotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity minimal";
     private static readonly string ToolsCommand = string.Join('\n', FailFast,
         ToolRunner + "ensure-tools" + ToolList, ToolRunner + "verify-tools" + ToolList);
-    private static readonly string PackRestores = string.Join('\n',
-        new[] { "linux-x64", "linux-arm64", "osx-arm64", "win-x64" }.Select(rid =>
-            $"dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path \"$RUNNER_TEMP/restore/{rid}\" " +
-            $"-p:RuntimeIdentifier={rid} -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true")
-            .Prepend(FailFast));
+    private const string WarmCommand =
+        "dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- warm-runtime-packs";
 
     private static string? MissingBuildStep(YamlSequenceNode steps)
     {
@@ -32,7 +29,7 @@ public sealed partial class RequiredGateTests
         {
             (Checkout, null), (Sdk, null), (Products, ProductBuildCommand),
             (BuildHost, HostCommand), (Tools, ToolsCommand), (RuntimeClosure, RuntimeCommand),
-            (Packs, PackRestores), (Suite, TestCommand), (Ledger, CheckCommand), (Consumer, ConsumerCommand),
+            (Packs, WarmCommand), (Suite, TestCommand), (Ledger, CheckCommand), (Consumer, ConsumerCommand),
         })
         {
             var step = RoleStep(steps, name);
@@ -40,7 +37,7 @@ public sealed partial class RequiredGateTests
                 || !(command is null ? HasBuildSetup(step, name)
                     : Field(step, "shell") == "bash" && !step.Children.ContainsKey("working-directory")
                         && Field(step, "run")?.Trim() == command)
-                || name == Products && step.Children.ContainsKey("env"))
+                || (name is Products or Packs) && step.Children.ContainsKey("env"))
             {
                 return name;
             }
@@ -93,6 +90,9 @@ public sealed partial class RequiredGateTests
     [Arguments("missing-tool", Tools)]
     [Arguments("replace-verification", Tools)]
     [Arguments("missing-pack", Packs)]
+    [Arguments("disposable-cache", Packs)]
+    [Arguments("swap-runners", "native")]
+    [Arguments("duplicate-rid", "native")]
     [Arguments("late-packs", Suite)]
     [Arguments("skip-suite", Suite)]
     [Arguments("tolerate-suite", Suite)]
@@ -162,7 +162,24 @@ public sealed partial class RequiredGateTests
                 tools.Children["run"] = ToolsCommand.Replace("verify-tools", "ensure-tools", StringComparison.Ordinal);
                 break;
             case "missing-pack":
-                packs.Children["run"] = PackRestores.Replace("osx-arm64", "linux-arm64", StringComparison.Ordinal);
+                packs.Children["run"] = RuntimeCommand;
+                break;
+            case "disposable-cache":
+                packs.Add("env", new YamlMappingNode { { "NUGET_PACKAGES", "${{ runner.temp }}/discard" } });
+                break;
+            case "swap-runners":
+            case "duplicate-rid":
+                var rows = (YamlSequenceNode)workflow["jobs"]["native"]["strategy"]["matrix"]["include"];
+                var linux = rows.Children.Cast<YamlMappingNode>().Single(row => row["rid"].ToString() == "linux-x64");
+                var arm = rows.Children.Cast<YamlMappingNode>().Single(row => row["rid"].ToString() == "linux-arm64");
+                if (mutation == "swap-runners")
+                {
+                    (linux.Children["runner"], arm.Children["runner"]) = (arm["runner"], linux["runner"]);
+                }
+                else
+                {
+                    arm.Children["rid"] = linux["rid"];
+                }
                 break;
             case "late-packs":
                 steps.Children.Remove(packs);
@@ -188,6 +205,26 @@ public sealed partial class RequiredGateTests
         }
 
         await Assert.That(MissingGate(workflow)).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(Job)]
+    [Arguments("native")]
+    public async Task Ci_RequiresRepositorySdkBeforeBuildingAsync(string job)
+    {
+        var steps = (YamlSequenceNode)ReadWorkflow()["jobs"][job]["steps"];
+        var setup = steps.Children.OfType<YamlMappingNode>().Single(step =>
+            step.Children.TryGetValue("uses", out var action)
+            && action.ToString().StartsWith("actions/setup-dotnet@", StringComparison.Ordinal));
+        var inputs = (YamlMappingNode)setup["with"];
+        bool UsesRepositorySdk() => IsRequired(setup)
+            && steps.Children.IndexOf(setup) < steps.Children.IndexOf(FindStep(steps, BuildHost))
+            && inputs.Children.Count == 1 && inputs.Children.TryGetValue("global-json-file", out var file)
+            && file.ToString() == "global.json";
+
+        await Assert.That(UsesRepositorySdk()).IsTrue();
+        inputs.Children["global-json-file"] = "other/global.json";
+        await Assert.That(UsesRepositorySdk()).IsFalse();
     }
 
     private const string Notes = "NotesTests.CountersignedNotes_SurviveStagingAndRejectTamperingOutsideTheRepository";

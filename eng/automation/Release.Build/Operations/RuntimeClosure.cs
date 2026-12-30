@@ -7,19 +7,41 @@ namespace Release.Build.Operations;
 internal static class RuntimeClosure
 {
     internal const string Project = "src/Release.Cli/Release.Cli.csproj";
+    internal const string CliAssembly = "src/Release.Cli/bin/Release/net10.0/Release.Cli.dll";
     internal static IReadOnlyList<string> Rids { get; } = ["linux-x64", "linux-arm64", "osx-arm64", "win-x64"];
 
-    public static async Task VerifyAsync(string root, string scratch)
+    public static async Task WarmAsync(string root, string scratch)
     {
-        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
-        {
-            throw new InvalidOperationException("The reference cross-restore host is linux-x64.");
-        }
-
+        RequireReferenceHost();
         BuildProcess process = new(root, new Dictionary<string, string?>());
-        using JsonDocument pins = JsonDocument.Parse(await File.ReadAllBytesAsync(
-            Path.Combine(root, "eng/release/standalone-dependencies.json")));
-        var manifest = pins.RootElement;
+        using var pins = ReadPins(root);
+        var targets = await RequireTargetsAsync(process, pins.RootElement);
+        using var producerAssets = await ReadAssetsAsync(Path.Combine(root, "src/Release.Cli/obj/project.assets.json"));
+        string cache = PackageCache(producerAssets.RootElement);
+        string[] locks = ReadLocks(root);
+        foreach (string rid in Rids)
+        {
+            string artifacts = Path.Combine(scratch, rid, "artifacts");
+            await RestoreAsync(process, rid, artifacts);
+            using var restored = await ReadAssetsAsync(Path.Combine(artifacts, "obj/Release.Cli/project.assets.json"));
+            var assets = restored.RootElement;
+            if (!string.Equals(PackageCache(assets), cache, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException("Runtime restore did not use the producer cache.");
+            }
+
+            _ = assets.GetProperty("targets").GetProperty($"net10.0/{rid}");
+            await VerifyRuntimePacksAsync(assets, cache, targets.GetProperty(rid));
+            RequireSet("ordinary locks", locks, ReadLocks(root));
+            Console.WriteLine($"runtime_packs_warmed rid={rid}");
+        }
+    }
+
+    private static JsonDocument ReadPins(string root) =>
+        JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "eng/release/standalone-dependencies.json")));
+
+    private static async Task<JsonElement> RequireTargetsAsync(BuildProcess process, JsonElement manifest)
+    {
         if (await process.RunAsync("sdk-version", "dotnet", ["--version"]) != manifest.GetProperty("sdk").GetString())
         {
             throw new InvalidDataException("Unexpected SDK for standalone closure.");
@@ -27,6 +49,25 @@ internal static class RuntimeClosure
 
         var targets = manifest.GetProperty("targets");
         RequireSet("RIDs", Rids, targets.EnumerateObject().Select(entry => entry.Name));
+        return targets;
+    }
+
+    private static Task<string> RestoreAsync(BuildProcess process, string rid, string artifacts, string? isolatedCache = null)
+    {
+        string[] isolation = isolatedCache is null
+            ? [$"-p:ReleaseRuntimePackLockDirectory={Directory.CreateDirectory(Path.Combine(artifacts, "locks")).FullName}"]
+            : ["--force", "--packages", isolatedCache];
+        return process.RunAsync("restore", "dotnet", ["restore", Project, "--disable-parallel", .. isolation,
+            "--artifacts-path", artifacts, .. StandaloneProperties(rid)]);
+    }
+
+    public static async Task VerifyAsync(string root, string scratch)
+    {
+        RequireReferenceHost();
+        BuildProcess process = new(root, new Dictionary<string, string?>());
+        using var pins = ReadPins(root);
+        var manifest = pins.RootElement;
+        var targets = await RequireTargetsAsync(process, manifest);
         var locks = ReadLocks(root);
         foreach (string rid in Rids)
         {
@@ -34,8 +75,7 @@ internal static class RuntimeClosure
             string artifacts = Path.Combine(scratch, rid, "artifacts");
             foreach (string pass in new[] { "clean", "warm" })
             {
-                await process.RunAsync("restore", "dotnet", ["restore", Project, "--disable-parallel", "--force",
-                    "--packages", packages, "--artifacts-path", artifacts, .. StandaloneProperties(rid)]);
+                await RestoreAsync(process, rid, artifacts, packages);
                 string path = Path.Combine(artifacts, "obj/Release.Cli/project.assets.json");
                 await VerifyAssetsAsync(path, rid, packages, manifest.GetProperty("packages"), targets.GetProperty(rid));
                 RequireSet("ordinary locks", locks, ReadLocks(root));
@@ -51,6 +91,14 @@ internal static class RuntimeClosure
             roots.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         RequireSet("ordinary locks", locks, ReadLocks(root));
         Console.WriteLine("trim_probe_ok");
+    }
+
+    private static void RequireReferenceHost()
+    {
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+        {
+            throw new InvalidOperationException("The reference cross-restore host is linux-x64.");
+        }
     }
 
     internal static void RequireHost(string rid)
@@ -87,9 +135,20 @@ internal static class RuntimeClosure
         "-p:PublishTrimmed=true", "-p:PublishSingleFile=true", "-p:ILLinkTreatWarningsAsErrors=true",
     ];
 
+    private static async Task<JsonDocument> ReadAssetsAsync(string path) =>
+        JsonDocument.Parse(await File.ReadAllBytesAsync(path));
+
+    private static string PackageCache(JsonElement assets)
+    {
+        string? path = assets.GetProperty("project").GetProperty("restore").GetProperty("packagesPath").GetString();
+        return path is not null && Path.IsPathFullyQualified(path)
+            ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))
+            : throw new InvalidDataException("Missing absolute NuGet package cache.");
+    }
+
     private static async Task VerifyAssetsAsync(string path, string rid, string cache, JsonElement packages, JsonElement runtime)
     {
-        using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
+        using var document = await ReadAssetsAsync(path);
         JsonElement assets = document.RootElement;
         var resolved = assets.GetProperty("libraries").EnumerateObject()
             .Where(item => item.Value.GetProperty("type").GetString() == "package")
@@ -108,6 +167,11 @@ internal static class RuntimeClosure
             await VerifyArchiveAsync(cache, item.Name, item.Value.GetProperty("archiveSha512"));
         }
 
+        await VerifyRuntimePacksAsync(assets, cache, runtime);
+    }
+
+    private static async Task VerifyRuntimePacksAsync(JsonElement assets, string cache, JsonElement runtime)
+    {
         var downloads = assets.GetProperty("project").GetProperty("frameworks").GetProperty("net10.0")
             .GetProperty("downloadDependencies").EnumerateArray().Select(item =>
                 $"{item.GetProperty("name").GetString()!.ToLowerInvariant()}:{item.GetProperty("version").GetString()}");

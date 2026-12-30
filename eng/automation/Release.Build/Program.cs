@@ -53,6 +53,9 @@ internal static class Program
             case ["runtime-closure"]:
                 run = path => RuntimeClosure.VerifyAsync(root, path);
                 break;
+            case ["warm-runtime-packs"]:
+                run = path => RuntimeClosure.WarmAsync(root, path);
+                break;
             case ["native-smoke", var rid]:
                 run = path => RuntimeClosure.RunNativeAsync(root, path, rid);
                 break;
@@ -87,7 +90,7 @@ internal static class Program
                 await RegistryRecovery.RunAsync(RegistryRecovery.Step.Confirm);
                 return 0;
             default:
-                await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update --baseline ROOT --candidate ROOT --version VERSION --commit OID --cli CLI --history-signers FILE --current-signers FILE [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | drill-pack | drill-leg | drill-record | drill-resume | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
+                await Console.Error.WriteLineAsync("Usage: Release.Build ledger-update --baseline ROOT --candidate ROOT --version VERSION --commit OID --cli CLI --history-signers FILE --current-signers FILE [--bootstrap] | validate DIRECTORY | package | rehearse VERSION | drill-pack | drill-leg | drill-record | drill-resume | consumer-smoke PACKAGE | binary-smoke BINARY | runtime-closure | warm-runtime-packs | native-smoke RID | registry-candidate | registry-ready | registry-confirm");
                 return 64;
         }
 

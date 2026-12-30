@@ -136,9 +136,15 @@ dotnet build eng/automation/Release.Build/Release.Build.csproj -c Release -m:1 -
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release -m:1 -nr:false -p:RestoreLockedMode=true
 src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --tools git-cliff,oasdiff,nfpm,syft
 src/Release.Cli/bin/Release/net10.0/Release.Cli verify-tools --tools git-cliff,oasdiff,nfpm,syft
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- runtime-closure
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- warm-runtime-packs
 ```
 
-Run the four `Provision standalone runtime packs` restores from [CI](../../.github/workflows/ci.yml) serially with `RUNNER_TEMP` set to an empty temporary directory. The closure gate exercises separate cold and warm caches. Then disconnect. On Linux with user namespaces the following commands provide network isolation:
+`runtime-closure` discards its isolated caches. On Linux x64 the [CI](../../.github/workflows/ci.yml) `provision-packs` step then calls `warm-runtime-packs`. Build reads the producer cache from the ordinary CLI build's `src/Release.Cli/obj/project.assets.json`. For each serial RID restore, Build checks the effective cache path, reviewed pack versions and SHA-512 archive hashes, and ordinary lock hashes. Warm-up assets and per-project RID locks go into disposable scratch storage. Keep the producer cache and SDK selection unchanged through the full suite.
+
+`RuntimeProvisioningTests` observes evaluated properties and NuGet assets in a temporary project tree, checks for checkout residue and Build workspace cleanup, and checks that an incorrect reviewed pack hash fails before reporting the RID as warmed. `RequiredGateTests` independently checks SDK selection, provisioning order and native RID/runner pairs. Neither cross-restore nor cache presence proves native execution.
+
+Then disconnect. On Linux with user namespaces the following commands provide network isolation:
 
 ```text
 unshare -Urn dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build -- --treenode-filter '/*/Release.Cli.Tests.Conformance/NotesTests/*'

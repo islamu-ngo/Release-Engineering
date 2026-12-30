@@ -69,7 +69,7 @@ internal static class Rehearsal
             throw new InvalidDataException("Preparation did not produce the sealed directory and subject plan.");
         }
 
-        await process.RunAsync("verify-seal", "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll", "verify-checksums",
+        await process.RunAsync("verify-seal", "dotnet", [RuntimeClosure.CliAssembly, "verify-checksums",
             "--directory", directory, "--version", version, "--tag", $"v{version}", "--commit", commit]);
         await new BuildProcess(directory, environment).RunAsync("verify-digests", "sha256sum", ["--strict", "--check", "SHA256SUMS"]);
         string[] subjects = ValidateSubjects(directory, subjectsJson, version);

@@ -203,6 +203,8 @@ For the self tool, producer tests compare the six neutral DLLs in the package wi
 
 For standalone archives, producer tests compare the designated dependency manifest inside the executable with the SDK's captured publish manifest. They check the runtime configuration and bundled assembly inventory separately from the SBOM. Finding the same bytes elsewhere in an executable does not count. Static inspection does not prove which code a native host executed or that a release was authorized.
 
+Producer CI checks standalone dependencies in disposable caches with `runtime-closure`. After an ordinary CLI build on Linux x64, `warm-runtime-packs` provisions and verifies the reviewed packs for `linux-x64`, `linux-arm64`, `osx-arm64` and `win-x64` in the same NuGet cache. It uses the standalone publish settings without replacing the ordinary build's assets or lock files. Provisioning can require network access. It is not part of offline checksum verification and does not replace running each executable on its matching native runner.
+
 ## Check archive continuity before accepting an update
 
 A consistent changelog can still omit a prior release. From the root of a trusted Release Engineering checkout, compare the proposed export with a separately retained, reviewed checkout:

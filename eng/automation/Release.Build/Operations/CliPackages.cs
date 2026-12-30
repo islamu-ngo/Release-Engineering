@@ -53,7 +53,7 @@ internal sealed partial record CliPackages(IReadOnlyDictionary<string, string> M
 
         string revision = await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]);
         string attempt = Guid.NewGuid().ToString("N");
-        string receipt = await process.RunReceiptAsync("scanner-tools", "dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll",
+        string receipt = await process.RunReceiptAsync("scanner-tools", "dotnet", [RuntimeClosure.CliAssembly,
             "ensure-tools", "--tools", "syft", "--json"]);
         var syft = CliResult.ReadTools(receipt, ["syft"]).Single();
 

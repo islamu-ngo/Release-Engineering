@@ -50,6 +50,7 @@
 
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(PackAsTool)' == 'false'">
     <NuGetLockFilePath>$(MSBuildProjectDirectory)/obj/packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(ReleaseRuntimePackLockDirectory)' != ''">$(ReleaseRuntimePackLockDirectory)/$(MSBuildProjectName).$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
     <RestoreLockedMode>false</RestoreLockedMode>
   </PropertyGroup>
 
