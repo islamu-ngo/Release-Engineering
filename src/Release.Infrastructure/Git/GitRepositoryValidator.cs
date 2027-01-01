@@ -21,7 +21,7 @@ public sealed class GitRepositoryValidator(IProcessRunner processRunner) : IRele
         {
             return OperationResult.Fail<string>(
                 DiagnosticCodes.ConfigNotFound,
-                $"Directory '{startDirectory}' is not inside a Git repository: {result.Value.StandardError.Trim()}",
+                "Could not locate a Git repository at the selected directory.",
                 FailureKind.NotConfigured);
         }
 
@@ -46,7 +46,7 @@ public sealed class GitRepositoryValidator(IProcessRunner processRunner) : IRele
         {
             return OperationResult.Fail<GitOid>(
                 DiagnosticCodes.TagTargetMismatch,
-                $"Unable to resolve Git commit '{rev}': {result.Value.StandardError.Trim()}");
+                "Unable to resolve the requested revision to a local Git commit.");
         }
 
         return GitOid.Parse(result.Value.StandardOut.Trim());
@@ -86,7 +86,7 @@ public sealed class GitRepositoryValidator(IProcessRunner processRunner) : IRele
         {
             return OperationResult.Fail<string>(
                 DiagnosticCodes.TagNotAnnotated,
-                $"Git tag 'refs/tags/{tagName}' does not exist: {result.Value.StandardError.Trim()}");
+                "Could not read the requested local Git tag.");
         }
 
         return OperationResult.Ok<string>(result.Value.StandardOut.Trim());
@@ -110,7 +110,7 @@ public sealed class GitRepositoryValidator(IProcessRunner processRunner) : IRele
         {
             return OperationResult.Fail<GitOid>(
                 DiagnosticCodes.TagNotAnnotated,
-                $"Unable to resolve tag object OID for 'refs/tags/{tagName}'.");
+                "Unable to resolve the local tag object identifier.");
         }
 
         return GitOid.Parse(result.Value.StandardOut.Trim());

@@ -37,6 +37,8 @@ public sealed class ReleaseContextEvaluatorTests
         var result = evaluator.Evaluate(baseline, [], []);
 
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseVersionNotMonotonic);
+        await Assert.That(result.Message!).DoesNotContain("1.1.0+first");
+        await Assert.That(result.Message!).DoesNotContain("1.1.0+second");
     }
 
     [Test]
@@ -153,6 +155,8 @@ public sealed class ReleaseContextEvaluatorTests
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseSemVerBumpMismatch);
+        await Assert.That(result.Message!).DoesNotContain("1.1.0");
+        await Assert.That(result.Message!).DoesNotContain("1.2.0");
     }
 
     [Test]
@@ -175,5 +179,7 @@ public sealed class ReleaseContextEvaluatorTests
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.ReleaseSemVerBumpMismatch);
+        await Assert.That(result.Message!).DoesNotContain("1.1.0");
+        await Assert.That(result.Message!).DoesNotContain("1.1.1");
     }
 }

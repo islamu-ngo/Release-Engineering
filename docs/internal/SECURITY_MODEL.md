@@ -89,7 +89,8 @@ original bytes, including any BOM. See [input budgets](../public/configuration-r
 
 Preparation forwards validation failures to stderr. Report the diagnostic code and the expected
 format or YAML location, not the rejected scalar, unknown key, fragment filename or parser exception
-text. Quote generated type and scope strings just like public prose so a registered identifier
+text. Apply the same rule after parsing: a missing tag or inconsistent baseline must not expose
+the requested revision, raw Git stderr or rejected versions. Quote generated type and scope strings just like public prose so a registered identifier
 cannot become a YAML null between authoring and preparation.
 
 The v2 lock reader accepts only `schemaVersion` and `tools` at the root, `tool`, `version` and

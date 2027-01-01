@@ -36,7 +36,7 @@ public sealed class ReleaseBaseline
         if (manifest.DeclaredBase is { } declared && declared != target)
         {
             return OperationResult.Fail<ReleaseBaseline>(DiagnosticCodes.TagTargetMismatch,
-                $"baseCommitOid '{declared}' does not match '{manifest.PreviousPublishedTag.Value.TagName}' target '{target}'.");
+                "baseCommitOid must match the commit targeted by previousPublishedTag.");
         }
 
         return OperationResult.Ok(new ReleaseBaseline(manifest, target));

@@ -272,6 +272,7 @@ public sealed partial class CliEndToEndTests
     [Test]
     [Arguments("0.2.0", "null", "release_version_mismatch")]
     [Arguments("0.1.1", "v0.1.0", "git_tag_target_mismatch")]
+    [Arguments("0.1.1", "v0.1.0-private-marker", "git_tag_target_mismatch")]
     public async Task Prepare_RejectsConflictingIdentityBeforeWriting(string version, string previous, string diagnostic)
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
@@ -288,6 +289,10 @@ public sealed partial class CliEndToEndTests
 
         await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
         await Assert.That(console.ErrorText).Contains($"[{diagnostic}]");
+        await Assert.That(console.ErrorText).DoesNotContain(previous);
+        await Assert.That(console.ErrorText).DoesNotContain(earlier);
+        await Assert.That(console.ErrorText).DoesNotContain(version);
+        await Assert.That(console.OutText).IsEqualTo(string.Empty);
         await Assert.That(Directory.Exists(output)).IsFalse();
     }
 }

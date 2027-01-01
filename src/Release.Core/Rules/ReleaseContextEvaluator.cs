@@ -63,7 +63,7 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
         {
             return OperationResult.Fail(
                 DiagnosticCodes.ReleaseVersionNotMonotonic,
-                $"Target version '{target.Value}' must be strictly greater than previous published version '{previous.Value}'.");
+                "The target version must be strictly greater than the previous published version.");
         }
 
         if (hasBreaking && !target.IsPreRelease)
@@ -76,7 +76,7 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ReleaseSemVerBumpMismatch,
-                    $"Release '{target.Value}' includes breaking changes from '{previous.Value}' and requires a {(target.Major == 0 ? "minor" : "major")} version bump.");
+                    $"Breaking changes require a {(target.Major == 0 ? "minor" : "major")} version bump.");
             }
         }
 
@@ -85,7 +85,7 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
         {
             return OperationResult.Fail(
                 DiagnosticCodes.ReleaseSemVerBumpMismatch,
-                $"Release '{target.Value}' includes new features from '{previous.Value}' and requires at least a minor version bump.");
+                "New features require at least a minor version bump.");
         }
 
         return OperationResult.Ok();
@@ -97,11 +97,10 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
             .Select(i => i.Category)
             .ToHashSet(StringComparer.Ordinal);
 
-        string? missing = _requiredBreakingImpacts.FirstOrDefault(req => !presentCategories.Contains(req));
-        return missing is not null
+        return _requiredBreakingImpacts.Any(req => !presentCategories.Contains(req))
             ? OperationResult.Fail(
                 DiagnosticCodes.ReleaseRequiredImpactMissing,
-                $"Breaking release is missing required impact category '{missing}'.")
+                "A breaking release must include every category in requiredBreakingImpacts.")
             : OperationResult.Ok();
     }
 }
