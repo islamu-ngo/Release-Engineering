@@ -28,6 +28,58 @@ public sealed class ReleaseAuthoringTests
     }
 
     [Test]
+    [Arguments("releaseDate: private-marker", "release_date_invalid")]
+    [Arguments("version: private-marker", "semver_invalid")]
+    [Arguments("previousPublishedTag: vprivate-marker", "tag_invalid")]
+    [Arguments("baseCommitOid: private-marker", "git_oid_invalid")]
+    [Arguments("private-marker: 1", "config_unknown_key")]
+    [Arguments("private-marker: 1\nprivate-marker: 2", "config_duplicate_key")]
+    public async Task Prepare_RejectsMalformedManifestWithoutEchoingAuthoredText(string field, string diagnostic)
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string input = Directory.CreateDirectory(Path.Combine(repo, "eng/release/inputs/0.1.0")).FullName;
+        string version = field.StartsWith("version:", StringComparison.Ordinal) ? "" : "version: 0.1.0\n";
+        string date = field.StartsWith("releaseDate:", StringComparison.Ordinal) ? "" : "releaseDate: 2026-12-15\n";
+        await File.WriteAllTextAsync(Path.Combine(input, "release.yaml"), $"schemaVersion: 1\n{version}{date}{field}\n");
+
+        var result = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--dry-run"]);
+
+        await Assert.That(result.Exit).IsEqualTo(2);
+        await Assert.That(result.Error).Contains($"[{diagnostic}]");
+        await Assert.That(result.Error).DoesNotContain("private-marker");
+        await Assert.That(result.Output).IsEqualTo(string.Empty);
+    }
+
+    [Test]
+    [Arguments("null", "cli")]
+    [Arguments("fix", "null")]
+    public async Task CreateAndPrepare_PreservePolicyIdentifiersThatLookLikeYamlNull(string type, string scope)
+    {
+        using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = await InitializeAsync(fixture);
+        string baseline = await fixture.RunGitAsync(repo, "rev-parse", "HEAD");
+        string policy = Path.Combine(repo, "eng/release/policy/release-policy.yaml");
+        await File.WriteAllTextAsync(policy, (await File.ReadAllTextAsync(policy))
+            .Replace("releaseVisibleTypes:", "releaseVisibleTypes:\n  - \"null\"", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(Path.Combine(repo, "eng/release/policy/scope-registry.yaml"),
+            "schemaVersion: 1\npublicScopes: [cli, \"null\"]\nengineeringScopes: [build]\n");
+        await WriteManifestAsync(repo, "0.1.0", baseline);
+        var created = await InvokeAsync(repo, ["create-change", "--version", "0.1.0", "--type", type,
+            "--scope", scope, "--title", "Settings revised", "--summary", "Use the migration guide"]);
+        await Assert.That(created.Exit).IsEqualTo(0);
+        await fixture.RunGitAsync(repo, "commit", "--allow-empty", "-m", $"{type}({scope}): settings",
+            "-m", "Change-Id: CHG-2026-0001");
+
+        string destination = Path.Combine(repo, "prepared");
+        var result = await InvokeAsync(repo, ["prepare", "--version", "0.1.0", "--output-dir", destination]);
+
+        await Assert.That(result.Exit).IsEqualTo(0);
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(destination, "release-notes.md")))
+            .Contains("Use the migration guide");
+    }
+
+    [Test]
     public async Task CreateChange_PublishesReadableEscapedDraft()
     {
         using EphemeralSshTrustFixture fixture = await EphemeralSshTrustFixture.CreateAsync();

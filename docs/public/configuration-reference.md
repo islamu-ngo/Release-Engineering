@@ -366,6 +366,8 @@ Comparisons read committed Git objects, not generated staging files or an archiv
 
 Each `changes/CHG-YYYY-NNNN.yaml` belongs to one matching visible commit through `Change-Id: CHG-YYYY-NNNN`. Type and scope must match. Duplicate IDs, missing files, unlinked fragments and repeated references stop preparation. The title, summary and impacts are read from this version only. The configured archive root is reserved for sealed releases.
 
+`create-change` quotes the type and scope as YAML strings. Keep those quotes when editing a fragment: a registered `"null"` is a literal identifier, while an unquoted `null` means no value. If `prepare` reports `release_date_invalid`, check `releaseDate` in `release.yaml` for a valid `YYYY-MM-DD` date. The diagnostic does not print the rejected value.
+
 On `change_allocation_busy`, wait for the other local writer to finish before retrying. On `change_allocation_failed`, inspect the input directory, permissions, available storage and any existing reservation with the repository owner. A leftover file alone does not establish that a writer is active. The command never removes an unowned reservation.
 
 `--version` must exactly match `version` in `release.yaml`, even with an explicit `--release-dir`. For example, `1.2.0+linux` and `1.2.0+mac` are different identities, but neither advances the other in SemVer precedence. A mismatch returns `release_version_mismatch`; changing only build metadata since the previous tag returns `release_version_not_monotonic`.

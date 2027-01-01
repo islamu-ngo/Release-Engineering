@@ -146,7 +146,8 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         }
 
         List<ChangeFragment> fragments = [];
-        Dictionary<ChangeId, string> sources = [];
+        HashSet<ChangeId> ids = [];
+        bool mismatchedName = false;
         foreach (string file in files.Order(StringComparer.Ordinal))
         {
             var input = BoundedText.ReadFile(file, Math.Min(remaining, BoundedText.MaximumBytes));
@@ -156,23 +157,24 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             }
 
             remaining -= input.Value!.SizeBytes;
-            var parsed = ChangeIdPolicy.ParseFragment(input.Value.Text, Path.GetFileName(file));
+            var parsed = ChangeIdPolicy.ParseFragment(input.Value.Text, "change fragment");
             if (!parsed.IsSuccess)
             {
                 return OperationResult.FailFrom<IReadOnlyList<ChangeFragment>>(parsed);
             }
 
             ChangeFragment fragment = parsed.Value!;
-            if (!sources.TryAdd(fragment.Id, file))
+            if (!ids.Add(fragment.Id))
             {
                 return OperationResult.Fail<IReadOnlyList<ChangeFragment>>("change_fragment_duplicate",
-                    $"Duplicate {fragment.Id} in {Path.GetFileName(sources[fragment.Id])} and {Path.GetFileName(file)}.");
+                    $"Multiple change fragments declare {fragment.Id}.");
             }
 
+            mismatchedName |= Path.GetFileNameWithoutExtension(file) != fragment.Id.Value;
             fragments.Add(fragment);
         }
 
-        if (sources.Any(pair => Path.GetFileNameWithoutExtension(pair.Value) != pair.Key.Value))
+        if (mismatchedName)
         {
             return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(
                 DiagnosticCodes.ChangeIdInvalid, "Change fragment filename must match its declared ID.");
@@ -234,7 +236,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
         return DateOnly.TryParseExact(raw.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
             ? OperationResult.Ok<DateOnly>(parsed)
-            : OperationResult.Fail<DateOnly>(DiagnosticCodes.ReleaseDateInvalid, $"releaseDate '{raw.Value}' must use YYYY-MM-DD format.");
+            : OperationResult.Fail<DateOnly>(DiagnosticCodes.ReleaseDateInvalid, "releaseDate must use YYYY-MM-DD format.");
     }
 
     private static OperationResult<SemVerVersion?> ParseOptionalPreviousTag(StrictYamlMapping root)

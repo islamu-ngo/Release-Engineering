@@ -99,8 +99,8 @@ internal static class ChangeIdPolicy
         StringBuilder sb = new();
         sb.Append("schemaVersion: 1\n");
         sb.Append("id: ").Append(id.Value).Append('\n');
-        sb.Append("type: ").Append(draft.Type).Append('\n');
-        sb.Append("scope: ").Append(draft.Scope).Append('\n');
+        sb.Append("type: ").Append(EscapeYamlScalar(draft.Type)).Append('\n');
+        sb.Append("scope: ").Append(EscapeYamlScalar(draft.Scope)).Append('\n');
         sb.Append("group: ").Append(EscapeYamlScalar(draft.Group)).Append('\n');
         sb.Append("title: ").Append(EscapeYamlScalar(draft.Title)).Append('\n');
         sb.Append("summary: ").Append(EscapeYamlScalar(draft.Summary)).Append('\n');

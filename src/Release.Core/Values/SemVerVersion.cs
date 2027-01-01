@@ -51,14 +51,14 @@ public readonly partial record struct SemVerVersion : IComparable<SemVerVersion>
         Match match = SemVerRegex().Match(raw);
         if (!match.Success)
         {
-            return OperationResult.Fail<SemVerVersion>("semver_invalid", $"Value '{raw}' is not a valid SemVer 2.0 version.");
+            return OperationResult.Fail<SemVerVersion>("semver_invalid", "Version must follow SemVer 2.0.");
         }
 
         if (!int.TryParse(match.Groups["major"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int major)
             || !int.TryParse(match.Groups["minor"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int minor)
             || !int.TryParse(match.Groups["patch"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int patch))
         {
-            return OperationResult.Fail<SemVerVersion>("semver_invalid", $"Version numeric components overflow 32-bit integer bounds: '{raw}'.");
+            return OperationResult.Fail<SemVerVersion>("semver_invalid", "Version numeric components overflow 32-bit integer bounds.");
         }
 
         string? preRelease = match.Groups["prerelease"].Success ? match.Groups["prerelease"].Value : null;
@@ -76,13 +76,13 @@ public readonly partial record struct SemVerVersion : IComparable<SemVerVersion>
 
         if (!raw.StartsWith(prefix, StringComparison.Ordinal))
         {
-            return OperationResult.Fail<SemVerVersion>("tag_invalid", $"Release tag '{raw}' must start with '{prefix}'.");
+            return OperationResult.Fail<SemVerVersion>("tag_invalid", "Release tag must start with the expected prefix.");
         }
 
         OperationResult<SemVerVersion> parsed = Parse(raw[prefix.Length..]);
         if (!parsed.IsSuccess)
         {
-            return OperationResult.Fail<SemVerVersion>("tag_invalid", $"Release tag '{raw}' is not a valid SemVer tag: {parsed.Message}");
+            return OperationResult.Fail<SemVerVersion>("tag_invalid", $"Invalid release tag: {parsed.Message}");
         }
 
         return parsed;

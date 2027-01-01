@@ -87,6 +87,11 @@ advertised bytes and probe for growth. Reject invalid UTF-8, count author inputs
 and distinguish missing optional files from unavailable storage. Checksum evidence covers the
 original bytes, including any BOM. See [input budgets](../public/configuration-reference.md#input-size-and-encoding).
 
+Preparation forwards validation failures to stderr. Report the diagnostic code and the expected
+format or YAML location, not the rejected scalar, unknown key, fragment filename or parser exception
+text. Quote generated type and scope strings just like public prose so a registered identifier
+cannot become a YAML null between authoring and preparation.
+
 The v2 lock reader accepts only `schemaVersion` and `tools` at the root, `tool`, `version` and
 `platforms` per tool, then `platform`, `executable`, `executableSha256`, `archive`, `archiveSha256`
 and `source`. Reject duplicate decoded keys and null collection elements before selecting any tool.

@@ -21,7 +21,7 @@ public readonly partial record struct ChangeId
         {
             return OperationResult.Fail<ChangeId>(
                 DiagnosticCodes.ChangeIdInvalid,
-                $"Change identifier '{raw ?? "<null>"}' must match 'CHG-YYYY-NNNN'.");
+                "Change identifier must match 'CHG-YYYY-NNNN'.");
         }
 
         return OperationResult.Ok<ChangeId>(new ChangeId(raw));

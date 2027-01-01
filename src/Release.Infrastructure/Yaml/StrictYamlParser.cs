@@ -55,7 +55,8 @@ internal static class StrictYamlParser
         }
         catch (YamlException ex)
         {
-            return OperationResult.Fail<StrictYamlMapping>(DiagnosticCodes.ConfigYamlInvalid, $"YAML syntax error in '{sourceName}': {ex.Message}");
+            return OperationResult.Fail<StrictYamlMapping>(DiagnosticCodes.ConfigYamlInvalid,
+                $"YAML syntax error in '{sourceName}' at line {ex.Start.Line}, column {ex.Start.Column}.");
         }
     }
 
@@ -64,9 +65,8 @@ internal static class StrictYamlParser
         string sectionName,
         HashSet<string> allowedKeys)
     {
-        string? unknownKey = mapping.Entries.Keys.FirstOrDefault(key => !allowedKeys.Contains(key));
-        return unknownKey is not null
-            ? OperationResult.Fail(DiagnosticCodes.ConfigUnknownKey, $"Unknown configuration key '{sectionName}.{unknownKey}'.")
+        return mapping.Entries.Keys.Any(key => !allowedKeys.Contains(key))
+            ? OperationResult.Fail(DiagnosticCodes.ConfigUnknownKey, $"Unknown configuration key in '{sectionName}'.")
             : OperationResult.Ok();
     }
 
@@ -117,7 +117,7 @@ internal static class StrictYamlParser
         {
             return OperationResult.Fail<int>(
                 DiagnosticCodes.ConfigInvalidType,
-                $"Field '{sectionName}.{key}' must be an integer, got '{raw.Value}'.");
+                $"Field '{sectionName}.{key}' must be an integer.");
         }
 
         return OperationResult.Ok<int>(parsed);
@@ -140,7 +140,7 @@ internal static class StrictYamlParser
         {
             return OperationResult.Fail<int?>(
                 DiagnosticCodes.ConfigInvalidType,
-                $"Field '{sectionName}.{key}' must be an integer, got '{raw.Value}'.");
+                $"Field '{sectionName}.{key}' must be an integer.");
         }
 
         return OperationResult.Ok<int?>(parsed);
@@ -166,7 +166,7 @@ internal static class StrictYamlParser
 
         return OperationResult.Fail<bool>(
             DiagnosticCodes.ConfigInvalidType,
-            $"Field '{sectionName}.{key}' must be 'true' or 'false', got '{raw.Value}'.");
+            $"Field '{sectionName}.{key}' must be 'true' or 'false'.");
     }
 
     public static OperationResult<bool?> GetOptionalBool(StrictYamlMapping mapping, string key, string sectionName)
@@ -194,7 +194,7 @@ internal static class StrictYamlParser
 
         return OperationResult.Fail<bool?>(
             DiagnosticCodes.ConfigInvalidType,
-            $"Field '{sectionName}.{key}' must be 'true' or 'false', got '{raw.Value}'.");
+            $"Field '{sectionName}.{key}' must be 'true' or 'false'.");
     }
 
     public static OperationResult<StrictYamlMapping> GetRequiredMapping(StrictYamlMapping mapping, string key, string sectionName)
@@ -331,7 +331,7 @@ internal static class StrictYamlParser
             {
                 return OperationResult.Fail<IStrictYamlNode>(
                     DiagnosticCodes.ConfigYamlInvalid,
-                    $"Missing value for YAML key '{key}' in '{sourceName}'.");
+                    $"Missing YAML value in '{sourceName}' at line {keyScalar.Start.Line}.");
             }
 
             OperationResult<IStrictYamlNode> valueResult = ReadNode(parser, sourceName, depth);
@@ -344,7 +344,7 @@ internal static class StrictYamlParser
             {
                 return OperationResult.Fail<IStrictYamlNode>(
                     DiagnosticCodes.ConfigDuplicateKey,
-                    $"Duplicate YAML key '{key}' in '{sourceName}'.");
+                    $"Duplicate YAML key in '{sourceName}' at line {keyScalar.Start.Line}.");
             }
         }
 

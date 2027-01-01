@@ -22,7 +22,7 @@ public readonly partial record struct GitOid
         {
             return OperationResult.Fail<GitOid>(
                 "git_oid_invalid",
-                $"Git object identifier '{raw ?? "<null>"}' must be 40 or 64 lowercase hexadecimal characters.");
+                "Git object identifier must be 40 or 64 lowercase hexadecimal characters.");
         }
 
         return OperationResult.Ok<GitOid>(new GitOid(raw));

@@ -26,7 +26,7 @@ public sealed class PrepareRelease(
         if (source.Value!.Version != request.Version)
         {
             return OperationResult.Fail<PreparationOutcome>(DiagnosticCodes.ReleaseVersionMismatch,
-                $"release.yaml version '{source.Value.Version}' does not match --version '{request.Version}'.");
+                "release.yaml version does not match --version.");
         }
 
         var resolved = await ReleaseRange.ResolveAsync(history, request.RepositoryRoot, source.Value, cancellationToken);
