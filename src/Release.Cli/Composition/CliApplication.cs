@@ -2,6 +2,7 @@ using System.CommandLine;
 using Release.Cli.Commands;
 using Release.Infrastructure.FileSystem;
 using Release.Infrastructure.Git;
+using Release.Infrastructure.Json;
 using Release.Infrastructure.OpenSsh;
 using Release.Infrastructure.Processes;
 using Release.Infrastructure.Tools;
@@ -29,7 +30,7 @@ internal sealed class CliApplication
         CommandContextLoader contextLoader = new(globalOptions, gitValidator, files, output);
         ChangeFragmentStore changeStore = new(timeProvider ?? TimeProvider.System);
         GitProcessObjectReader gitObjectReader = new(processRunner);
-        ContractDiffPipeline diffPipeline = new(
+        ContractDiffPipeline diffPipeline = ContractDiffPipeline.CreateComplete(
         [
             new OasDiffContractDiffer(toolchainStore, processRunner, gitObjectReader),
             new ConfigurationContractDiffer(gitObjectReader),
@@ -52,8 +53,8 @@ internal sealed class CliApplication
 
         _rootCommand.Subcommands.Add(new PreflightCommitCommand(contextLoader, files, output).Build());
         _rootCommand.Subcommands.Add(new PreflightRangeCommand(contextLoader, gitValidator, output).Build());
-        _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, changeStore, inputs, output).Build());
-        _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, output).Build());
+        _rootCommand.Subcommands.Add(new CreateChangeCommand(contextLoader, new CreateChange(inputs, changeStore), output).Build());
+        _rootCommand.Subcommands.Add(new EnsureToolsCommand(contextLoader, toolchainDownloader, MachineResultWriter.EnsureTools, output).Build());
         _rootCommand.Subcommands.Add(new VerifyToolsCommand(contextLoader, toolchainStore, output).Build());
         _rootCommand.Subcommands.Add(new VerifyReleaseTagCommand(contextLoader, tagVerifier, output).Build());
         _rootCommand.Subcommands.Add(new DiffContractsCommand(contextLoader, diffPipeline, workspace, output).Build());
@@ -61,7 +62,7 @@ internal sealed class CliApplication
         _rootCommand.Subcommands.Add(new PrepareCommand(contextLoader, prepare, output).Build());
         _rootCommand.Subcommands.Add(new SealArtifactsCommand(contextLoader, new SealRelease(workspace), output).Build());
         _rootCommand.Subcommands.Add(new VerifyChecksumsCommand(contextLoader, verify, output).Build());
-        _rootCommand.Subcommands.Add(new SyncPublicChangelogCommand(contextLoader, sync, output).Build());
+        _rootCommand.Subcommands.Add(new SyncPublicChangelogCommand(contextLoader, sync, MachineResultWriter.SyncPublicChangelog, output).Build());
     }
 
     public static CliApplication CreateDefault()

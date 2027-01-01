@@ -19,13 +19,18 @@ Prefer a direct SDK command or pinned Action over a script. When automation need
 
 ### C# / `.NET 10` (`src/`, `tests/`, `eng/automation/`)
 - Solution format: [`Release.slnx`](../../Release.slnx) with file-scoped namespaces (`namespace Release.Infrastructure.FileSystem;`).
-- **One top-level type per file:** Every `.cs` file declares exactly one top-level class, record, interface, struct, or enum (mechanically enforced via Embedded-PDB inspection in `ArchitectureBoundaryTests`).
+- **One top-level type per file:** Each authored `.cs` file declares one top-level type. A partial type may span files. For the four shipping projects, `ArchitectureBoundaryTests` checks authored documents against embedded PDB evidence and requires each declaration's namespace to belong to that assembly. Review changed files in `tests/` and `eng/automation/` manually for the one-type rule. Their compile inventories do not establish which types each file declares.
 - **Strict layer direction & isolation:** Keep console access, `System.CommandLine`, and exit mapping inside the CLI. `HttpClient` belongs only to `Release.Infrastructure.Tools.ToolchainDownloader`. Core references no project; Application references only Core. Local adapters depend inward and do not reference the host. See [ADR-004](adr/ADR-004-offline-project-boundaries.md). No consumer identifiers in any shipped assembly.
 - **Composition only:** `Release.Cli.Composition` wires the concrete adapters. Command handlers and option binding depend on application operations or narrow effect contracts. The compiled boundary test checks signatures and bodies; moving a construction into a handler is not an allowed convenience.
 - `Nullable=enable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `AnalysisMode=Recommended`, `AllowUnsafeBlocks=false`, `EnableTrimAnalyzer=true`, `EnableSingleFileAnalyzer=true`, `EnableAotAnalyzer=true`, `JsonSerializerIsReflectionEnabledByDefault=false`.
-- Central Package Management (`Directory.Packages.props`) with committed `packages.lock.json` and `RestoreLockedMode=true` in CI.
+- [`Directory.Packages.props`](../../Directory.Packages.props) alone enables Central Package Management and declares package versions. Keep the committed `packages.lock.json` files and the existing locked CI restore policy.
+- [`.editorconfig`](../../.editorconfig) applies the `Async` suffix convention to methods declared with `async` under `src/` and `eng/automation/`. It does not apply to synchronous methods, `Task`-returning methods without `async`, or test methods. The naming rule stays at warning severity; do not enable `IDE1006` globally just to enforce this rule, because it also reports interface and field naming.
 - Immutable strongly typed domain primitives and data contracts (`readonly record struct`, `sealed record`, `IReadOnlyList<T>`, `IReadOnlyDictionary<TKey, TValue>`) instead of stringly typed APIs.
 - Zero `#pragma warning disable`, zero `[SuppressMessage]` workarounds, and zero `ABOUTME:` headers.
+
+The existing repository-wide exceptions remain unchanged. `CA1014` does not require the tools and tests to declare a CLS-compliance contract they do not offer. `CA1859` lets code expose read-only collection interfaces at layer boundaries instead of exposing concrete collection types for a performance suggestion. `CA2007` does not impose a blanket `ConfigureAwait` convention on the executable hosts, the layers they own, or their tests. The separate test-only exceptions in [`Directory.Build.props`](../../Directory.Build.props) cover BDD names and common assertion patterns. Narrow these settings only when evaluated diagnostics show that the narrower scope still covers the intended cases.
+
+The NuGet tool package is `ISLAMU.Release`, the command is `islamu-release`, and its entry assembly is `Release.Cli`. `Release.Infrastructure` owns the embedded resources `Release.Cli.Resources.toolchain.lock.json` and `Release.Cli.Resources.cliff.base.toml`; the `Release.Cli` prefix is part of their logical names, not the assembly that contains them.
 
 ### Shell exceptions (`actions/`, `.github/workflows/`, `.githooks/`)
 - Keep only the runner adapter that a technical constraint requires. Git needs an executable hook; it dispatches to the built CLI. The Linux composite Actions must also run without an SDK. `actions/lib/cli.sh` establishes trust **before** the CLI can run. Preflight and preparation bind caller context and invoke the CLI and pinned tools.
@@ -39,7 +44,7 @@ Prefer a direct SDK command or pinned Action over a script. When automation need
 
 ## 3. Commit & PR Taxonomy
 
-All commits and PR titles follow Conventional Commits (`type(scope): subject`), mechanically enforced by [`eng/release/policy/release-policy.yaml`](../../eng/release/policy/release-policy.yaml), [`eng/release/policy/scope-registry.yaml`](../../eng/release/policy/scope-registry.yaml), and [`.githooks/commit-msg`](../../.githooks/commit-msg):
+All commits and PR titles must follow Conventional Commits (`type(scope): subject`). The [commit hook](../../.githooks/commit-msg) checks local commit messages against the [release policy](../../eng/release/policy/release-policy.yaml) and [scope registry](../../eng/release/policy/scope-registry.yaml). Review the PR title separately.
 
 - **Release-visible types (`releaseVisibleTypes`):** `feat`, `fix`, `perf`, `revert`, `docs`
 - **Internal types (`internalTypes`):** `test`, `refactor`, `style`, `build`, `ci`, `chore`
@@ -53,6 +58,12 @@ All commits and PR titles follow Conventional Commits (`type(scope): subject`), 
 
 ## 4. Review & Ownership
 
-- Critical paths (`.github/**`, `actions/**`, `eng/**`, `src/**`, `Directory.*.props`, `global.json`, security & release docs) are protected by [`.github/CODEOWNERS`](../../.github/CODEOWNERS).
+- [CODEOWNERS](../../.github/CODEOWNERS) routes review of `tests/**`, `.editorconfig` and `Release.slnx` to `@amirakrari` alongside workflows, Actions, engineering and product sources, build configuration and selected security and release documents. `RequiredGateTests` checks the last exact entry for each of those three patterns. Confirm effective routing with the steward on the target branch. Local entries do not establish hosted review requests, approval or branch protection.
 - Every PR runs through [`AI_REVIEW.md`](../../AI_REVIEW.md) before review.
 - Durable architectural insights and non-obvious root causes are logged in [`dev/_journal/`](../../dev/_journal/README.md) and promoted to ADRs or `QUICK_REFERENCE.md` per [`PROMOTION_RULES.md`](../../dev/_journal/PROMOTION_RULES.md).
+
+### Dependency proposals
+
+Treat [Dependabot](../../.github/dependabot.yml) updates as proposals. The configured `ci` and `deps` prefixes do not guarantee a conforming title or commit. For a nonbreaking dependency update, require `build(dependencies): <description>` on the PR and on the update entering `main`. Apply the breaking signals in section 3 when required.
+
+Inspect the actual proposal and the commits the chosen merge method would retain. For a squash, check the final message with `islamu-release preflight-commit <message-file>`. If retaining commits, check the proposed history with `preflight-range`. Renaming a PR does not repair retained commits. Hold integration until the subject and preflight checks pass. Record the proposal, merge method, checked subject and result in the review.

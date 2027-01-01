@@ -9,6 +9,5 @@ public sealed record PreparationRequest(
     string? ReleaseDirectory,
     string? ImageManifest,
     string? PackageManifest,
-    string? OutputDirectory,
-    string? ToolchainLock,
-    bool DryRun);
+    PreparationDestination Destination,
+    ToolPins Pins);

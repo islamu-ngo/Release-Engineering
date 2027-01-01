@@ -11,8 +11,8 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
         Option<string?> releaseDirOption = new("--release-dir") { Description = "Author inputs (default eng/release/inputs/<version>)." };
         Option<string?> imageManifestOption = new("--image-manifest") { Description = "Optional path to release-images.v1.json." };
         Option<string?> packageManifestOption = new("--package-manifest") { Description = "Optional path to release-packages.v1.json." };
-        Option<string?> outputDirOption = new("--output-dir") { Description = "Fresh directory for prepared metadata. Required unless --dry-run is set." };
-        Option<bool> dryRunOption = new("--dry-run") { Description = "Write prepared artifacts only to --output-dir or an ephemeral temp directory." };
+        Option<string?> outputDirOption = new("--output-dir") { Description = "Retain prepared metadata in a fresh directory instead of --dry-run." };
+        Option<bool> dryRunOption = new("--dry-run") { Arity = ArgumentArity.Zero, Description = "Validate and discard prepared metadata instead of using --output-dir." };
 
         Command command = new("prepare", "Validate inputs, diff contracts, synthesize cliff.toml, and render 3-persona release notes offline.")
         {
@@ -26,6 +26,12 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
+            var destination = PreparationDestination.Create(parseResult.GetValue(dryRunOption), parseResult.GetValue(outputDirOption));
+            if (!destination.IsSuccess)
+            {
+                return contextLoader.EmitFailure(destination);
+            }
+
             OperationResult<LoadedCommandContext> ctxResult = await contextLoader.LoadAsync(parseResult, requireGitRepository: true, cancellationToken);
             if (!ctxResult.IsSuccess)
             {
@@ -33,10 +39,10 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
             }
 
             LoadedCommandContext ctx = ctxResult.Value!;
-            var lockOverride = contextLoader.ResolveToolchainLockOverridePath(ctx);
-            if (!lockOverride.IsSuccess)
+            var pins = contextLoader.ResolvePins(ctx);
+            if (!pins.IsSuccess)
             {
-                return contextLoader.EmitFailure(lockOverride);
+                return contextLoader.EmitFailure(pins);
             }
 
             OperationResult<SemVerVersion> versionResult = SemVerVersion.Parse(parseResult.GetValue(versionOption));
@@ -60,9 +66,8 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
                 ReleaseDirectory: parseResult.GetValue(releaseDirOption),
                 ImageManifest: parseResult.GetValue(imageManifestOption),
                 PackageManifest: parseResult.GetValue(packageManifestOption),
-                OutputDirectory: parseResult.GetValue(outputDirOption),
-                ToolchainLock: lockOverride.Value,
-                DryRun: parseResult.GetValue(dryRunOption));
+                Destination: destination.Value!,
+                Pins: pins.Value!);
             var result = await prepare.ExecuteAsync(request, cancellationToken);
             if (!result.IsSuccess)
             {
@@ -70,8 +75,9 @@ internal sealed class PrepareCommand(CommandContextLoader contextLoader, Prepare
             }
 
             var prepared = result.Value!;
-            string baseline = prepared.Comparison.BaselineStatus;
-            output.WriteLine($"prepare_ok: version={request.Version.Value} baseline={baseline} dry_run={request.DryRun} {prepared.Comparison.DescribeRange()} output_dir={prepared.Destination}");
+            string baseline = ContractDiffVocabulary.OriginName(prepared.Comparison.Origin);
+            string retained = prepared.RetainedDirectory is { } path ? $" output_dir={path}" : string.Empty;
+            output.WriteLine($"prepare_ok: version={request.Version.Value} baseline={baseline} dry_run={prepared.RetainedDirectory is null} {prepared.Comparison.DescribeRange()}{retained}");
             return ExitCodes.Success;
         });
 

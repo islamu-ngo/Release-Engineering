@@ -100,6 +100,12 @@ See the [Configuration Reference](configuration-reference.md) for complete examp
 
 The [self-release workflow](../../.github/workflows/release.yml) illustrates job boundaries. Its five-subject checks, registry receipt and NuGet jobs are specific to this tool. Supply your own build, subject expectations and publication gates. Pin external Actions to full commit SHAs with version comments. For both preflight and preparation, replace self-only `source` with the default `standalone` inputs below. Have the steward set `RELEASE_ENGINEERING_SHA` to that same pin, `RELEASE_CLI_URL` to the approved HTTPS archive and both digest variables from the reviewed producer evidence. Repeat the download in each clean job, outside the payload directory.
 
+The stock runner in the example is for preflight only. Before tagging, have the runner steward
+provision a fresh, isolated Linux runner for `prepare-and-seal` with the independently reviewed
+`Release.Build` executable at `$RUNNER_TOOL_CACHE/islamu/release-build`. Confirm the caller
+workflow can use that runner and the job cannot replace the host or its tool-cache binding. See the
+[preparation Action contract](actions-and-workflows.md#actionsprepare-and-seal).
+
 ```yaml
 name: Release
 
@@ -144,14 +150,14 @@ jobs:
 
 Commit `release.yaml` and `summary.md` under `eng/release/inputs/<version>/` before tagging. The Action and CLI use this directory by default. Keep the post-release archive separate. Transfer outputs between jobs using immutable artifact IDs with digest checking. Pass `fromJSON(needs.prepare-and-seal.outputs.subjects)` to the signing matrix and require the entire matrix before publishing. See [the action contracts](actions-and-workflows.md) for registry credentials and permissions.
 
-For a change needing additional guidance, run `islamu-release create-change --version 0.1.0 --type fix --scope cli --title "Settings revised" --summary "Read the migration guide"` with a registered scope. Commit the generated YAML under `eng/release/inputs/0.1.0/changes/` with the matching change and add the printed ID as a `Change-Id: CHG-YYYY-NNNN` trailer. Run `islamu-release prepare --version 0.1.0 --dry-run` to preview it.
+For a change needing additional guidance, run `islamu-release create-change --version 0.1.0 --type fix --scope cli --title "Settings revised" --summary "Read the migration guide"`. Use a release-visible type and a scope listed in `publicScopes`; substitute them if `fix` and `cli` are not configured that way. Commit the generated YAML under `eng/release/inputs/0.1.0/changes/` with the matching change and add the printed ID as a `Change-Id: CHG-YYYY-NNNN` trailer. With `preview` absent, run `islamu-release prepare --version 0.1.0 --output-dir preview` and inspect `preview/release-notes.md`. Use `--dry-run` instead of `--output-dir preview` only to validate without retaining files.
 
 > **Why Composite Actions instead of one giant reusable workflow?** Because Composite Actions run inside your repository's own job, Sigstore Fulcio binds the OIDC signing certificate directly to `https://github.com/islamu-ngo/<YOUR-REPO>/.github/workflows/release.yml@refs/tags/v<version>` instead of a generic shared URL.
 
 ## Step 5: Review each upgrade
 
-1. Treat Dependabot or manual changes as proposals. Review the local tool version, Action SHA, matching CLI producer revision, archive URL, archive SHA-256, executable SHA-256 and any tool lock changes together.
-2. Have the steward verify the producer evidence and approve protected settings separately. A PR cannot authorize those settings. Rehearse both clean job launches and the caller's build and verification before switching.
+1. Treat Dependabot or manual changes as proposals. Review the local tool version, Action SHA, matching CLI producer revision, archive URL, archive SHA-256, executable SHA-256 and any tool lock changes together with the preparation host revision and executable digest.
+2. Have the steward verify the producer evidence and approve protected settings separately. A PR cannot authorize those settings. Confirm runner access and rehearse both clean job launches, including preparation with the reviewed host, and the caller's build and verification before switching pins.
 3. Keep the prior reviewed combination for rollback of unpublished changes. Record attended time, files, settings and failed launches for first setup and upgrade separately.
 
 ## Next Steps

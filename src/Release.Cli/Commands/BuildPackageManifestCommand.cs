@@ -3,7 +3,7 @@ using Release.Core.Values;
 
 namespace Release.Cli.Commands;
 
-internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLoader, IArtifactStore store, ICommandOutput output)
+internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLoader, IPackageCatalog catalog, ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
     private readonly ICommandOutput _output = output;
@@ -43,7 +43,7 @@ internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLo
                 return _contextLoader.EmitFailure(commit);
             }
 
-            var built = await store.BuildPackagesAsync(ctx.Value!.Config.Deliverables,
+            var built = await catalog.BuildPackagesAsync(ctx.Value!.Config.Deliverables,
                 parseResult.GetValue(dirOption)!,
                 version.Value,
                 commit.Value,
@@ -55,7 +55,7 @@ internal sealed class BuildPackageManifestCommand(CommandContextLoader contextLo
             }
 
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-            OperationResult write = await store.WriteAsync(outPath, built.Value!, cancellationToken);
+            OperationResult write = await catalog.WriteAsync(outPath, built.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);

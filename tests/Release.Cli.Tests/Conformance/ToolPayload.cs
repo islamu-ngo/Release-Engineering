@@ -13,8 +13,9 @@ internal static class ToolPayload
         string version = repo.Version;
         string source = Path.Combine(repo.Output, "producer");
         using ActionWorkspace producer = new();
+        string revision = (await producer.RunAsync("git", ["rev-parse", "--verify", "HEAD"], work.Root)).StandardOut.Trim();
+        await Assert.That((await producer.RunAsync("git", ["status", "--porcelain", "--untracked-files=all"], work.Root)).StandardOut).IsEmpty();
         await producer.RunAsync("git", ["clone", "--quiet", "--no-local", "--no-tags", "--no-checkout", work.Root, source]);
-        string revision = (await producer.RunAsync("git", ["rev-parse", "HEAD"])).StandardOut.Trim();
         await producer.RunAsync("git", ["checkout", "--detach", revision], source);
         if ((await producer.RunAsync("git", ["rev-parse", "--verify", "HEAD"], source)).StandardOut.Trim() != revision)
         {
@@ -29,7 +30,23 @@ internal static class ToolPayload
         producer.Env["TAG_OBJECT"] = (await producer.RunAsync("git", ["rev-parse", tag], source)).StandardOut.Trim();
         producer.Env["RELEASE_VERSION"] = version;
         producer.Env["STAGE"] = repo.Stage;
-        await producer.RunAsync("dotnet", [work.BuildHost, "package"], source);
+        string cache = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } configured
+            ? Path.GetFullPath(configured, work.Root)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        if (!Directory.Exists(cache))
+        {
+            throw new InvalidDataException("Provision the producer's NuGet cache before full conformance.");
+        }
+
+        // Use the pre-provisioned cache for this build and the host's nested pack/publish restores.
+        // RID-specific restore keeps its separate lock file and property override from Directory.Build.props.
+        producer.Env["NUGET_PACKAGES"] = producer.Env["RestoreSources"] = cache;
+        producer.Env["RestoreLockedMode"] = "true";
+        const string hostProject = "eng/automation/Release.Build/Release.Build.csproj";
+        string host = Path.Combine(source, "eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll");
+        await producer.RunAsync("dotnet", ["build", hostProject, "-c", "Release", "-m:1", "-nr:false",
+            "-p:RestoreLockedMode=true", "--verbosity", "quiet"], source);
+        await producer.RunAsync("dotnet", [host, "package"], source);
         var expected = PackageCensus.Expectations.Read(source, inputs);
         await StandaloneInventory.VerifyAsync(repo.Stage, repo.Stage, version, revision);
         if (version == FixtureRepository.Next)
@@ -45,7 +62,7 @@ internal static class ToolPayload
         await producer.RunAsync("tar", ["-xzf", archive], repo.Output);
         string executable = Path.Combine(repo.Output, "islamu-release");
         await Assert.That((await producer.RunAsync(executable, ["--version"])).StandardOut.Trim()).IsEqualTo($"{version}+{revision}");
-        await producer.RunAsync("dotnet", [work.BuildHost, "binary-smoke", executable]);
+        await producer.RunAsync("dotnet", [host, "binary-smoke", executable], source);
         return new(executable, archive, revision, PreflightBinary.Hash(executable), PreflightBinary.Hash(archive));
     }
 

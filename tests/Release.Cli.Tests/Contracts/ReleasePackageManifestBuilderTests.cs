@@ -19,6 +19,88 @@ public sealed class ReleasePackageManifestBuilderTests
         """;
 
     [Test]
+    public async Task Inventory_PublishesOnlyTheOwnerWhosePairWasValidated()
+    {
+        DeliverablesConfig config = new([],
+            [new("tool", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "sample-*.zip")]);
+        ArtifactClaim original = new("tool", "cli", "linux-x64", "zip", "sample-linux-x64.zip",
+            Digest, 1, "application/zip", "sample-linux-x64.zip.cdx.json",
+            "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c", 2);
+        var changed = original with { Id = "undeclared", FileName = "other.zip", SbomFileName = null };
+
+        var result = ArtifactInventory.Create(config, new ChangingClaims(original, changed), 1, 2);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var owner = result.Value!.Packages.Single();
+        await Assert.That(owner.Id).IsEqualTo("tool");
+        var binary = owner.File;
+        var predicate = owner.Predicate ?? throw new InvalidOperationException("Missing validated predicate.");
+        await Assert.That(binary.FileName).IsEqualTo("sample-linux-x64.zip");
+        await Assert.That(predicate.FileName).IsEqualTo("sample-linux-x64.zip.cdx.json");
+        await Assert.That((binary.Digest.Value, binary.SizeBytes)).IsEqualTo((Digest, 1L));
+        await Assert.That((predicate.Digest.Value, predicate.SizeBytes))
+            .IsEqualTo(("df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c", 2L));
+    }
+
+    // Model a caller replacing its sole entry after the first read, without a timing race.
+    private sealed class ChangingClaims(ArtifactClaim original, ArtifactClaim replacement) : IReadOnlyList<ArtifactClaim>
+    {
+        private ArtifactClaim _current = original;
+        public int Count => 1;
+        public ArtifactClaim this[int index] => index == 0
+            ? Interlocked.Exchange(ref _current, replacement)
+            : throw new ArgumentOutOfRangeException(nameof(index));
+
+        public IEnumerator<ArtifactClaim> GetEnumerator()
+        {
+            yield return this[0];
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Test]
+    [Arguments("\"sbomFileName\":\"sample-linux-x64.zip.cdx.json\",")]
+    [Arguments("\"sbomSha256\":\"df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c\",")]
+    [Arguments(",\"sbomSizeBytes\":1")]
+    public async Task Import_RejectsIncompletePredicate(string field)
+    {
+        ReleasePackageManifestBuilder builder = new(new DeliverablesConfig([],
+            [new("tool", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "sample-*.zip")]));
+        var result = Import(builder, Package.Replace(field, "", StringComparison.Ordinal));
+        await Assert.That(result.DiagnosticCode).IsEqualTo(DiagnosticCodes.PackageManifestInvalid);
+        await Assert.That(result.Failure.Kind).IsEqualTo(FailureKind.Rejected);
+    }
+
+    [Test]
+    public async Task Rendering_KeepsThePredicateOnItsOwnerWhenSortingMixedFormats()
+    {
+        using var work = new Actions.ActionWorkspace();
+        string path = Path.Combine(work.Path, "release-packages.v1.json");
+        const string extra = """
+            {"id":"data","surface":"assets","rid":"any","format":"pack","fileName":"z.pack",
+            "sha256":"df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c","sizeBytes":7,
+            "mediaType":"application/octet-stream"}
+            """;
+        await File.WriteAllTextAsync(path,
+            $$"""{"schemaVersion":1,"version":"0.1.0","commitOid":"{{SampleCommit}}","packages":[{{Package}},{{extra}}]}""");
+        DeliverablesConfig config = new([],
+            [new("tool", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "sample-*.zip"),
+             new("data", "assets", "any", "pack", SbomMode.None)]);
+        RenderingManifestLoader loader = new(config, SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
+
+        var result = await loader.LoadPackagesAsync(path, CancellationToken.None);
+
+        await Assert.That(result.IsSuccess).IsTrue();
+        var packages = result.Value!;
+        await Assert.That(packages.Count).IsEqualTo(2);
+        await Assert.That(packages[0]).IsEqualTo(new PublicationPackage("data", "assets", "any", "pack", "z.pack",
+            "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c", 7));
+        await Assert.That(packages[1]).IsEqualTo(new PublicationPackage("tool", "cli", "linux-x64", "zip",
+            "sample-linux-x64.zip", Digest, 1, "sample-linux-x64.zip.cdx.json"));
+    }
+
+    [Test]
     [Arguments("\"cli\"", "\"other\"", "surface")]
     [Arguments("\"linux-x64\"", "\"any\"", "RID")]
     [Arguments("\"zip\"", "\"rpm\"", "format")]
@@ -35,7 +117,7 @@ public sealed class ReleasePackageManifestBuilderTests
     public async Task Import_RejectsEachConflictingClaim(string original, string replacement, string reason)
     {
         ReleasePackageManifestBuilder builder = new(new DeliverablesConfig([],
-            [new("tool", "cli", "linux-x64", "zip", "cyclonedx-json", "sample-*.zip")]));
+            [new("tool", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "sample-*.zip")]));
         var result = Import(builder, Package.Replace(original, replacement, StringComparison.Ordinal));
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(result.Message!).Contains(reason);
@@ -45,8 +127,8 @@ public sealed class ReleasePackageManifestBuilderTests
     public async Task Import_RejectsTwoOwnersAndUndeclaredSboms()
     {
         ReleasePackageManifestBuilder conflicting = new(new DeliverablesConfig([],
-            [new("tool", "cli", "linux-x64", "zip", "cyclonedx-json", "sample-*.zip"),
-             new("other", "cli", "linux-x64", "zip", "cyclonedx-json", "*.zip")]));
+            [new("tool", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "sample-*.zip"),
+             new("other", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "*.zip")]));
         string second = Package.Replace("\"tool\"", "\"other\"", StringComparison.Ordinal);
         await Assert.That(Import(conflicting, Package + "," + second).Message!).Contains("owner");
         string alias = second.Replace("sample-", "SAMPLE-", StringComparison.Ordinal);
@@ -54,7 +136,7 @@ public sealed class ReleasePackageManifestBuilderTests
         string overlap = second.Replace("sample-", "another-", StringComparison.Ordinal);
         await Assert.That(Import(conflicting, Package + "," + overlap).Message!).Contains("also matches");
         ReleasePackageManifestBuilder noSbom = new(new DeliverablesConfig([],
-            [new("tool", "cli", "linux-x64", "zip", "none", "sample-*.zip")]));
+            [new("tool", "cli", "linux-x64", "zip", SbomMode.None, "sample-*.zip")]));
         await Assert.That(Import(noSbom, Package).Message!).Contains("unexpected SBOM");
     }
 
@@ -67,13 +149,23 @@ public sealed class ReleasePackageManifestBuilderTests
             await File.WriteAllBytesAsync(Path.Combine(stage.FullName, "sample-linux-x64.zip"), [65]);
             await File.WriteAllBytesAsync(Path.Combine(stage.FullName, "sample-linux-x64.zip.cdx.json"), [66]);
             ReleasePackageManifestBuilder builder = new(new DeliverablesConfig([],
-                [new("tool", "cli", "linux-x64", "zip", "cyclonedx-json", "sample-*.zip")]));
+                [new("tool", "cli", "linux-x64", "zip", SbomMode.CycloneDxJson, "sample-*.zip")]));
             var imported = Import(builder, Package);
             await Assert.That(imported.IsSuccess).IsTrue();
             var actual = await builder.BuildAsync(stage.FullName, SemVerVersion.Parse("0.1.0").Value, new GitOid(SampleCommit));
             await Assert.That(actual.IsSuccess).IsTrue();
-            await Assert.That(actual.Value!.Packages.Single().ToClaim()).IsEqualTo(imported.Value!.Packages.Single());
-            await Assert.That(actual.Value.Packages.Single().Sha256).IsEqualTo(Digest);
+            var expected = new ReleasePackageEntry("tool", "cli", "linux-x64", "zip", "sample-linux-x64.zip",
+                Digest, 1, "application/zip", "sample-linux-x64.zip.cdx.json",
+                "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c", 1);
+            await Assert.That(actual.Value!.Packages.Single()).IsEqualTo(expected);
+            var package = imported.Value!.Packages.Single();
+            var predicate = package.Predicate ?? throw new InvalidOperationException("Missing imported predicate.");
+            await Assert.That((package.Id, package.Surface, package.Rid, package.Format))
+                .IsEqualTo((expected.Id, expected.Surface, expected.Rid, expected.Format));
+            await Assert.That((package.File.FileName, package.File.Digest.Value, package.File.SizeBytes))
+                .IsEqualTo((expected.FileName, expected.Sha256, expected.SizeBytes));
+            await Assert.That((predicate.FileName, predicate.Digest.Value, predicate.SizeBytes))
+                .IsEqualTo(("sample-linux-x64.zip.cdx.json", "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c", 1L));
         }
         finally
         {
@@ -101,8 +193,8 @@ public sealed class ReleasePackageManifestBuilderTests
             DeliverablesConfig deliverables = new(
                 [],
                 [
-                    new("cli-linux-x64", "cli", "linux-x64", "tar.gz", "cyclonedx-json"),
-                    new("nuget-tool", "nuget", "any", "nupkg", "none"),
+                    new("cli-linux-x64", "cli", "linux-x64", "tar.gz", SbomMode.CycloneDxJson),
+                    new("nuget-tool", "nuget", "any", "nupkg", SbomMode.None),
                 ]);
 
             ReleasePackageManifestBuilder builder = new(deliverables);
@@ -139,7 +231,7 @@ public sealed class ReleasePackageManifestBuilderTests
 
             DeliverablesConfig missingSbomDeliverables = new(
                 [],
-                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", "cyclonedx-json")]);
+                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", SbomMode.CycloneDxJson)]);
 
             ReleasePackageManifestBuilder missingSbomBuilder = new(missingSbomDeliverables);
             OperationResult<ReleasePackageManifestDocument> missingSbom = await missingSbomBuilder.BuildAsync(
@@ -155,7 +247,7 @@ public sealed class ReleasePackageManifestBuilderTests
 
             DeliverablesConfig symlinkDeliverables = new(
                 [],
-                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", "none")]);
+                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", SbomMode.None)]);
 
             ReleasePackageManifestBuilder symlinkBuilder = new(symlinkDeliverables);
             OperationResult<ReleasePackageManifestDocument> symlinkResult = await symlinkBuilder.BuildAsync(

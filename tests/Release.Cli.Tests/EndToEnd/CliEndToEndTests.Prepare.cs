@@ -10,6 +10,43 @@ namespace Release.Cli.Tests.EndToEnd;
 public sealed partial class CliEndToEndTests
 {
     [Test]
+    [Arguments(false, null)]
+    [Arguments(false, "")]
+    [Arguments(false, "   ")]
+    [Arguments(true, "prepared")]
+    [Arguments(true, "")]
+    [Arguments(true, "   ")]
+    public async Task Prepare_RejectsInvalidDestinationBeforeRepositoryDiscovery(bool dryRun, string? directory)
+    {
+        DirectoryInfo outside = Directory.CreateTempSubdirectory("prepare-");
+        try
+        {
+            List<string> args = ["--repo", outside.FullName, "prepare", "--version", "0.1.0"];
+            if (dryRun)
+            {
+                args.Add("--dry-run");
+            }
+
+            if (directory is not null)
+            {
+                args.AddRange(["--output-dir", directory]);
+            }
+
+            using BufferedCommandOutput console = new();
+            int exit = await CreateApp(console).RunAsync([.. args]);
+
+            await Assert.That(exit).IsEqualTo(ExitCodes.Usage);
+            await Assert.That(console.ErrorText).Contains("[config_path_invalid]");
+            await Assert.That(console.OutText).IsEqualTo(string.Empty);
+            await Assert.That(outside.GetFileSystemInfos()).IsEmpty();
+        }
+        finally
+        {
+            outside.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     [Arguments("template", null, "cliff_config_unreadable")]
     [Arguments("package", null, "manifest_unreadable")]
     [Arguments("image", null, "manifest_unreadable")]
@@ -58,12 +95,16 @@ public sealed partial class CliEndToEndTests
         using BufferedCommandOutput missing = new();
         await Assert.That(await CreateApp(missing).RunAsync(args)).IsEqualTo(ExitCodes.Usage);
         await Assert.That(missing.OutText).IsEqualTo(string.Empty);
-        await AssertCommandOkAsync([.. args, "--dry-run"], "output_dir=preview-only");
+        using BufferedCommandOutput preview = new();
+        await Assert.That(await CreateApp(preview).RunAsync([.. args, "--dry-run"])).IsEqualTo(ExitCodes.Success);
+        await Assert.That(preview.OutText).Contains("baseline=tag-anchored dry_run=True");
+        await Assert.That(preview.OutText).DoesNotContain("output_dir=");
         string existing = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "prepared")).FullName;
         using BufferedCommandOutput collision = new();
         int exit = await CreateApp(collision).RunAsync([.. args, "--output-dir", existing]);
         await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
         await Assert.That(collision.ErrorText).Contains("output_exists_no_clobber");
+        await Assert.That(collision.OutText).IsEqualTo(string.Empty);
         await Assert.That(Directory.GetFileSystemEntries(existing).Length).IsEqualTo(0);
         await Assert.That(File.Exists(Path.Combine(repo, "release-notes.md"))).IsFalse();
     }
@@ -83,7 +124,7 @@ public sealed partial class CliEndToEndTests
         string config = Path.Combine(repo, "eng/release/release.config.yaml");
         string original = await File.ReadAllTextAsync(config);
         await File.WriteAllTextAsync(config, original.Replace("differs: []",
-            "differs:\n    - kind: json-schemas\n      path: input.json", StringComparison.Ordinal));
+            "differs:\n    - kind: json-schemas\n      paths: [input.json]", StringComparison.Ordinal));
         await File.AppendAllTextAsync(Path.Combine(repo, "eng/release/policy/release-policy.yaml"),
             "\nrequiredBreakingImpacts:\n  - migration\n");
         string schema = Path.Combine(repo, "input.json");
@@ -140,6 +181,70 @@ public sealed partial class CliEndToEndTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Prepare_PreservesDistinctSchemaTargetsOrRejectsAnIdenticalUnsupportedBlob(bool unsupported)
+    {
+        using var steward = await EphemeralSshTrustFixture.CreateAsync();
+        string repo = Directory.CreateDirectory(Path.Combine(steward.RootDirectory, "repo")).FullName;
+        await InitializeSyntheticRepoAsync(steward, repo);
+        string config = Path.Combine(repo, "eng/release/release.config.yaml");
+        string original = await File.ReadAllTextAsync(config);
+        await File.WriteAllTextAsync(config, original.Replace("differs: []",
+            "differs:\n    - kind: json-schemas\n      root: schemas", StringComparison.Ordinal));
+        string schema = Path.Combine(Directory.CreateDirectory(Path.Combine(repo, "schemas")).FullName, "input.json");
+        const string baseline = """{"properties":{"a.b":{"type":"integer"},"a":{"properties":{"b":{"type":"integer"}}}}}""";
+        await File.WriteAllTextAsync(schema, unsupported
+            ? """{"properties":{"mode":{"pattern":"private-schema-value"}}}"""
+            : baseline);
+        await steward.RunGitAsync(repo, "add", ".");
+        await steward.RunGitAsync(repo, "commit", "-S", "-m", "chore(build): record baseline");
+        await steward.RunGitAsync(repo, "tag", "-s", "v1.1.0", "-m", "Baseline");
+        if (!unsupported)
+        {
+            await File.WriteAllTextAsync(schema, baseline.Replace("integer", "number", StringComparison.Ordinal));
+        }
+
+        await steward.RunGitAsync(repo, "commit", "-S", "--allow-empty", "-am", "fix(cli): handle numeric inputs");
+        await File.WriteAllTextAsync(Path.Combine(repo, "release.yaml"),
+            "schemaVersion: 1\nversion: 1.1.1\nreleaseDate: 2026-12-15\npreviousPublishedTag: v1.1.0\n");
+        string output = Path.Combine(steward.RootDirectory, "prepared");
+        using BufferedCommandOutput console = new();
+        int exit = await CreateApp(console).RunAsync(["--repo", repo, "prepare", "--version", "1.1.1",
+            "--release-dir", repo, "--output-dir", output]);
+
+        if (unsupported)
+        {
+            await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
+            await Assert.That(console.ErrorText).Contains("[contract_diff_failed]");
+            await Assert.That(console.ErrorText + console.OutText).DoesNotContain("private-schema-value");
+            await Assert.That(Directory.Exists(output)).IsFalse();
+            return;
+        }
+
+        await Assert.That(exit).IsEqualTo(ExitCodes.Success);
+        using var diff = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "contract-diff.v1.json")));
+        using var rendering = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "release-rendering-context.v1.json")));
+        foreach (var projection in new[] { diff.RootElement, rendering.RootElement[0].GetProperty("extra").GetProperty("contractDiff") })
+        {
+            var coverage = projection.GetProperty("coverage").EnumerateArray().Single(row => row.GetProperty("family").GetString() == "json-schemas");
+            await Assert.That(coverage.GetProperty("state").GetString()).IsEqualTo("compared");
+            await Assert.That(coverage.GetProperty("targetCount").GetInt32()).IsEqualTo(1);
+            var changes = projection.GetProperty("changes").EnumerateArray().ToArray();
+            await Assert.That(changes.Length).IsEqualTo(2);
+            foreach (var change in changes)
+            {
+                await Assert.That(change.GetProperty("kind").GetString()).IsEqualTo("schema-type-widened");
+                await Assert.That(change.GetProperty("severity").GetString()).IsEqualTo("info");
+            }
+
+            var targets = changes.Select(change => change.GetProperty("target").GetString()).ToArray();
+            await Assert.That(targets).Contains("schemas/input.json#$.a.b");
+            await Assert.That(targets).Contains("""schemas/input.json#$["a.b"]""");
+        }
+    }
+
+    [Test]
     public async Task Prepare_UsesPreviousTagForBothDiffAndNotes()
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
@@ -167,6 +272,7 @@ public sealed partial class CliEndToEndTests
     [Test]
     [Arguments("0.2.0", "null", "release_version_mismatch")]
     [Arguments("0.1.1", "v0.1.0", "git_tag_target_mismatch")]
+    [Arguments("0.1.1", "v0.1.0-private-marker", "git_tag_target_mismatch")]
     public async Task Prepare_RejectsConflictingIdentityBeforeWriting(string version, string previous, string diagnostic)
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync();
@@ -183,6 +289,10 @@ public sealed partial class CliEndToEndTests
 
         await Assert.That(exit).IsEqualTo(ExitCodes.Rejected);
         await Assert.That(console.ErrorText).Contains($"[{diagnostic}]");
+        await Assert.That(console.ErrorText).DoesNotContain(previous);
+        await Assert.That(console.ErrorText).DoesNotContain(earlier);
+        await Assert.That(console.ErrorText).DoesNotContain(version);
+        await Assert.That(console.OutText).IsEqualTo(string.Empty);
         await Assert.That(Directory.Exists(output)).IsFalse();
     }
 }

@@ -23,12 +23,11 @@ public sealed class DefinitionStoreContractDifferTests
         reader.AddFile(HeadOid, "store/curation/index.json", "{\"v\":2}");
 
         DefinitionStoreContractDiffer differ = new(reader);
-        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(new ContractDiffRequest(
-            "/virtual",
-            BaseOid,
-            HeadOid,
-            false,
-            new FileSelection([], new SafeRelativePath("store"), 3)));
+        var targets = await PairedTargets.DiscoverAsync(reader, "/virtual",
+            ContractDifferConfig.Create(DifferKind.DefinitionStore, root: new("store")).Value!, BaseOid, HeadOid, CancellationToken.None);
+        await Assert.That(targets.IsSuccess).IsTrue();
+        await Assert.That(targets.Value!.Count).IsEqualTo(3);
+        var result = await differ.DiffAsync(new ContractDiffRequest(targets.Value));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Any(e => e.Kind == "store-entry-removed" && e.Severity == ContractDiffSeverity.Breaking && e.Target == "sample-app/v1")).IsTrue();

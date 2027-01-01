@@ -9,16 +9,20 @@ internal static class Rehearsal
     {
         string stage = Path.Combine(scratch, "stage");
         string outputs = Path.Combine(scratch, "outputs");
+        // Rehearsal owns a private runner cache. Bind the current Build host, never the candidate CLI.
+        string cache = Path.Combine(scratch, "runner-tools");
+        string host = Path.Combine(Directory.CreateDirectory(Path.Combine(cache, "islamu")).FullName, "release-build");
+        File.CreateSymbolicLink(host, Path.Combine(AppContext.BaseDirectory, "Release.Build"));
         Dictionary<string, string?> environment = new()
         {
             ["RUNNER_TEMP"] = scratch,
+            ["RUNNER_TOOL_CACHE"] = cache,
             ["STAGE"] = stage,
             ["GITHUB_OUTPUT"] = outputs,
             ["GITHUB_ACTION_PATH"] = Path.Combine(root, "actions", "prepare-and-seal"),
             ["RELEASE_VERSION"] = version,
             ["RELEASE_DIR"] = $"eng/release/inputs/{version}",
             ["CLI_MODE"] = "standalone",
-            ["DRY_RUN"] = "true",
             ["ISLAMU_EXECUTION_PROFILE"] = "constrained",
             ["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1",
             ["MSBUILDDISABLENODEREUSE"] = "1",
@@ -28,7 +32,7 @@ internal static class Rehearsal
             ["MinVerVersionOverride"] = version,
         };
         BuildProcess process = new(root, environment);
-        string commit = await process.RunAsync("git", ["rev-parse", "HEAD"]);
+        string commit = await process.RunAsync("checkout", "git", ["rev-parse", "HEAD"]);
         environment["RELEASE_COMMIT"] = commit;
         environment["GITHUB_SHA"] = commit;
         environment["GITHUB_REF"] = $"refs/tags/v{version}";
@@ -38,21 +42,21 @@ internal static class Rehearsal
         environment["CLI_REVISION"] = commit;
         environment["CLI_ACTION_REF"] = commit;
         environment["CLI_ARCHIVE"] = archive;
-        environment["CLI_ARCHIVE_SHA256"] = (await process.RunAsync("sha256sum", [archive])).Split(' ')[0];
+        environment["CLI_ARCHIVE_SHA256"] = (await process.RunAsync("archive-digest", "sha256sum", [archive])).Split(' ')[0];
         environment["CLI_SHA256"] = packages.MemberDigests["linux-x64"];
         environment["SBOM_FILES"] = "";
         if (sourceBootstrap)
         {
             string checkout = Path.Combine(scratch, "pristine");
-            await process.RunAsync("git", ["clone", "--no-local", "--quiet", root, checkout]);
+            await process.RunAsync("source-clone", "git", ["clone", "--no-local", "--quiet", root, checkout]);
             environment["CLI_MODE"] = "source";
             environment["CLI_ACTION_REPOSITORY"] = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY");
             environment["MinVerVersionOverride"] = null;
-            await new BuildProcess(checkout, environment).RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+            await new BuildProcess(checkout, environment).RunAsync("source-prepare", "bash", ["actions/prepare-and-seal/prepare.sh"]);
         }
         else
         {
-            await process.RunAsync("bash", ["actions/prepare-and-seal/prepare.sh"]);
+            await process.RunAsync("standalone-prepare", "bash", ["actions/prepare-and-seal/prepare.sh"]);
         }
 
         Dictionary<string, string> result = File.ReadLines(outputs)
@@ -65,10 +69,10 @@ internal static class Rehearsal
             throw new InvalidDataException("Preparation did not produce the sealed directory and subject plan.");
         }
 
-        await process.RunAsync("dotnet", ["src/Release.Cli/bin/Release/net10.0/Release.Cli.dll", "verify-checksums",
+        await process.RunAsync("verify-seal", "dotnet", [RuntimeClosure.CliAssembly, "verify-checksums",
             "--directory", directory, "--version", version, "--tag", $"v{version}", "--commit", commit]);
-        await new BuildProcess(directory, environment).RunAsync("sha256sum", ["--strict", "--check", "SHA256SUMS"]);
-        string[] subjects = ValidateSubjects(directory, subjectsJson, version);
+        await new BuildProcess(directory, environment).RunAsync("verify-digests", "sha256sum", ["--strict", "--check", "SHA256SUMS"]);
+        var (subjects, packageCount, predicateCount) = ValidateSubjects(directory, subjectsJson, version);
         using JsonDocument seal = ReadDocument(directory, "release-artifact-manifest.v1.json");
         string repository = seal.RootElement.GetProperty("repositorySlug").GetString()
             ?? throw new InvalidDataException("Missing sealed repository identity.");
@@ -80,15 +84,15 @@ internal static class Rehearsal
         foreach (string subject in subjects)
         {
             environment["SUBJECT"] = subject;
-            await process.RunAsync("bash", ["actions/sign-and-attest/subjects.sh"]);
+            await process.RunAsync("verify-subject", "bash", ["actions/sign-and-attest/subjects.sh"]);
             Console.WriteLine($"Validated signing subject: {subject}");
         }
 
-        Console.WriteLine($"rehearsal_ok version={version} packages=5 sboms=4 subjects={subjects.Length}");
+        Console.WriteLine($"rehearsal_ok version={version} packages={packageCount} sboms={predicateCount} subjects={subjects.Length}");
         return (directory, packages);
     }
 
-    private static string[] ValidateSubjects(string directory, string subjectsJson, string version)
+    private static (string[] Subjects, int Packages, int Predicates) ValidateSubjects(string directory, string subjectsJson, string version)
     {
         using JsonDocument context = ReadDocument(directory, "release-context.v1.json");
         if (context.RootElement.GetProperty("version").GetString() != version
@@ -100,7 +104,8 @@ internal static class Rehearsal
 
         using JsonDocument manifest = ReadDocument(directory, "release-packages.v1.json");
         JsonElement packages = manifest.RootElement.GetProperty("packages");
-        return SigningSubjects.RequireMatch(SigningSubjects.FromCatalog(packages), subjectsJson);
+        var inventory = SigningSubjects.FromCatalog(packages, version);
+        return (SigningSubjects.RequireMatch(inventory.Subjects, subjectsJson), inventory.Packages, inventory.Predicates);
     }
 
     private static JsonDocument ReadDocument(string directory, string name) =>

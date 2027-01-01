@@ -43,17 +43,20 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup .NET SDK
+        id: setup-sdk
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
       - name: Build Release.Cli and Release.Cli.Tests (Release, locked restore)
+        id: build-products
         shell: bash
         run: |
           set -euo pipefail
@@ -61,10 +64,12 @@ jobs:
           dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity minimal
 
       - name: Build release automation
+        id: build-host
         shell: bash
         run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
 
       - name: Provision SHA-256-verified OSS tools (git-cliff, oasdiff, nfpm, syft)
+        id: provision-tools
         shell: bash
         run: |
           set -euo pipefail
@@ -72,20 +77,18 @@ jobs:
           dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- verify-tools --tools git-cliff,oasdiff,nfpm,syft
 
       - name: Verify standalone dependency closure and rooted trim probe
+        id: runtime-closure
         shell: bash
         run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- runtime-closure
 
       # Closure discards its isolated caches. Warm the producer cache without replacing the build's assets.
       - name: Provision standalone runtime packs
+        id: provision-packs
         shell: bash
-        run: |
-          set -euo pipefail
-          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/linux-x64" -p:RuntimeIdentifier=linux-x64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
-          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/linux-arm64" -p:RuntimeIdentifier=linux-arm64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
-          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/osx-arm64" -p:RuntimeIdentifier=osx-arm64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
-          dotnet restore src/Release.Cli/Release.Cli.csproj --disable-parallel --artifacts-path "$RUNNER_TEMP/restore/win-x64" -p:RuntimeIdentifier=win-x64 -p:PackAsTool=false -p:SelfContained=true -p:PublishTrimmed=true -p:PublishSingleFile=true -p:ILLinkTreatWarningsAsErrors=true
+        run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- warm-runtime-packs
 
       - name: Run full TUnit test suite
+        id: full-suite
         shell: bash
         env:
           RELEASE_CONFORMANCE: full
@@ -94,6 +97,7 @@ jobs:
           dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
 
       - name: Check publication ledger
+        id: check-ledger
         shell: bash
         run: dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog --check
 
@@ -104,16 +108,18 @@ jobs:
           dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 
       - name: Validate repository commit history against self-dogfooding policy
+        id: preflight-range
         shell: bash
         run: |
           set -euo pipefail
-          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
+          dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3f965849cbb1713418206dfcfd2a3672da --head HEAD
 
       - name: Pack consumer candidate
         shell: bash
         run: dotnet pack src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -m:1 -nr:false --output "$RUNNER_TEMP/nupkg" --verbosity minimal
 
       - name: Verify packed consumer
+        id: verify-consumer
         shell: bash
         run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- consumer-smoke "$RUNNER_TEMP"/nupkg/ISLAMU.Release.*.nupkg
 
@@ -137,18 +143,22 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup .NET SDK
+        id: setup-sdk
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - name: Build release automation
+        id: build-host
         shell: bash
         run: dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
       - name: Exercise normally trimmed native executable
+        id: native-smoke
         shell: bash
         env:
           TARGET_RID: ${{ matrix.rid }}
@@ -224,6 +234,7 @@ jobs:
           path: ${{ runner.temp }}/candidate
           digest-mismatch: error
       - name: Verify original before launching a member
+        id: verify-leg
         env:
           APPROVED_REVISION: ${{ inputs.revision }}
           DRILL_VERSION: ${{ inputs.version }}
@@ -306,6 +317,7 @@ jobs:
           path: ${{ runner.temp }}/candidate
           digest-mismatch: error
       - name: Require retained outputs and original artifacts
+        id: resume
         env:
           APPROVED_REVISION: ${{ inputs.revision }}
           DRILL_VERSION: ${{ inputs.version }}

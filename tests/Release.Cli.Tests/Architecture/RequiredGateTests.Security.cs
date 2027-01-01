@@ -7,8 +7,9 @@ namespace Release.Cli.Tests.Architecture;
 
 public sealed partial class RequiredGateTests
 {
-    private const string Policy = "Validate pins and workflow permissions";
-    private const string Lint = "Verify and run actionlint";
+    private const string Policy = "validate-policy";
+    private const string Lint = "actionlint";
+    private const string Offline = "offline-audit";
     private const string Caller = "security";
     private const string BuildPolicy = """
         set -euo pipefail
@@ -20,6 +21,16 @@ public sealed partial class RequiredGateTests
         dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll validate ../source
         mkdir -p ../source/actions ../source/.github/actions
         """;
+    private const string LintCommand = """
+        set -euo pipefail
+        tools="$(mktemp -d "$RUNNER_TEMP/actionlint.XXXXXXXX")"
+        curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+          https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz \
+          -o "$tools/archive"
+        printf '%s  %s\n' 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f "$tools/archive" | sha256sum --check
+        tar -xzf "$tools/archive" -C "$tools" actionlint
+        "$tools/actionlint"
+        """;
 
     [Test]
     [Arguments("intact", null)]
@@ -27,6 +38,13 @@ public sealed partial class RequiredGateTests
     [Arguments("redirect", Caller)]
     [Arguments("missing-pr", "pull_request")]
     [Arguments("missing-linter", Lint)]
+    [Arguments("rename-linter", null)]
+    [Arguments("skip-audit-job", "audit")]
+    [Arguments("write-audit", "audit")]
+    [Arguments("redirect-source", Policy)]
+    [Arguments("validate-before-source", Policy)]
+    [Arguments("skip-lint-body", Lint)]
+    [Arguments("lose-offline-audit", Offline)]
     [Arguments("caller-policy", Policy)]
     [Arguments("caller-build", Policy)]
     [Arguments("missing-validator", Policy)]
@@ -52,11 +70,35 @@ public sealed partial class RequiredGateTests
             case "missing-linter":
                 steps.Children.Remove(FindStep(steps, Lint));
                 break;
+            case "rename-linter":
+                FindStep(steps, Lint).Children["name"] = "Lint the checked-out workflows";
+                break;
+            case "skip-audit-job":
+                ((YamlMappingNode)workflow["jobs"]["audit"]).Add("if", "false");
+                break;
+            case "write-audit":
+                ((YamlMappingNode)workflow["jobs"]["audit"]).Add("permissions", new YamlMappingNode { { "contents", "write" } });
+                break;
+            case "redirect-source":
+                ((YamlMappingNode)FindStep(steps, "checkout-source")["with"]).Add("ref", "${{ job.workflow_sha }}");
+                break;
+            case "validate-before-source":
+                var check = FindStep(steps, Policy);
+                steps.Children.Remove(check);
+                steps.Children.Insert(steps.Children.IndexOf(FindStep(steps, "checkout-source")), check);
+                break;
+            case "skip-lint-body":
+                var lint = FindStep(steps, Lint);
+                lint.Children["run"] = "exit 0\n" + ((YamlScalarNode)lint["run"]).Value;
+                break;
+            case "lose-offline-audit":
+                steps.Children.Remove(FindStep(steps, Offline));
+                break;
             case "caller-policy":
-                ((YamlMappingNode)steps[0]["with"]).Children["ref"] = "${{ github.sha }}";
+                ((YamlMappingNode)FindStep(steps, "checkout-policy")["with"]).Children["ref"] = "${{ github.sha }}";
                 break;
             case "caller-build":
-                FindStep(steps, "Build trusted validators").Children["working-directory"] = "source";
+                FindStep(steps, "build-policy").Children["working-directory"] = "source";
                 break;
             case "missing-validator":
                 FindStep(steps, Policy).Children["run"] = "mkdir -p ../source/actions ../source/.github/actions";
@@ -76,35 +118,71 @@ public sealed partial class RequiredGateTests
         }
 
         var job = (YamlMappingNode)caller["jobs"][Caller];
-        if (!IsRequired(job) || job["uses"].ToString() != "$/.github/workflows/_workflow-security.yml")
+        if (!IsRequired(job) || !ReadsContents(caller, job) || Field(job, "uses") != "$/.github/workflows/_workflow-security.yml")
         {
             return Caller;
         }
 
-        var steps = (YamlSequenceNode)workflow["jobs"]["audit"]["steps"];
-        var policy = FindStep(steps, "Checkout validators at the called workflow commit");
-        var sdk = FindStep(steps, "Select policy SDK");
-        var build = FindStep(steps, "Build trusted validators");
-        var source = FindStep(steps, "Checkout caller separately");
-        var check = FindStep(steps, Policy);
-        if (!IsRequired(policy) || !IsRequired(source) || !IsRequired(check)
-            || policy["with"]["repository"].ToString() != "${{ job.workflow_repository }}"
-            || policy["with"]["ref"].ToString() != "${{ job.workflow_sha }}"
-            || policy["with"]["path"].ToString() != "policy" || source["with"]["path"].ToString() != "source"
-            || !IsRequired(sdk) || sdk["with"]["global-json-file"].ToString() != "policy/global.json"
-            || !IsRequired(build) || build["working-directory"].ToString() != "policy"
-            || build["env"]["POLICY_SHA"].ToString() != "${{ job.workflow_sha }}"
-            || ((YamlScalarNode)build["run"]).Value?.Trim() != BuildPolicy
-            || steps.Children.IndexOf(build) >= steps.Children.IndexOf(source)
-            || check["working-directory"].ToString() != "policy" || ((YamlScalarNode)check["run"]).Value?.Trim() != Validate)
+        var audit = (YamlMappingNode)workflow["jobs"]["audit"];
+        if (!IsRequired(audit) || !ReadsContents(workflow, audit))
+        {
+            return "audit";
+        }
+
+        var steps = (YamlSequenceNode)audit["steps"];
+        int previous = -1;
+        var policy = Next("checkout-policy");
+        var sdk = Next("policy-sdk");
+        var build = Next("build-policy");
+        var source = Next("checkout-source");
+        var check = Next(Policy);
+        const string checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+        if (policy is null || Field(policy, "uses") != checkout
+            || policy["with"] is not YamlMappingNode { Children.Count: 5 } trusted
+            || Field(trusted, "repository") != "${{ job.workflow_repository }}" || Field(trusted, "ref") != "${{ job.workflow_sha }}"
+            || Field(trusted, "path") != "policy" || Field(trusted, "persist-credentials") != "false"
+            || Field(trusted, "sparse-checkout") != "eng/automation/Release.Build"
+            || sdk is null || Field(sdk, "uses") != "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73"
+            || sdk["with"] is not YamlMappingNode { Children.Count: 1 } select || Field(select, "global-json-file") != "policy/global.json"
+            || build is null || !Runs(build, "policy", BuildPolicy) || build["env"] is not YamlMappingNode { Children.Count: 2 } bindings
+            || Field(bindings, "POLICY_REPO") != "${{ job.workflow_repository }}" || Field(bindings, "POLICY_SHA") != "${{ job.workflow_sha }}"
+            || source is null || Field(source, "uses") != checkout || source["with"] is not YamlMappingNode { Children.Count: 2 } input
+            || Field(input, "path") != "source" || Field(input, "persist-credentials") != "false" || !Runs(check, "policy", Validate))
         {
             return Policy;
         }
 
-        return steps.Children.OfType<YamlMappingNode>().Any(step => Named(step, Lint) && IsRequired(step)
-            && step["working-directory"].ToString() == "source"
-            && ((YamlScalarNode)step["run"]).Value?.Trim().EndsWith("\n\"$tools/actionlint\"", StringComparison.Ordinal) == true) ? null : Lint;
+        if (!Runs(Next(Lint), "source", LintCommand))
+        {
+            return Lint;
+        }
+
+        var offline = Next(Offline);
+        return offline is not null && Field(offline, "uses") == "zizmorcore/zizmor-action@7bb00a7818c4d515db0e8288a84e3d9d643647d0"
+            && offline["env"] is YamlMappingNode { Children.Count: 1 } env && Field(env, "ZIZMOR_OFFLINE") == "true"
+            && offline["with"] is YamlMappingNode { Children.Count: 6 } settings && Field(settings, "version") == "1.33.1"
+            && Field(settings, "inputs") == "source/.github/workflows source/actions source/.github/actions"
+            && Field(settings, "strict-collection") == "true" && Field(settings, "online-audits") == "false"
+            && Field(settings, "advanced-security") == "false" && Field(settings, "token") == "offline" ? null : Offline;
+
+        YamlMappingNode? Next(string id)
+        {
+            var step = RoleStep(steps, id);
+            if (step is null || !IsRequired(step) || steps.Children.IndexOf(step) <= previous)
+            {
+                return null;
+            }
+            previous = steps.Children.IndexOf(step);
+            return step;
+        }
+
+        static bool Runs(YamlMappingNode? step, string directory, string command) => step is not null
+            && Field(step, "shell") == "bash" && Field(step, "working-directory") == directory && Field(step, "run")?.Trim() == command;
     }
+
+    private static bool ReadsContents(YamlMappingNode workflow, YamlMappingNode job) =>
+        (job.Children.TryGetValue("permissions", out var grants) ? grants : workflow["permissions"]) is YamlMappingNode { Children.Count: 1 } permissions
+        && Field(permissions, "contents") == "read";
 
     [Test]
     [Arguments("ci.yml")]

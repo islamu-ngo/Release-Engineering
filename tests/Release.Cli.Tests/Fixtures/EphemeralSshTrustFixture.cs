@@ -35,7 +35,7 @@ internal sealed class EphemeralSshTrustFixture : IDisposable
         if (!keygen.IsSuccess || keygen.Value!.ExitCode != 0)
         {
             Directory.Delete(rootDir, recursive: true);
-            throw new InvalidOperationException($"ssh-keygen failed: {keygen.Message} {keygen.Value?.StandardError}");
+            throw new InvalidOperationException(Failure("key generation", keygen));
         }
 
         string pubKey = (await File.ReadAllTextAsync(keyPath + ".pub")).Trim();
@@ -59,7 +59,7 @@ internal sealed class EphemeralSshTrustFixture : IDisposable
 
         if (!sign.IsSuccess || sign.Value!.ExitCode != 0)
         {
-            throw new InvalidOperationException($"ssh-keygen -Y sign failed: {sign.Message} {sign.Value?.StandardError}");
+            throw new InvalidOperationException(Failure("signing", sign));
         }
 
         return targetFilePath + ".sig";
@@ -71,11 +71,14 @@ internal sealed class EphemeralSshTrustFixture : IDisposable
         OperationResult<ProcessExecutionResult> result = await _runner.RunAsync(new ProcessExecutionRequest("git", fullArgs));
         if (!result.IsSuccess || result.Value!.ExitCode != 0)
         {
-            throw new InvalidOperationException($"git {string.Join(' ', args)} failed: {result.Message} {result.Value?.StandardError}");
+            throw new InvalidOperationException(Failure("git", result));
         }
 
         return result.Value.StandardOut.Trim();
     }
+
+    private static string Failure(string operation, OperationResult<ProcessExecutionResult> result) =>
+        result.IsSuccess ? $"{operation} exited {result.Value!.ExitCode}." : $"{operation} failed: {result.Failure.Code}.";
 
     public void Dispose() => Directory.Delete(RootDirectory, recursive: true);
 }

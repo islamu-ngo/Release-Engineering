@@ -6,7 +6,7 @@ namespace Release.Cli.Commands;
 internal sealed class DiffContractsCommand(
     CommandContextLoader contextLoader,
     ContractDiffPipeline pipeline,
-    IArtifactStore store,
+    IComparisonWriter writer,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
@@ -56,10 +56,10 @@ internal sealed class DiffContractsCommand(
             }
 
             bool isInitial = parseResult.GetValue(initialReleaseOption);
-            var lockOverride = _contextLoader.ResolveToolchainLockOverridePath(ctx.Value!);
-            if (!lockOverride.IsSuccess)
+            var pins = _contextLoader.ResolvePins(ctx.Value!);
+            if (!pins.IsSuccess)
             {
-                return _contextLoader.EmitFailure(lockOverride);
+                return _contextLoader.EmitFailure(pins);
             }
 
             OperationResult<ContractDiffDocument> diffResult = await _pipeline.RunAsync(
@@ -68,7 +68,7 @@ internal sealed class DiffContractsCommand(
                 baseOid,
                 headOid.Value,
                 origin: isInitial ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ExplicitOids,
-                overrideToolchainLockPath: lockOverride.Value,
+                pins: pins.Value!,
                 cancellationToken: cancellationToken);
 
             if (!diffResult.IsSuccess)
@@ -77,13 +77,15 @@ internal sealed class DiffContractsCommand(
             }
 
             string outPath = Path.GetFullPath(parseResult.GetValue(outputOption)!);
-            OperationResult write = await store.WriteAsync(outPath, diffResult.Value!, cancellationToken);
+            OperationResult write = await writer.WriteAsync(outPath, diffResult.Value!, cancellationToken);
             if (!write.IsSuccess)
             {
                 return _contextLoader.EmitFailure(write);
             }
 
-            _output.WriteLine($"contract_diff_ok: baseline={diffResult.Value!.BaselineStatus} changes={diffResult.Value.Changes.Count} breaking={diffResult.Value.HasBreakingChanges} {diffResult.Value.DescribeRange()} output={outPath}");
+            var diff = diffResult.Value!;
+            string baseline = ContractDiffVocabulary.OriginName(diff.Origin);
+            _output.WriteLine($"contract_diff_ok: baseline={baseline} changes={diff.Changes.Count} breaking={diff.HasBreakingChanges} {diff.DescribeRange()} output={outPath}");
             return ExitCodes.Success;
         });
 

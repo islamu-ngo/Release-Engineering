@@ -31,12 +31,12 @@ internal sealed record TransferredArchive(string Rid, string ArchiveDigest, stri
         }
 
         BuildProcess process = new(scratch, new Dictionary<string, string?>());
-        if (await process.RunAsync(binary, ["--version"]) != identity)
+        if (await process.RunAsync("transfer-version", binary, ["--version"]) != identity)
         {
             throw new InvalidDataException("Transferred executable identity mismatch.");
         }
 
-        await process.RunAsync(binary, ["ensure-tools", "--tools", "git-cliff,oasdiff"]);
+        await process.RunAsync("transfer-tools", binary, ["ensure-tools", "--tools", "git-cliff,oasdiff"]);
         string consumer = Directory.CreateDirectory(Path.Combine(scratch, "consumer")).FullName;
         await ConsumerSmoke.RunBinaryAsync(root, consumer, binary);
         Console.WriteLine($"transferred_ok rid={Rid} identity={identity} archive={ArchiveDigest} member={MemberDigest} bytes={archive.Length}");

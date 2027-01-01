@@ -19,7 +19,9 @@ public sealed class ToolchainStore : IToolchainStore
         return Path.Combine(home, ".cache", "islamu-release", "tools");
     }
 
-    public string ResolveCurrentPlatform()
+    public string ResolveCurrentPlatform() => CurrentPlatform();
+
+    internal static string CurrentPlatform()
     {
         Architecture arch = RuntimeInformation.ProcessArchitecture;
         if (OperatingSystem.IsLinux())
@@ -55,82 +57,14 @@ public sealed class ToolchainStore : IToolchainStore
         return $"unknown-{arch.ToString().ToLowerInvariant()}";
     }
 
-    public OperationResult<ToolchainBinaryInfo> VerifyTool(
-        string toolName,
-        string? cacheDirectory = null,
-        string? platform = null,
-        string? overrideLockPath = null)
+    internal string CacheRoot(string? cacheDirectory) =>
+        Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory);
+
+    public OperationResult<ToolchainBinaryInfo> VerifyTool(ResolvedToolLockEntry entry, string? cacheDirectory = null)
     {
-        OperationResult<ResolvedToolLockEntry> lockEntryResult = ResolveLockEntry(toolName, platform, overrideLockPath);
-        if (!lockEntryResult.IsSuccess)
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                lockEntryResult.DiagnosticCode!,
-                lockEntryResult.Message!,
-                lockEntryResult.Failure.Kind);
-        }
-
-        ResolvedToolLockEntry entry = lockEntryResult.Value!;
-        string rootCache = Path.GetFullPath(string.IsNullOrWhiteSpace(cacheDirectory) ? ResolveDefaultCacheDirectory() : cacheDirectory);
-        string toolExePath = ResolveExecutablePath(rootCache, entry);
-
-        if (Directory.Exists(rootCache))
-        {
-            OperationResult symlinkCheck = PathSafety.EnsureNoSymlinkOrReparsePointInChain(toolExePath, rootCache);
-            if (!symlinkCheck.IsSuccess)
-            {
-                return OperationResult.Fail<ToolchainBinaryInfo>(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
-            }
-        }
-
-        if (!File.Exists(toolExePath))
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                "toolchain_binary_missing",
-                $"Pinned tool '{entry.ToolName}' ({entry.Version}, {entry.Platform}) is not cached at '{toolExePath}'. Run 'islamu-release ensure-tools --tools {entry.ToolName}' to provision it.",
-                FailureKind.NotConfigured);
-        }
-
-        OperationResult<Sha256Digest> actualHash = ComputeFileSha256(toolExePath);
-        if (!actualHash.IsSuccess)
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(actualHash.DiagnosticCode!, actualHash.Message!);
-        }
-
-        if (!actualHash.Value.FixedTimeEquals(entry.ExecutableSha256))
-        {
-            return OperationResult.Fail<ToolchainBinaryInfo>(
-                "toolchain_sha256_mismatch",
-                $"SHA-256 verification failed for '{entry.ToolName}' at '{toolExePath}': expected '{entry.ExecutableSha256.Value}', got '{actualHash.Value.Value}'.");
-        }
-
-        return OperationResult.Ok<ToolchainBinaryInfo>(new ToolchainBinaryInfo(
-            entry.ToolName,
-            entry.Version,
-            entry.Platform,
-            toolExePath,
-            actualHash.Value));
-    }
-
-    internal OperationResult<ResolvedToolLockEntry> ResolveLockEntry(
-        string toolName,
-        string? platform,
-        string? overrideLockPath)
-    {
-        OperationResult<ToolchainLockDocument> lockResult = string.IsNullOrWhiteSpace(overrideLockPath)
-            ? ToolchainLockLoader.LoadEmbedded()
-            : ToolchainLockLoader.LoadFromFile(overrideLockPath);
-
-        if (!lockResult.IsSuccess)
-        {
-            return OperationResult.Fail<ResolvedToolLockEntry>(
-                lockResult.DiagnosticCode!,
-                lockResult.Message!,
-                lockResult.Failure.Kind);
-        }
-
-        string effectivePlatform = string.IsNullOrWhiteSpace(platform) ? ResolveCurrentPlatform() : platform;
-        return ToolchainLockLoader.ResolveEntry(lockResult.Value!, toolName, effectivePlatform);
+        ArgumentNullException.ThrowIfNull(entry);
+        var observed = CacheObservation.Inspect(CacheRoot(cacheDirectory), entry);
+        return observed.IsSuccess ? observed.Value!.RequireVerified() : OperationResult.FailFrom<ToolchainBinaryInfo>(observed);
     }
 
     internal static string ResolveExecutablePath(string cacheDirectory, ResolvedToolLockEntry entry) =>
@@ -153,9 +87,9 @@ public sealed class ToolchainStore : IToolchainStore
             hasher.GetHashAndReset(hash);
             return OperationResult.Ok<Sha256Digest>(Sha256Digest.FromHashBytes(hash));
         }
-        catch (IOException ex)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail<Sha256Digest>("toolchain_io_error", $"Failed reading '{path}': {ex.Message}");
+            return OperationResult.Fail<Sha256Digest>("toolchain_io_error", "Cannot read the pinned executable.", FailureKind.NotConfigured);
         }
         finally
         {

@@ -1,34 +1,40 @@
 namespace Release.Application.Operations;
 
-public sealed class GitCliffContextEnricher(ReleasePolicy policy)
+internal sealed class PublicationProjector
 {
-    private readonly ReleasePolicy _policy = policy;
+    private readonly IReadOnlyList<string> _embargoKeywords;
+    private readonly string _summary;
+    private readonly IReadOnlyList<ChangeImpactEntry> _impacts;
+    private readonly IReadOnlyList<LinkedCommit> _links;
 
-    public OperationResult<PublicationProjection> BuildRenderingContext(
+    private PublicationProjector(ReleasePolicy policy, ReleaseManifestInput manifest, IReadOnlyList<LinkedCommit> links)
+    {
+        _embargoKeywords = policy.EmbargoKeywords.ToArray();
+        _summary = manifest.MaintainerSummary;
+        _impacts = Array.AsReadOnly(manifest.PublicImpacts.ToArray());
+        _links = links;
+    }
+
+    internal static OperationResult<PublicationProjector> Bind(
+        ReleasePolicy policy, ReleaseManifestInput manifest, IReadOnlyList<CommitEvaluation> commits)
+    {
+        var links = LinkedCommit.BindVisible(manifest.Fragments, commits);
+        return links.IsSuccess
+            ? OperationResult.Ok(new PublicationProjector(policy, manifest, links.Value!))
+            : OperationResult.FailFrom<PublicationProjector>(links);
+    }
+
+    internal OperationResult<PublicationProjection> Project(
         ReleaseContextDocument releaseContext,
-        ReleaseManifestInput manifest,
-        IReadOnlyList<CommitEvaluation> evaluatedCommits,
         PublicationDiff? contractDiff,
         IReadOnlyList<PublicationImage> images,
         IReadOnlyList<PublicationPackage> packages)
     {
-        Dictionary<ChangeId, ChangeFragment> fragmentsById = manifest.Fragments.ToDictionary(f => f.Id);
-
-        List<PublicationCommit> commits = [];
-        foreach (CommitEvaluation commit in evaluatedCommits)
+        List<PublicationCommit> commits = new(_links.Count);
+        foreach (LinkedCommit link in _links)
         {
-            if (commit.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped)
-            {
-                continue;
-            }
-
-            ChangeFragment? fragment = null;
-            if (commit.ChangeId is { } id && !fragmentsById.TryGetValue(id, out fragment))
-            {
-                return OperationResult.Fail<PublicationProjection>(
-                    "change_fragment_missing", $"No fragment for {id} in this release.");
-            }
-
+            CommitEvaluation commit = link.Commit;
+            ChangeFragment? fragment = link.Fragment;
             string safeMessage = ContentSafetyScanner.StripEmails(commit.Subject);
             string? safeBreaking = commit.BreakingDescription is not null
                 ? ContentSafetyScanner.StripEmails(commit.BreakingDescription)
@@ -53,15 +59,15 @@ public sealed class GitCliffContextEnricher(ReleasePolicy policy)
         }
 
         OperationResult heading = ContentSafetyScanner.CheckPublicText(
-            releaseContext.RepositoryDisplayName, _policy.EmbargoKeywords, "repository heading");
+            releaseContext.RepositoryDisplayName, _embargoKeywords, "repository heading");
         if (!heading.IsSuccess)
         {
             return OperationResult.FailFrom<PublicationProjection>(heading);
         }
 
         return OperationResult.Ok(new PublicationProjection(
-            releaseContext, commits, ContentSafetyScanner.StripEmails(manifest.MaintainerSummary),
-            manifest.PublicImpacts, contractDiff,
+            releaseContext, commits.AsReadOnly(), ContentSafetyScanner.StripEmails(_summary),
+            _impacts, contractDiff,
             images.OrderBy(image => image.ImageName, StringComparer.Ordinal).ToArray(),
             packages.OrderBy(package => package.Id, StringComparer.Ordinal).ToArray()));
     }

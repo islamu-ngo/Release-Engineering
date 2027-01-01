@@ -1,4 +1,3 @@
-using System.Globalization;
 using Release.Core.Values;
 using Release.Core.Diagnostics;
 using Release.Core.Models;
@@ -12,10 +11,12 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
         policy?.RequiredBreakingImpacts.Select(category => category.Trim()).Distinct(StringComparer.Ordinal).ToArray() ?? [];
 
     public OperationResult<ReleaseContextDocument> Evaluate(
-        ReleaseManifestInput manifest,
+        ReleaseBaseline baseline,
         IReadOnlyList<CommitEvaluation> evaluatedCommits,
         IReadOnlyList<ContractDiffEntry> contractDiffEntries)
     {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ReleaseManifestInput manifest = baseline.Manifest;
         int publicCount = evaluatedCommits.Count(c => c.Visibility == CommitVisibility.Public);
         int breakingCount = evaluatedCommits.Count(c => c.Visibility == CommitVisibility.Breaking);
         int omittedCount = evaluatedCommits.Count(c => c.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped);
@@ -43,30 +44,13 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
             }
         }
 
-        List<string> rangeDisplayIds = evaluatedCommits
+        var rangeCommits = evaluatedCommits
             .Where(c => c.Oid.HasValue)
-            .Select(c => c.Oid!.Value.ShortValue)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+            .Select(c => c.Oid.GetValueOrDefault())
+            .ToList().AsReadOnly();
 
-        return OperationResult.Ok<ReleaseContextDocument>(new ReleaseContextDocument(
-            SchemaVersion: 1,
-            RepositorySlug: _releaseConfig.Repository.Slug,
-            RepositoryDisplayName: _releaseConfig.Repository.DisplayName,
-            Version: manifest.Version.Value,
-            TagName: manifest.Version.TagName,
-            ReleaseLine: manifest.Version.ReleaseLine,
-            Channel: manifest.Version.Channel,
-            ReleaseDate: manifest.ReleaseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            BaselineStatus: manifest.BaselineStatus,
-            PreviousPublishedTag: manifest.PreviousPublishedTag?.TagName,
-            BaseCommitOid: manifest.BaseCommitOid?.Value,
-            HasBreakingChanges: hasBreaking,
-            HasFeatures: hasFeatures,
-            PublicCommitCount: publicCount,
-            BreakingCommitCount: breakingCount,
-            OmittedCommitCount: omittedCount,
-            RangeDisplayIds: rangeDisplayIds));
+        return OperationResult.Ok(new ReleaseContextDocument(_releaseConfig.Repository, baseline,
+            hasBreaking, hasFeatures, publicCount, breakingCount, omittedCount, rangeCommits));
     }
 
     private static OperationResult ValidateVersionProgression(
@@ -79,7 +63,7 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
         {
             return OperationResult.Fail(
                 DiagnosticCodes.ReleaseVersionNotMonotonic,
-                $"Target version '{target.Value}' must be strictly greater than previous published version '{previous.Value}'.");
+                "The target version must be strictly greater than the previous published version.");
         }
 
         if (hasBreaking && !target.IsPreRelease)
@@ -92,7 +76,7 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
             {
                 return OperationResult.Fail(
                     DiagnosticCodes.ReleaseSemVerBumpMismatch,
-                    $"Release '{target.Value}' includes breaking changes from '{previous.Value}' and requires a {(target.Major == 0 ? "minor" : "major")} version bump.");
+                    $"Breaking changes require a {(target.Major == 0 ? "minor" : "major")} version bump.");
             }
         }
 
@@ -101,7 +85,7 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
         {
             return OperationResult.Fail(
                 DiagnosticCodes.ReleaseSemVerBumpMismatch,
-                $"Release '{target.Value}' includes new features from '{previous.Value}' and requires at least a minor version bump.");
+                "New features require at least a minor version bump.");
         }
 
         return OperationResult.Ok();
@@ -113,11 +97,10 @@ public sealed class ReleaseContextEvaluator(ReleaseConfig releaseConfig, Release
             .Select(i => i.Category)
             .ToHashSet(StringComparer.Ordinal);
 
-        string? missing = _requiredBreakingImpacts.FirstOrDefault(req => !presentCategories.Contains(req));
-        return missing is not null
+        return _requiredBreakingImpacts.Any(req => !presentCategories.Contains(req))
             ? OperationResult.Fail(
                 DiagnosticCodes.ReleaseRequiredImpactMissing,
-                $"Breaking release is missing required impact category '{missing}'.")
+                "A breaking release must include every category in requiredBreakingImpacts.")
             : OperationResult.Ok();
     }
 }

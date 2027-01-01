@@ -4,48 +4,20 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
 {
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
-    public string Kind => "definition-store";
+    public DifferKind Kind => DifferKind.DefinitionStore;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Targets is not FileSelection { Root: { } root })
+        if (request.Targets.Kind != Kind || request.Targets.Root is not { } root)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected a definition store root.");
         }
 
-        if (request.BaseCommitOid is null)
-        {
-            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
-        }
-
-        string storeRoot = root.Value;
-        OperationResult<IReadOnlyList<GitTreeFile>> baseFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.BaseCommitOid.Value, storeRoot, cancellationToken);
-        OperationResult<IReadOnlyList<GitTreeFile>> headFiles = await _gitObjectReader.ListTreeFilesAsync(request.RepositoryRoot, request.HeadCommitOid, storeRoot, cancellationToken);
-        if (!baseFiles.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseFiles);
-        }
-
-        if (!headFiles.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headFiles);
-        }
-
         List<ContractDiffEntry> findings = [];
-        CompareCatalogEntries(storeRoot, baseFiles.Value!.Select(file => file.Path).ToArray(),
-            headFiles.Value!.Select(file => file.Path).ToArray(), findings);
-
-        OperationResult curationCheck = await CompareSharedCurationFilesAsync(
-            request.RepositoryRoot,
-            request.BaseCommitOid.Value,
-            request.HeadCommitOid,
-            storeRoot,
-            baseFiles.Value!,
-            headFiles.Value!,
-            findings,
-            cancellationToken);
+        CompareCatalogEntries(root.Value, request.Targets.StoreKeys, findings);
+        OperationResult curationCheck = await CompareSharedCurationFilesAsync(request, root.Value, findings, cancellationToken);
 
         if (!curationCheck.IsSuccess)
         {
@@ -57,14 +29,10 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
 
     private static void CompareCatalogEntries(
         string storeRoot,
-        IReadOnlyList<SafeRelativePath> baseFiles,
-        IReadOnlyList<SafeRelativePath> headFiles,
+        IReadOnlyList<PairedTargets.StoreKey> keys,
         List<ContractDiffEntry> findings)
     {
-        HashSet<string> baseEntries = ExtractStoreKeys(storeRoot, baseFiles);
-        HashSet<string> headEntries = ExtractStoreKeys(storeRoot, headFiles);
-
-        foreach (string removed in baseEntries.Where(e => !headEntries.Contains(e)).OrderBy(e => e, StringComparer.Ordinal))
+        foreach (string removed in keys.Where(key => !key.After).Select(key => key.Name))
         {
             findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.DefinitionStore,
@@ -75,7 +43,7 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
                 path: $"{storeRoot}/{removed}"));
         }
 
-        foreach (string added in headEntries.Where(e => !baseEntries.Contains(e)).OrderBy(e => e, StringComparer.Ordinal))
+        foreach (string added in keys.Where(key => !key.Before).Select(key => key.Name))
         {
             findings.Add(ContractDiffEntry.Create(
                 ContractDiffFamily.DefinitionStore,
@@ -88,35 +56,26 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
     }
 
     private async Task<OperationResult> CompareSharedCurationFilesAsync(
-        string repoRoot,
-        GitOid baseOid,
-        GitOid headOid,
+        ContractDiffRequest request,
         string storeRoot,
-        IReadOnlyList<GitTreeFile> baseFiles,
-        IReadOnlyList<GitTreeFile> headFiles,
         List<ContractDiffEntry> findings,
         CancellationToken cancellationToken)
     {
-        string curationPrefix = $"{storeRoot}/curation/";
-        var baseIndex = baseFiles.Where(file => file.Path.Value.StartsWith(curationPrefix, StringComparison.Ordinal))
-            .ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
-        var headIndex = headFiles.Where(file => file.Path.Value.StartsWith(curationPrefix, StringComparison.Ordinal))
-            .ToDictionary(file => file.Path.Value, StringComparer.Ordinal);
-        foreach (string shared in baseIndex.Keys.Where(headIndex.ContainsKey).Order(StringComparer.Ordinal))
+        foreach (var entry in request.Targets.Entries)
         {
-            if (baseIndex[shared].HasSameContent(headIndex[shared]))
+            if (entry.Before is not { } before || entry.After is not { } after || before.HasSameContent(after))
             {
                 continue;
             }
 
-            SafeRelativePath rel = baseIndex[shared].Path;
-            OperationResult<string> baseText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, baseOid, rel, cancellationToken);
-            OperationResult<string> headText = await _gitObjectReader.ReadBlobTextAsync(repoRoot, headOid, rel, cancellationToken);
+            string shared = entry.Path;
+            var baseText = await _gitObjectReader.ReadBlobTextAsync(request.RepositoryRoot, request.BaseCommitOid, before.Path, cancellationToken);
             if (!baseText.IsSuccess)
             {
                 return baseText;
             }
 
+            var headText = await _gitObjectReader.ReadBlobTextAsync(request.RepositoryRoot, request.HeadCommitOid, after.Path, cancellationToken);
             if (!headText.IsSuccess)
             {
                 return headText;
@@ -137,7 +96,7 @@ public sealed class DefinitionStoreContractDiffer(IGitObjectReader gitObjectRead
         return OperationResult.Ok();
     }
 
-    internal static HashSet<string> ExtractStoreKeys(string storeRoot, IReadOnlyList<SafeRelativePath> files)
+    internal static HashSet<string> ExtractStoreKeys(string storeRoot, IEnumerable<SafeRelativePath> files)
     {
         HashSet<string> keys = new(StringComparer.Ordinal);
         string prefix = storeRoot.TrimEnd('/') + "/";

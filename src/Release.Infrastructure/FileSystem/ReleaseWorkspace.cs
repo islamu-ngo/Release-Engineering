@@ -1,10 +1,8 @@
-using System.Text;
-using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
 namespace Release.Infrastructure.FileSystem;
 
-public sealed class ReleaseWorkspace : IArtifactStore, IArchiveReader
+public sealed class ReleaseWorkspace : IComparisonWriter, IPackageCatalog, IReleaseSealer, IArchiveReader
 {
     public Task<OperationResult<SealedReleaseOutcome>> SealAsync(
         ReleaseConfig config, ReleaseIdentity identity, string directory, string? preparedDirectory,
@@ -21,7 +19,7 @@ public sealed class ReleaseWorkspace : IArtifactStore, IArchiveReader
 
     public Task<OperationResult<VerifiedBundle>> ReadAsync(
         ReleaseConfig config, string directory, SemVerVersion version, GitOid? expectedCommit, CancellationToken cancellationToken) =>
-        new ReleaseArtifactSealer(config).VerifySealedDirectoryAsync(directory, version, expectedCommit, cancellationToken);
+        new SealedArchiveReader(config.Repository.Slug, version, expectedCommit).ReadAsync(directory, cancellationToken);
 
     public OperationResult<IReadOnlyList<string>> ListVersionDirectories(string archiveRoot)
     {
@@ -50,7 +48,6 @@ public sealed class ReleaseWorkspace : IArtifactStore, IArchiveReader
 
     private static Task<OperationResult> WriteDocumentAsync<T>(string path, T document, JsonTypeInfo<T> type, CancellationToken cancellationToken)
     {
-        string json = JsonSerializer.Serialize(document, type).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
-        return PathSafety.WriteFileAtomicallyAsync(path, Encoding.UTF8.GetBytes(json), overwrite: true, cancellationToken);
+        return PathSafety.WriteFileAtomicallyAsync(path, CanonicalDocument.Serialize(document, type), overwrite: true, cancellationToken);
     }
 }

@@ -2,6 +2,42 @@ namespace Release.Infrastructure.FileSystem;
 
 public static class PathSafety
 {
+    internal static OperationResult EnsureCleanFlatDirectory(string directory)
+    {
+        OperationResult rootCheck = EnsureNoSymlinkOrReparsePointInChain(directory, directory);
+        if (!rootCheck.IsSuccess)
+        {
+            return OperationResult.Fail(DiagnosticCodes.ArtifactSymlinkRejected, rootCheck.Message!);
+        }
+
+        string[] subdirs = Directory.GetDirectories(directory, "*", SearchOption.TopDirectoryOnly);
+        if (subdirs.Length > 0)
+        {
+            return OperationResult.Fail(
+                DiagnosticCodes.ArtifactExtraFileRejected,
+                $"Unexpected subdirectory '{Path.GetFileName(subdirs[0])}' inside release artifact directory.");
+        }
+
+        foreach (string entry in Directory.GetFileSystemEntries(directory, "*", SearchOption.TopDirectoryOnly))
+        {
+            string name = Path.GetFileName(entry);
+            OperationResult<SafeRelativePath> safe = SafeRelativePath.Parse(name);
+            if (!safe.IsSuccess)
+            {
+                return safe;
+            }
+
+            if (IsSymlinkOrReparsePoint(entry))
+            {
+                return OperationResult.Fail(
+                    DiagnosticCodes.ArtifactSymlinkRejected,
+                    $"Symlink or reparse point '{name}' is forbidden inside release artifact directory.");
+            }
+        }
+
+        return OperationResult.Ok();
+    }
+
     public static bool Overlap(string first, string second) =>
         Contains(first, second) || Contains(second, first);
 
@@ -34,7 +70,7 @@ public static class PathSafety
         if (IsSymlinkOrReparsePoint(normalizedRoot))
         {
             return OperationResult.Fail(
-                "path_symlink_rejected",
+                DiagnosticCodes.PathSymlinkRejected,
                 $"Root directory '{normalizedRoot}' is a symlink or reparse point.");
         }
 
@@ -47,7 +83,7 @@ public static class PathSafety
         if (EscapesRoot(relative))
         {
             return OperationResult.Fail(
-                "path_escape_rejected",
+                DiagnosticCodes.PathEscapeRejected,
                 $"Resolved path '{normalizedTarget}' escapes root directory '{normalizedRoot}'.");
         }
 
@@ -59,7 +95,7 @@ public static class PathSafety
             if (IsSymlinkOrReparsePoint(current))
             {
                 return OperationResult.Fail(
-                    "path_symlink_rejected",
+                    DiagnosticCodes.PathSymlinkRejected,
                     $"Path segment '{current}' is a symlink or reparse point.");
             }
         }
@@ -71,7 +107,7 @@ public static class PathSafety
     {
         if (string.IsNullOrWhiteSpace(rootDirectory))
         {
-            return OperationResult.Fail<string>("path_root_invalid", "Root directory must be non-empty.");
+            return OperationResult.Fail<string>(DiagnosticCodes.PathRootInvalid, "Root directory must be non-empty.");
         }
 
         string normalizedRoot = Path.GetFullPath(rootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -87,14 +123,14 @@ public static class PathSafety
         if (!resolved.StartsWith(requiredPrefix, StringComparison.Ordinal))
         {
             return OperationResult.Fail<string>(
-                "path_escape_rejected",
+                DiagnosticCodes.PathEscapeRejected,
                 $"Path '{relativePath.Value}' escapes root directory '{normalizedRoot}'.");
         }
 
         OperationResult symlinkCheck = EnsureNoSymlinkOrReparsePointInChain(resolved, normalizedRoot);
         if (!symlinkCheck.IsSuccess)
         {
-            return OperationResult.Fail<string>(symlinkCheck.DiagnosticCode!, symlinkCheck.Message!);
+            return OperationResult.FailFrom<string>(symlinkCheck);
         }
 
         return OperationResult.Ok<string>(resolved);
@@ -110,13 +146,13 @@ public static class PathSafety
         string? directory = Path.GetDirectoryName(fullDestination);
         if (string.IsNullOrEmpty(directory))
         {
-            return OperationResult.Fail("path_invalid", $"Destination '{destinationPath}' has no parent directory.");
+            return OperationResult.Fail(DiagnosticCodes.PathInvalid, $"Destination '{destinationPath}' has no parent directory.");
         }
 
-        if (!overwrite && File.Exists(fullDestination))
+        if (!overwrite && Path.Exists(fullDestination))
         {
             return OperationResult.Fail(
-                "output_exists_no_clobber",
+                DiagnosticCodes.OutputExistsNoClobber,
                 $"Refusing to overwrite existing sealed output file '{fullDestination}'.");
         }
 
@@ -128,15 +164,15 @@ public static class PathSafety
                 return Task.FromResult(OperationResult.Ok());
             }, cancellationToken);
         }
-        catch (IOException ex) when (!overwrite && File.Exists(fullDestination))
+        catch (IOException) when (!overwrite && Path.Exists(fullDestination))
         {
             return OperationResult.Fail(
-                "output_exists_no_clobber",
-                $"Refusing to overwrite existing output '{fullDestination}': {ex.Message}");
+                DiagnosticCodes.OutputExistsNoClobber,
+                "Another writer already created the destination.");
         }
-        catch (IOException ex)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail("io_write_failed", $"Failed writing '{fullDestination}': {ex.Message}");
+            return OperationResult.Fail(DiagnosticCodes.IoWriteFailed, "Cannot write the requested output.", FailureKind.NotConfigured);
         }
     }
 
@@ -150,7 +186,7 @@ public static class PathSafety
         string temporary = Path.Combine(parent, $".islamu-tmp-{Guid.NewGuid():N}");
         FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             bufferSize: 81920, useAsync: true);
-        bool promoted = false;
+        bool ownsTemporary = true;
         try
         {
             await using (stream)
@@ -161,12 +197,12 @@ public static class PathSafety
 
             cancellationToken.ThrowIfCancellationRequested();
             var result = await promote(temporary);
-            promoted = result.IsSuccess;
+            ownsTemporary = !result.IsSuccess;
             return result;
         }
         finally
         {
-            if (!promoted)
+            if (ownsTemporary)
             {
                 TryDeleteTempFile(temporary);
             }

@@ -4,7 +4,7 @@ namespace Release.Infrastructure.Json;
 
 internal static class CycloneDxSubject
 {
-    public static bool Matches(string json, ArtifactClaim package)
+    public static bool Matches(string json, ArtifactFile package)
     {
         try
         {
@@ -17,7 +17,7 @@ internal static class CycloneDxSubject
                 && metadata.TryGetProperty("component", out var subject) && subject.ValueKind == JsonValueKind.Object
                 && subject.TryGetProperty("type", out var type) && type.ValueEquals("file")
                 && subject.TryGetProperty("name", out var name) && name.ValueEquals(package.FileName)
-                && subject.TryGetProperty("version", out var digest) && digest.ValueEquals($"sha256:{package.Sha256}");
+                && subject.TryGetProperty("version", out var digest) && digest.ValueEquals($"sha256:{package.Digest.Value}");
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {

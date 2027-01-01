@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Release.Cli.Tests.Fixtures;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -25,7 +26,7 @@ public sealed class PublicationTests
         await Assert.That(await File.ReadAllTextAsync(work.Env["GITHUB_STEP_SUMMARY"]!)).Contains("package.zip");
 
         api.Reset();
-        await api.PublishAsync(expectedExit: -1);
+        await api.PublishAsync("published", expectedExit: 5);
         await Assert.That(api.Writes).IsEmpty();
         await Assert.That(api.Output).IsEmpty();
     }
@@ -37,7 +38,7 @@ public sealed class PublicationTests
         using var work = new ActionWorkspace();
         var api = new PublicationFixture(work);
         api.Prepare();
-        await api.PublishAsync("moved", expectedExit: -1);
+        await api.PublishAsync("moved", expectedExit: 1);
         await api.CheckAssetsAsync(created: true, published: false);
 
         string[] failures =
@@ -48,9 +49,14 @@ public sealed class PublicationTests
         foreach (string scenario in failures)
         {
             api.Reset();
-            await api.PublishAsync(scenario, expectedExit: -1);
+            await api.PublishAsync(scenario, ExitExpectation.NonZero);
             await Assert.That(api.Writes).IsEmpty().Because(scenario);
             await Assert.That(api.Output).IsEmpty().Because(scenario);
+            if (scenario.StartsWith("tamper-", StringComparison.Ordinal))
+            {
+                var downloaded = await File.ReadAllLinesAsync(api.State("downloads"));
+                await Assert.That(downloaded.LastOrDefault()).IsEqualTo(scenario["tamper-".Length..]);
+            }
         }
 
         api.Reset();
@@ -94,10 +100,12 @@ public sealed class PublicationTests
     {
         using var work = new ActionWorkspace();
         var api = new PublicationFixture(work);
-        api.Prepare();
-        await api.PublishAsync("ambiguous-upload", expectedExit: -1);
+        string directory = api.Prepare();
+        await api.PublishAsync("ambiguous-upload", expectedExit: 1);
         await Assert.That(api.Writes).IsEqualTo("POST releases\nPOST releases/42/assets?name=SHA256SUMS\n");
         await Assert.That(api.Output).IsEmpty();
+        byte[] expected = await File.ReadAllBytesAsync(Path.Combine(directory, "SHA256SUMS"));
+        await Assert.That((await File.ReadAllBytesAsync(api.State("SHA256SUMS"))).SequenceEqual(expected)).IsTrue();
     }
 
     [Test]
@@ -110,13 +118,15 @@ public sealed class PublicationTests
         string original = Path.Combine(work.Path, "original");
         File.Move(package, original);
         File.CreateSymbolicLink(package, original);
-        await api.PublishAsync(expectedExit: -1);
+        await api.PublishAsync(expectedExit: 1);
         await Assert.That(api.Writes).IsEmpty();
+        await Assert.That(api.Output).IsEmpty();
 
         File.Delete(package);
         await File.WriteAllTextAsync(package, "changed");
-        await api.PublishAsync(expectedExit: -1);
+        await api.PublishAsync(expectedExit: 1);
         await Assert.That(api.Writes).IsEmpty();
+        await Assert.That(api.Output).IsEmpty();
 
         File.Move(original, package, overwrite: true);
         await api.PublishAsync();

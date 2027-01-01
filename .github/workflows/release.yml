@@ -90,7 +90,8 @@ jobs:
   prepare-and-seal:
     name: Render notes and seal packages with their SBOMs
     needs: [preflight, build]
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: islamu-release-preparation
     timeout-minutes: 20
     permissions:
       contents: read
@@ -136,6 +137,7 @@ jobs:
         env:
           RELEASE_NEEDS: ${{ toJSON(needs) }}
           SEALED_DIRECTORY: ${{ steps.prepare.outputs.directory }}
+          SIGNING_SUBJECTS: ${{ steps.prepare.outputs.subjects }}
           SEAL_ID: ${{ steps.upload.outputs.artifact-id }}
           SEAL_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: dotnet run --project eng/automation/Release.Build/Release.Build.csproj --configuration Release --no-build -- registry-candidate

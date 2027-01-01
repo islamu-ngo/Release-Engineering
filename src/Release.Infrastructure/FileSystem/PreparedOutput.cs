@@ -1,33 +1,26 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Release.Infrastructure.FileSystem;
 
 public sealed class PreparedOutput : IPreparedOutput
 {
-    public async Task<OperationResult<string>> WriteAsync(
+    public async Task<OperationResult<string?>> WriteAsync(
         PreparationRequest request, string releaseDirectory, ContractDiffDocument comparison,
         ReleaseContextDocument context, RenderedPublication publication, CancellationToken cancellationToken)
     {
-        bool dryRun = request.DryRun;
-        string? outputDir = request.OutputDirectory;
-        bool previewOnly = dryRun && outputDir is null;
-        if (previewOnly)
-        {
-            outputDir = Path.Combine(Path.GetTempPath(), $"islamu-preview-{Guid.NewGuid():N}");
-        }
+        string? retained = request.Destination.RetainedDirectory;
+        string outputDir = retained ?? Path.Combine(Path.GetTempPath(), $"islamu-preview-{Guid.NewGuid():N}");
 
         List<string> inputs = [releaseDirectory];
         string?[] paths = [request.PackageManifest, request.ImageManifest];
         inputs.AddRange(paths.Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => Path.GetDirectoryName(Path.GetFullPath(path!))!));
 
-        var staged = StagedDirectory.TryCreate(outputDir ?? string.Empty, out var created, [.. inputs]);
+        var staged = StagedDirectory.TryCreate(outputDir, out var created, [.. inputs]);
         using StagedDirectory? workspace = created;
         if (workspace is null)
         {
-            return OperationResult.FailFrom<string>(staged);
+            return OperationResult.FailFrom<string?>(staged);
         }
 
         OperationResult writeResult = await WritePreparedArtifactsAsync(
@@ -40,24 +33,19 @@ public sealed class PreparedOutput : IPreparedOutput
             cancellationToken);
         if (!writeResult.IsSuccess)
         {
-            return OperationResult.FailFrom<string>(writeResult);
+            return OperationResult.FailFrom<string?>(writeResult);
         }
 
-        if (!previewOnly)
+        if (retained is null)
         {
-            OperationResult promoted = workspace.Promote(cancellationToken);
-            if (!promoted.IsSuccess)
-            {
-                return OperationResult.FailFrom<string>(promoted);
-            }
+            return OperationResult.Ok<string?>(null);
         }
 
-        string destination = previewOnly ? "preview-only" : workspace.Destination;
-        return OperationResult.Ok(destination);
+        OperationResult promoted = workspace.Promote(cancellationToken);
+        return promoted.IsSuccess
+            ? OperationResult.Ok<string?>(workspace.Destination)
+            : OperationResult.FailFrom<string?>(promoted);
     }
-
-    private static byte[] SerializeDocument<T>(T value, JsonTypeInfo<T> typeInfo) =>
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, typeInfo).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
 
     private static async Task<OperationResult> WritePreparedArtifactsAsync(
         string outputDir,
@@ -68,8 +56,8 @@ public sealed class PreparedOutput : IPreparedOutput
         IReadOnlyList<string> embargoKeywords,
         CancellationToken cancellationToken)
     {
-        byte[] diff = SerializeDocument(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument);
-        byte[] context = SerializeDocument(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
+        byte[] diff = CanonicalDocument.Serialize(contractDiff, ReleaseJsonContext.Default.ContractDiffDocument);
+        byte[] context = CanonicalDocument.Serialize(releaseContext, ReleaseJsonContext.Default.ReleaseContextDocument);
         foreach (byte[] document in new[] { diff, context })
         {
             OperationResult safety = PublicJsonSafety.CheckPublicJson(document, embargoKeywords);
@@ -82,11 +70,18 @@ public sealed class PreparedOutput : IPreparedOutput
         // The renderer validated these exact context bytes and the resulting Markdown.
         (string FileName, ReadOnlyMemory<byte> Content)[] files =
         [
-            ("contract-diff.v1.json", diff),
-            ("release-context.v1.json", context),
-            ("release-rendering-context.v1.json", renderingContext),
-            ("release-notes.md", Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
+            (ArtifactInventory.ContractDiffFileName, diff),
+            (ArtifactInventory.ReleaseContextFileName, context),
+            (ArtifactInventory.RenderingContextFileName, renderingContext),
+            (ArtifactInventory.ReleaseNotesFileName, Encoding.UTF8.GetBytes(releaseNotesMarkdown.EndsWith('\n') ? releaseNotesMarkdown : releaseNotesMarkdown + "\n")),
         ];
+        long limit = ArtifactLimits.ForNewMember(ArtifactLimits.MetadataFileBytes);
+        if (files.Any(file => file.Content.Length > limit))
+        {
+            return OperationResult.Fail(DiagnosticCodes.ArtifactSizeCeilingExceeded,
+                $"Prepared metadata exceeds the per-file limit of {limit} bytes.");
+        }
+
         foreach ((string name, ReadOnlyMemory<byte> content) in files)
         {
             OperationResult write = await PathSafety.WriteFileAtomicallyAsync(

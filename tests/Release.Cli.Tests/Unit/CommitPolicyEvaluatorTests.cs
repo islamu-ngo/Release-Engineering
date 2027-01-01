@@ -8,6 +8,17 @@ namespace Release.Cli.Tests.Unit;
 public sealed class CommitPolicyEvaluatorTests
 {
     [Test]
+    public async Task ConfiguredPublicScope_CannotExposeAnEmbargoMarkerThroughDraftOrCommit()
+    {
+        var policy = PolicyTestFixtures.CreateStandardPolicy() with { EmbargoKeywords = ["private-scope"] };
+        var scopes = new ScopeRegistry(1, ["private-scope"], []);
+        var commit = new CommitPolicyEvaluator(policy, scopes).EvaluateMessage("fix(private-scope): update");
+        var draft = ChangeDraft.Create(policy, scopes, "fix", "private-scope", "Update", "Apply settings", group: null);
+        await Assert.That(commit.DiagnosticCode).IsEqualTo("release_embargo_violation");
+        await Assert.That(draft.DiagnosticCode).IsEqualTo("release_embargo_violation");
+    }
+
+    [Test]
     [Arguments("Changelog", "Changelog", "Reason", "skip")]
     [Arguments("chAnGelOg", "Changelog", "Reason", "skip")]
     [Arguments("Reason", "Changelog", "reason", "skip")]

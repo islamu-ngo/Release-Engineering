@@ -25,17 +25,12 @@ public sealed class EfMigrationContractDifferTests
         reader.AddFile(HeadOid, "db/Migrations/AppDbContextModelSnapshot.cs", "class Snapshot {}");
 
         EfMigrationContractDiffer differ = new(reader);
-        var targets = await MigrationSelection.DiscoverAsync(reader, "/virtual",
-            new ContractDifferConfig("ef-migrations", [], Root: new SafeRelativePath("db/Migrations")),
+        var targets = await PairedTargets.DiscoverAsync(reader, "/virtual",
+            ContractDifferConfig.Create(DifferKind.EfMigrations, root: new SafeRelativePath("db/Migrations")).Value!,
             BaseOid, HeadOid, CancellationToken.None);
         await Assert.That(targets.IsSuccess).IsTrue();
         await Assert.That(targets.Value!.Count).IsEqualTo(3);
-        OperationResult<IReadOnlyList<ContractDiffEntry>> result = await differ.DiffAsync(new ContractDiffRequest(
-            "/virtual",
-            BaseOid,
-            HeadOid,
-            false,
-            targets.Value));
+        var result = await differ.DiffAsync(new ContractDiffRequest(targets.Value));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value!.Count).IsEqualTo(2);

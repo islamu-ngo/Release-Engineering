@@ -71,12 +71,12 @@ public sealed class ScaleContractTests
             GitProcessObjectReader reader = new(runner);
             EfMigrationContractDiffer differ = new(reader);
             Stopwatch clock = Stopwatch.StartNew();
-            var targets = await MigrationSelection.DiscoverAsync(reader, repository.FullName,
-                new ContractDifferConfig("ef-migrations", [new("db/Migrations"), new("db")]),
+            var targets = await PairedTargets.DiscoverAsync(reader, repository.FullName,
+                ContractDifferConfig.Create(DifferKind.EfMigrations, [new("db/Migrations"), new("db")]).Value!,
                 baseline, head, CancellationToken.None);
             await Assert.That(targets.IsSuccess).IsTrue();
             await Assert.That(targets.Value!.Count).IsEqualTo(64);
-            var result = await differ.DiffAsync(new ContractDiffRequest(repository.FullName, baseline, head, false, targets.Value));
+            var result = await differ.DiffAsync(new ContractDiffRequest(targets.Value));
             await RecordAsync("migrations", clock, runner, count * 14);
             await Assert.That(result.IsSuccess).IsTrue();
             var finding = result.Value!.Single();
@@ -104,11 +104,13 @@ public sealed class ScaleContractTests
         await Assert.That(capture.Append(record.AsSpan(record.Length - 2))).IsTrue();
         var failed = capture.Complete(OperationResult.Ok(new ProcessExecutionResult(1, "", "interrupted")));
         await Assert.That(failed.IsSuccess).IsFalse();
-        await Assert.That(failed.Value).IsNull();
+        await Assert.That(failed.TryGetValue(out var prefix)).IsFalse();
+        await Assert.That(prefix).IsNull();
         await Assert.That(capture.Append(record.AsSpan(0, record.Length - 1))).IsTrue();
         var truncated = capture.Complete(OperationResult.Ok(new ProcessExecutionResult(0, "", "")));
         await Assert.That(truncated.IsSuccess).IsFalse();
-        await Assert.That(truncated.Value).IsNull();
+        await Assert.That(truncated.TryGetValue(out var partialHistory)).IsFalse();
+        await Assert.That(partialHistory).IsNull();
         await Assert.That(capture.Append(new byte[1024 * 1024])).IsFalse();
     }
 

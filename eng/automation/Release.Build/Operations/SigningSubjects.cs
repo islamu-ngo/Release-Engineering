@@ -4,29 +4,42 @@ namespace Release.Build.Operations;
 
 internal static class SigningSubjects
 {
-    public static string[] FromCatalog(JsonElement packages)
+    internal static string[] Expected(string version)
     {
-        HashSet<string> expected = new(StringComparer.Ordinal) { "files" };
+        string prefix = $"islamu-release-cli-{version}-";
+        return ["files", prefix + "linux-arm64.tar.gz", prefix + "linux-x64.tar.gz", prefix + "osx-arm64.tar.gz", prefix + "win-x64.zip"];
+    }
+
+    public static (string[] Subjects, int Packages, int Predicates) FromCatalog(JsonElement packages, string version)
+    {
+        string nuget = $"ISLAMU.Release.{version}.nupkg";
+        List<string> predicates = [];
+        bool foundNuget = false;
         foreach (JsonElement package in packages.EnumerateArray())
         {
-            if (!package.TryGetProperty("sbomFileName", out JsonElement sbom) || sbom.ValueKind == JsonValueKind.Null)
+            string? name = package.GetProperty("fileName").GetString();
+            bool paired = package.TryGetProperty("sbomFileName", out JsonElement sbom) && sbom.ValueKind != JsonValueKind.Null;
+            if (name == nuget && !paired && !foundNuget)
             {
+                foundNuget = true;
                 continue;
             }
 
-            string? name = package.GetProperty("fileName").GetString();
-            if (string.IsNullOrWhiteSpace(name) || sbom.GetString() != name + ".cdx.json" || !expected.Add(name))
+            if (string.IsNullOrEmpty(name) || !paired || sbom.GetString() != name + ".cdx.json")
             {
-                throw new InvalidDataException("Expected a distinct package and its paired SBOM.");
+                throw new InvalidDataException("Expected a standalone archive and its paired SBOM.");
             }
+
+            predicates.Add(name);
         }
 
-        if (packages.GetArrayLength() != 5 || expected.Count != 5)
+        string[] subjects = ["files", .. predicates.Order(StringComparer.Ordinal)];
+        if (!foundNuget || !subjects.SequenceEqual(Expected(version), StringComparer.Ordinal))
         {
-            throw new InvalidDataException("Expected five packages and four paired SBOMs.");
+            throw new InvalidDataException("Package and predicate roles differ from the reviewed distribution.");
         }
 
-        return expected.Order(StringComparer.Ordinal).ToArray();
+        return (subjects, packages.GetArrayLength(), predicates.Count);
     }
 
     public static string[] RequireMatch(string[]? expected, string subjectsJson)

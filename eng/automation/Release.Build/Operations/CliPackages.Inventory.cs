@@ -7,7 +7,7 @@ internal sealed partial record CliPackages
 {
     private sealed record PublishInventory(string Revision, string Attempt, string Version, string Rid, string MemberDigest)
     {
-        public async Task WriteAsync(BuildProcess scanner, string syft, string archive, string deps)
+        public async Task WriteAsync(BuildProcess scanner, CliResult.Tool syft, string archive, string deps)
         {
             byte[] manifest = await File.ReadAllBytesAsync(deps);
             JsonNode publish = JsonNode.Parse(manifest) ?? throw new InvalidDataException("Missing publish metadata.");
@@ -61,7 +61,7 @@ internal sealed partial record CliPackages
 
             async Task<JsonNode> ScanAsync(string file)
             {
-                string json = await scanner.RunAsync(syft, ["scan", $"file:{file}", "-o", "cyclonedx-json"]);
+                string json = await syft.RunAsync(scanner, "scan", ["scan", $"file:{file}", "-o", "cyclonedx-json"]);
                 var result = JsonNode.Parse(json);
                 return (string?)result?["bomFormat"] == "CycloneDX" && (string?)result["specVersion"] is { Length: > 0 }
                     ? result : throw new InvalidDataException($"Invalid Syft report for {Rid}.");

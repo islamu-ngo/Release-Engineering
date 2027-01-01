@@ -25,7 +25,7 @@ internal sealed class FixtureRepository(ActionWorkspace work, string shape)
     public async Task InitializeAsync(EphemeralSshTrustFixture signer)
     {
         foreach (string key in new[] { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT",
-            "NFPM_CONFIG", "NFPM_FORMATS", "SBOM_FILES", "RELEASE_DIR", "DRY_RUN" })
+            "NFPM_CONFIG", "NFPM_FORMATS", "SBOM_FILES", "RELEASE_DIR" })
         {
             work.Env[key] = null;
         }

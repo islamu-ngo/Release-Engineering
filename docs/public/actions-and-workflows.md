@@ -23,6 +23,8 @@ During qualification, test the `.nupkg` from a local folder only, with an isolat
 
 ---
 
+The four native smoke jobs in Release Engineering CI build from the event checkout and its `global.json`. Redirecting a native job to another ref does not validate the proposed revision.
+
 ## 1. Composite Actions (`actions/*`)
 
 Use fresh Linux runners with full Git history and `contents: read` for preflight and preparation. Neither job needs signing or publication rights. Both require `cli-revision`, the reviewed 40-character lowercase Release Engineering commit. The release steward must supply this independently of the files being released.
@@ -47,6 +49,20 @@ Verifies the release tag and enforces immutability before any build runs.
 - **Outputs:** `version`, `prerelease` (`true`/`false`), `tag-object` (annotated object), `commit` (peeled commit), `mirror` (`true`/`false`). The checkout, event commit, signed tag name and live remote reference must agree.
 
 ### `actions/prepare-and-seal`
+
+**Breaking runner prerequisite:** supply a separately reviewed self-contained C# Release.Build host
+at `$RUNNER_TOOL_CACHE/islamu/release-build` on a trusted Linux runner. The runner steward installs
+it outside the job checkout and protects it against replacement. No executable is bundled with the
+Action. Do not treat an unprovisioned hosted runner, a PATH lookup, or the candidate CLI as that
+trust root. The producer's read-only preparation job targets the `islamu-release-preparation` group.
+Callers must select an equivalently isolated, provisioned runner for this job only. See
+[provisioning](../internal/RELEASE_RUNBOOK.md#provision-preparation-independently).
+
+Bash only launches this host. After validating the selected CLI inputs, the host requires the event tag, event SHA and checkout to match preflight before starting a source build or probing a standalone executable. In standalone mode the host verifies the independently pinned archive,
+executable and revision before asking the CLI for tool paths. No installed .NET runtime or SDK is
+needed. Source mode is reserved for self-release and still needs the SDK and a pristine verified
+checkout. The host retains preparation with `--output-dir`, checks the seal and only then emits
+`directory` and `subjects`. It does not sign, publish or request credentials.
 Generates contract diffs, renders 3-persona release notes, produces binary SBOMs (if configured), and seals deterministic manifests in a single `TOCTOU`-free read pass.
 
 Use unique [portable filenames](configuration-reference.md#package-filenames) in the stage. For example, `tool.zip` owns `tool.zip.cdx.json` when CycloneDX is enabled. A different suffix, a case-only alias, or an SBOM for a package configured with `sbom: none` fails sealing.
@@ -130,6 +146,8 @@ No inputs or secrets. Grant `contents: read`. The [self-caller](../../.github/wo
 - Runs **`zizmor`** with strict offline collection and online audits disabled. The wrapper receives a non-credential placeholder rather than a GitHub access token. The scan covers script injection, overly broad permissions, unpinned actions and cache poisoning.
 - Checks external Action and reusable workflow pins in `.github/workflows`, `actions` and `.github/actions`, including nested Actions. Audit jobs cannot request signing grants.
 - Enforces `@sha256:` digest pinning across Dockerfiles.
+
+Step names are display text. Release Engineering checks the job-local step IDs, their order, and what each step actually runs. Producer CI checks that the event checkout, repository SDK and Release builds precede the full test suite. Renaming a step does not rename a required GitHub check. Verify the required **job check names** separately in the caller's branch protection settings.
 
 Use one YAML mapping per workflow or `action.yml`/`action.yaml`. Duplicate keys, merges, aliases, anchors and explicit tags are not supported. Other YAML data beside an Action is not interpreted as Action metadata. For a local check, run `dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll validate /path/to/caller` **from a trusted, built Release Engineering checkout**, not from the caller.
 

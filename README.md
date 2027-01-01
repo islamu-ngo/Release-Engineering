@@ -113,6 +113,9 @@ See [`docs/internal/SECURITY_MODEL.md`](docs/internal/SECURITY_MODEL.md) and [`d
 
 ### For ISLAMU Repositories (Adopting ISLAMU Release Engineering)
 
+Before using preparation, provision the [trusted runner host](docs/public/actions-and-workflows.md#actionsprepare-and-seal)
+independently of the candidate CLI. Standalone preparation requires neither the .NET SDK nor an installed runtime.
+
 For an approved consumer trial:
 
 1. Pin `islamu.release` in `.config/dotnet-tools.json` (or use the SHA-256-verified standalone binary for non-`.NET` ISLAMU repositories).
@@ -137,7 +140,7 @@ export TMPDIR="$HOME/.cache/agent-tmp" ISLAMU_EXECUTION_PROFILE=constrained \
   DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1 MSBUILDDISABLENODEREUSE=1 DOTNET_GCConserveMemory=5
 mkdir -p "$TMPDIR"
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
-src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
+src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --json
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build

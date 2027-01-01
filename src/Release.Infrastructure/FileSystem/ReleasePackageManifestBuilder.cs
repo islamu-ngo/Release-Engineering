@@ -4,10 +4,10 @@ namespace Release.Infrastructure.FileSystem;
 
 public sealed class ReleasePackageManifestBuilder(
     DeliverablesConfig deliverables,
-    long maximumPackageBytes = 1024L * 1024 * 1024,
-    long maximumSbomBytes = 16L * 1024 * 1024)
+    long maximumPackageBytes = ArtifactLimits.BinaryFileBytes,
+    long maximumSbomBytes = ArtifactLimits.MetadataFileBytes)
 {
-    private readonly DeliverablesConfig _deliverables = deliverables;
+    private readonly DeliverablesConfig _deliverables = deliverables with { Packages = deliverables.Packages.ToArray() };
     private readonly long _maximumPackageBytes = maximumPackageBytes;
     private readonly long _maximumSbomBytes = maximumSbomBytes;
 
@@ -64,7 +64,7 @@ public sealed class ReleasePackageManifestBuilder(
             SchemaVersion: 1,
             Version: version.Value,
             CommitOid: commitOid.Value,
-            Packages: entries));
+            Packages: entries.AsReadOnly()));
     }
 
     internal OperationResult<ArtifactInventory> ParseAndValidateSchema(
@@ -162,7 +162,7 @@ public sealed class ReleasePackageManifestBuilder(
         string? sbomSha256 = null;
         long? sbomSize = null;
 
-        if (string.Equals(pkgConfig.Sbom, "cyclonedx-json", StringComparison.Ordinal))
+        if (pkgConfig.Sbom == SbomMode.CycloneDxJson)
         {
             string expectedSbomName = fileName + ".cdx.json";
             string expectedSbomPath = Path.Combine(fullStaging, expectedSbomName);

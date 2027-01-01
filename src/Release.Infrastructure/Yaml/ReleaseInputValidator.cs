@@ -22,37 +22,24 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
         string releaseYamlPath = Path.Combine(fullDir, "release.yaml");
         string summaryPath = Path.Combine(fullDir, "summary.md");
 
-        if (!File.Exists(releaseYamlPath))
+        var manifest = BoundedText.ReadFile(releaseYamlPath);
+        if (!manifest.IsSuccess)
         {
-            return OperationResult.Fail<ReleaseManifestInput>(
-                DiagnosticCodes.ConfigNotFound,
-                $"Release manifest not found at '{releaseYamlPath}'.",
-                FailureKind.NotConfigured);
+            return OperationResult.FailFrom<ReleaseManifestInput>(manifest);
         }
 
-        if (PathSafety.IsSymlinkOrReparsePoint(releaseYamlPath))
+        var summary = BoundedText.ReadFile(summaryPath);
+        if (!summary.IsSuccess && summary.DiagnosticCode != DiagnosticCodes.ConfigNotFound)
         {
-            return OperationResult.Fail<ReleaseManifestInput>(DiagnosticCodes.PathSymlinkRejected, $"'{releaseYamlPath}' must not be a symlink.");
+            return OperationResult.FailFrom<ReleaseManifestInput>(summary);
         }
 
-        string summary = string.Empty;
-        if (File.Exists(summaryPath))
-        {
-            if (PathSafety.IsSymlinkOrReparsePoint(summaryPath))
-            {
-                return OperationResult.Fail<ReleaseManifestInput>(DiagnosticCodes.PathSymlinkRejected, $"'{summaryPath}' must not be a symlink.");
-            }
-
-            summary = File.ReadAllText(summaryPath).Trim();
-        }
-
-        OperationResult<IReadOnlyList<ChangeFragment>> fragments = LoadFragments(Path.Combine(fullDir, "changes"));
-        if (!fragments.IsSuccess)
-        {
-            return OperationResult.FailFrom<ReleaseManifestInput>(fragments);
-        }
-
-        return Validate(File.ReadAllText(releaseYamlPath), summary, fragments.Value!);
+        summary.TryGetValue(out var optional);
+        int remaining = 16 * BoundedText.MaximumBytes - manifest.Value!.SizeBytes - (optional?.SizeBytes ?? 0);
+        var fragments = LoadFragments(Path.Combine(fullDir, "changes"), remaining);
+        return fragments.IsSuccess
+            ? Validate(manifest.Value.Text, optional?.Text ?? string.Empty, fragments.Value!)
+            : OperationResult.FailFrom<ReleaseManifestInput>(fragments);
     }
 
     public OperationResult<ReleaseManifestInput> Validate(
@@ -99,13 +86,6 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             return OperationResult.FailFrom<ReleaseManifestInput>(firstFailure);
         }
 
-        if (previousTag.Value is null && baseCommit.Value is null)
-        {
-            return OperationResult.Fail<ReleaseManifestInput>(
-                DiagnosticCodes.ReleaseBaselineMissing,
-                "Initial release (previousPublishedTag: null) requires baseCommitOid.");
-        }
-
         ChangeImpactEntry[] publicImpacts = impacts.Value!
             .Concat(fragments.SelectMany(fragment => fragment.Impacts))
             .Select(impact => impact with
@@ -117,56 +97,84 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
             })
             .Distinct()
             .ToArray();
-        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, fragments, publicImpacts);
-        if (!safetyCheck.IsSuccess)
-        {
-            return OperationResult.FailFrom<ReleaseManifestInput>(safetyCheck);
-        }
-
-        return OperationResult.Ok<ReleaseManifestInput>(new ReleaseManifestInput(
-            schema.Value,
+        var authored = ReleaseManifestInput.Create(
             version.Value,
             releaseDate.Value,
             previousTag.Value,
             baseCommit.Value,
             maintainerSummary.Trim(),
             publicImpacts,
-            fragments));
+            fragments);
+        if (!authored.IsSuccess)
+        {
+            return authored;
+        }
+
+        var manifest = authored.Value!;
+        OperationResult safetyCheck = ValidateContentSafety(maintainerSummary, manifest.Fragments, manifest.PublicImpacts);
+        return safetyCheck.IsSuccess ? authored : OperationResult.FailFrom<ReleaseManifestInput>(safetyCheck);
     }
 
-    private static OperationResult<IReadOnlyList<ChangeFragment>> LoadFragments(string changesDir)
+    private static OperationResult<IReadOnlyList<ChangeFragment>> LoadFragments(string changesDir, int remaining)
     {
-        if (!Directory.Exists(changesDir))
+        const int maximumFragments = 4096;
+        string[] files;
+        try
+        {
+            if (PathSafety.IsSymlinkOrReparsePoint(changesDir))
+            {
+                return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(DiagnosticCodes.PathSymlinkRejected,
+                    "A linked fragment directory is forbidden.");
+            }
+
+            files = [.. Directory.EnumerateFiles(changesDir, "CHG-*.yaml").Take(maximumFragments + 1)];
+        }
+        catch (DirectoryNotFoundException)
         {
             return OperationResult.Ok<IReadOnlyList<ChangeFragment>>([]);
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return OperationResult.Fail<IReadOnlyList<ChangeFragment>>("config_unreadable",
+                "Cannot enumerate change fragments.", FailureKind.NotConfigured);
+        }
+
+        if (files.Length > maximumFragments)
+        {
+            return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(DiagnosticCodes.ConfigTooLarge,
+                "At most 4096 change fragments are allowed.");
+        }
 
         List<ChangeFragment> fragments = [];
-        Dictionary<ChangeId, string> sources = [];
-        foreach (string file in Directory.GetFiles(changesDir, "CHG-*.yaml").OrderBy(f => f, StringComparer.Ordinal))
+        HashSet<ChangeId> ids = [];
+        bool mismatchedName = false;
+        foreach (string file in files.Order(StringComparer.Ordinal))
         {
-            if (PathSafety.IsSymlinkOrReparsePoint(file))
+            var input = BoundedText.ReadFile(file, Math.Min(remaining, BoundedText.MaximumBytes));
+            if (!input.IsSuccess)
             {
-                return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(DiagnosticCodes.PathSymlinkRejected, $"Fragment '{file}' must not be a symlink.");
+                return OperationResult.FailFrom<IReadOnlyList<ChangeFragment>>(input);
             }
 
-            OperationResult<ChangeFragment> parsed = ChangeIdPolicy.ParseFragment(File.ReadAllText(file), file);
+            remaining -= input.Value!.SizeBytes;
+            var parsed = ChangeIdPolicy.ParseFragment(input.Value.Text, "change fragment");
             if (!parsed.IsSuccess)
             {
                 return OperationResult.FailFrom<IReadOnlyList<ChangeFragment>>(parsed);
             }
 
             ChangeFragment fragment = parsed.Value!;
-            if (!sources.TryAdd(fragment.Id, file))
+            if (!ids.Add(fragment.Id))
             {
                 return OperationResult.Fail<IReadOnlyList<ChangeFragment>>("change_fragment_duplicate",
-                    $"Duplicate {fragment.Id} in {Path.GetFileName(sources[fragment.Id])} and {Path.GetFileName(file)}.");
+                    $"Multiple change fragments declare {fragment.Id}.");
             }
 
+            mismatchedName |= Path.GetFileNameWithoutExtension(file) != fragment.Id.Value;
             fragments.Add(fragment);
         }
 
-        if (sources.Any(pair => Path.GetFileNameWithoutExtension(pair.Value) != pair.Key.Value))
+        if (mismatchedName)
         {
             return OperationResult.Fail<IReadOnlyList<ChangeFragment>>(
                 DiagnosticCodes.ChangeIdInvalid, "Change fragment filename must match its declared ID.");
@@ -228,7 +236,7 @@ internal sealed class ReleaseInputValidator(ReleasePolicy policy)
 
         return DateOnly.TryParseExact(raw.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
             ? OperationResult.Ok<DateOnly>(parsed)
-            : OperationResult.Fail<DateOnly>(DiagnosticCodes.ReleaseDateInvalid, $"releaseDate '{raw.Value}' must use YYYY-MM-DD format.");
+            : OperationResult.Fail<DateOnly>(DiagnosticCodes.ReleaseDateInvalid, "releaseDate must use YYYY-MM-DD format.");
     }
 
     private static OperationResult<SemVerVersion?> ParseOptionalPreviousTag(StrictYamlMapping root)

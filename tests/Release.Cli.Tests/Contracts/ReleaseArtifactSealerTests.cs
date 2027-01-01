@@ -126,8 +126,71 @@ public sealed class ReleaseArtifactSealerTests
         await Assert.That(Directory.GetFiles(source).Length).IsEqualTo(4);
     }
 
-    private static ReleaseArtifactSealer MetadataSealer() => new(PolicyTestFixtures.CreateSampleReleaseConfig(
-        slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums"));
+    [Test]
+    public async Task Seal_BudgetAppliesPerMetadataFileNotToTheirCombinedBytes()
+    {
+        using var work = new Actions.ActionWorkspace();
+        string source = await CreateMetadataAsync(work.Path, "source");
+        string notes = Path.Combine(source, "release-notes.md");
+        const int limit = 4096;
+        string exact = new('é', limit / 2);
+        await File.WriteAllTextAsync(notes, exact);
+        await File.WriteAllTextAsync(Path.Combine(source, "release-rendering-context.v1.json"),
+            "[" + new string(' ', limit - 2) + "]");
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var commit = new GitOid(SampleCommit);
+        var sealer = MetadataSealer(limit);
+        string accepted = Path.Combine(work.Path, "accepted");
+        var result = await sealer.SealAsync(source, version, commit, accepted);
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That((await new ReleaseWorkspace().ReadAsync(
+            MetadataConfig(), accepted, version, commit, CancellationToken.None)).IsSuccess).IsTrue();
+
+        await File.AppendAllTextAsync(notes, "\n");
+        string refused = Path.Combine(work.Path, "refused");
+        var over = await sealer.SealAsync(source, version, commit, refused);
+        await Assert.That(over.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
+        await Assert.That(Directory.Exists(refused)).IsFalse();
+        await Assert.That(Directory.GetFileSystemEntries(work.Path).Length).IsEqualTo(2);
+        await Assert.That(await File.ReadAllTextAsync(notes)).IsEqualTo(exact + "\n");
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(accepted, "release-notes.md"))).IsEqualTo(exact);
+    }
+
+    [Test]
+    [Arguments("release-artifact-manifest.v1.json")]
+    [Arguments("SHA256SUMS")]
+    public async Task Seal_BudgetRejectsOversizedGeneratedDocumentsBeforePromotion(string member)
+    {
+        using var work = new Actions.ActionWorkspace();
+        string source = await CreateMetadataAsync(work.Path, "source");
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var commit = new GitOid(SampleCommit);
+        string original = Path.Combine(work.Path, "original");
+        var control = await MetadataSealer().SealAsync(source, version, commit, original);
+        await Assert.That(control.IsSuccess).IsTrue();
+        long length = new FileInfo(Path.Combine(original, member)).Length;
+        long largest = Directory.GetFiles(original).Max(path => new FileInfo(path).Length);
+
+        string exact = Path.Combine(work.Path, "exact");
+        var exactSealer = MetadataSealer(largest);
+        await Assert.That((await exactSealer.SealAsync(source, version, commit, exact)).IsSuccess).IsTrue();
+        await Assert.That((await new ReleaseWorkspace().ReadAsync(
+            MetadataConfig(), exact, version, commit, CancellationToken.None)).IsSuccess).IsTrue();
+
+        string refused = Path.Combine(work.Path, "refused");
+        var over = await MetadataSealer(length - 1).SealAsync(source, version, commit, refused);
+        await Assert.That(over.DiagnosticCode).IsEqualTo(DiagnosticCodes.ArtifactSizeCeilingExceeded);
+        await Assert.That(Directory.Exists(refused)).IsFalse();
+        await Assert.That(Directory.GetFileSystemEntries(work.Path).Length).IsEqualTo(3);
+        await Assert.That((await new ReleaseWorkspace().ReadAsync(
+            MetadataConfig(), original, version, commit, CancellationToken.None)).IsSuccess).IsTrue();
+    }
+
+    private static ReleaseArtifactSealer MetadataSealer(long maximumMetadataFileBytes = 16L * 1024 * 1024) =>
+        new(MetadataConfig(), maximumMetadataFileBytes);
+
+    private static ReleaseConfig MetadataConfig() => PolicyTestFixtures.CreateSampleReleaseConfig(
+        slug: "islamu-ngo/sample", displayName: "Sample", checksumNamespace: "islamu.sample.release-checksums");
 
     private static async Task<string> CreateMetadataAsync(string root, string name)
     {
@@ -171,17 +234,19 @@ public sealed class ReleaseArtifactSealerTests
                 new GitOid(SampleCommit),
                 outputDir);
 
-            await Assert.That(sealedOutcome.IsSuccess).IsTrue();
+            await Assert.That(sealedOutcome.IsSuccess).IsTrue().Because(sealedOutcome.DiagnosticCode ?? "valid hybrid release");
             await Assert.That(sealedOutcome.Value!.Sha256SumsContent.Contains("\r\n", StringComparison.Ordinal)).IsFalse();
             await Assert.That(sealedOutcome.Value.Manifest.Artifacts.Any(a =>
                 a.FileName == "sample-desktop-0.1.0-linux-x64.tar.gz"
                 && a.Tier == "binary"
                 && a.SizeBytes == LargeBinaryBytes)).IsTrue();
 
-            OperationResult<VerifiedBundle> verified = await sealer.VerifySealedDirectoryAsync(
+            OperationResult<VerifiedBundle> verified = await new ReleaseWorkspace().ReadAsync(
+                config,
                 outputDir,
                 SemVerVersion.Parse("0.1.0").Value,
-                new GitOid(SampleCommit));
+                new GitOid(SampleCommit),
+                CancellationToken.None);
             await Assert.That(verified.IsSuccess).IsTrue();
 
             // Verify existing output clobber fails closed.
@@ -360,6 +425,63 @@ public sealed class ReleaseArtifactSealerTests
         await Assert.That(Directory.Exists(output)).IsFalse();
     }
 
+    [Test]
+    [Arguments("intact")]
+    [Arguments("exchanged")]
+    [Arguments("changed")]
+    public async Task Seal_BindsEqualContentPackagesToTheirOwnPredicates(string scenario)
+    {
+        using var work = new Actions.ActionWorkspace();
+        string stage = await CreateMetadataAsync(work.Path, "stage");
+        string output = Path.Combine(work.Path, "sealed");
+        var config = CreatePackageOnlyConfig() with
+        {
+            Deliverables = new DeliverablesConfig([],
+                [new("first", "cli", "any", "zip", SbomMode.CycloneDxJson, "z.zip"),
+                 new("second", "cli", "any", "zip", SbomMode.CycloneDxJson, "a.zip")]),
+        };
+        string a = Path.Combine(stage, "a.zip");
+        string z = Path.Combine(stage, "z.zip");
+        await File.WriteAllTextAsync(a, "hello");
+        await File.WriteAllTextAsync(z, "hello");
+        await WritePredicateAsync(a);
+        await WritePredicateAsync(z);
+        string reportA = await File.ReadAllTextAsync(a + ".cdx.json");
+        string reportZ = await File.ReadAllTextAsync(z + ".cdx.json");
+        if (scenario == "exchanged")
+        {
+            // Catalog the exchange itself so all sizes and digests still match.
+            await File.WriteAllTextAsync(a + ".cdx.json", reportZ);
+            await File.WriteAllTextAsync(z + ".cdx.json", reportA);
+        }
+
+        var version = SemVerVersion.Parse("0.1.0").Value;
+        var commit = new GitOid(SampleCommit);
+        var catalog = await new ReleasePackageManifestBuilder(config.Deliverables).BuildAsync(stage, version, commit);
+        await Assert.That(catalog.IsSuccess).IsTrue();
+        await WriteRequiredMetadataFilesAsync(stage, catalog.Value!, includeImages: false);
+        if (scenario == "changed")
+        {
+            // Still a valid subject, but not the exact cataloged bytes.
+            await File.WriteAllTextAsync(z + ".cdx.json", reportZ.Replace("1.6", "1.5", StringComparison.Ordinal));
+        }
+
+        var result = await new ReleaseArtifactSealer(config).SealAsync(stage, version, commit, output);
+
+        if (scenario == "intact")
+        {
+            await Assert.That(result.IsSuccess).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "a.zip.cdx.json"))).IsEqualTo(reportA);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "z.zip.cdx.json"))).IsEqualTo(reportZ);
+            return;
+        }
+
+        await Assert.That(result.DiagnosticCode).IsEqualTo(scenario == "exchanged"
+            ? DiagnosticCodes.PackageManifestInvalid
+            : DiagnosticCodes.ArtifactDigestMismatch);
+        await Assert.That(Directory.Exists(output)).IsFalse();
+    }
+
     private static async Task WritePredicateAsync(string package)
     {
         await using var input = File.OpenRead(package);
@@ -381,7 +503,7 @@ public sealed class ReleaseArtifactSealerTests
         {
             Deliverables = new DeliverablesConfig(
                 ["browser"],
-                [new("desktop-linux-x64", "desktop", "linux-x64", "tar.gz", "cyclonedx-json")]),
+                [new("desktop-linux-x64", "desktop", "linux-x64", "tar.gz", SbomMode.CycloneDxJson)]),
         };
     }
 
@@ -396,7 +518,7 @@ public sealed class ReleaseArtifactSealerTests
         {
             Deliverables = new DeliverablesConfig(
                 [],
-                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", "cyclonedx-json")]),
+                [new("cli-linux-x64", "cli", "linux-x64", "tar.gz", SbomMode.CycloneDxJson)]),
         };
     }
 

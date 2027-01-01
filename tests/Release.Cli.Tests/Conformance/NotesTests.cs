@@ -10,6 +10,26 @@ namespace Release.Cli.Tests.Conformance;
 public sealed class NotesTests
 {
     [Test]
+    public async Task DiscardedPreview_LeavesNoTemporaryOutputOrCheckoutChanges()
+    {
+        using ActionWorkspace work = new();
+        using var signer = await EphemeralSshTrustFixture.CreateAsync();
+        FixtureRepository repo = new(work, "Notes");
+        await repo.InitializeAsync(signer);
+        await repo.TagAsync(FixtureRepository.First, "feat(cli): add local verification", signer);
+        string scratch = Directory.CreateDirectory(Path.Combine(work.Path, "scratch")).FullName;
+        work.Env["TMPDIR"] = scratch;
+
+        var result = await work.RunAsync(repo.Cli, ["prepare", "--version", repo.Version, "--dry-run"], repo.Root);
+
+        await Assert.That(result.StandardOut).Contains("baseline=initial-release dry_run=True");
+        await Assert.That(result.StandardOut).DoesNotContain("output_dir=");
+        await Assert.That(result.StandardOut + result.StandardError).DoesNotContain(scratch);
+        await Assert.That(Directory.GetFileSystemEntries(scratch)).IsEmpty();
+        await Assert.That(await repo.GitAsync("status", "--porcelain", "--ignored")).IsEqualTo(string.Empty);
+    }
+
+    [Test]
     public async Task EngineeringAndSkippedChanges_PreviewOnlyTheBreakingChangeButRetainTheRange()
     {
         using ActionWorkspace work = new();
@@ -39,7 +59,10 @@ public sealed class NotesTests
         }
 
         string preview = Path.Combine(work.Path, "preview");
-        await work.RunAsync(repo.Cli, ["prepare", "--version", "0.1.0", "--dry-run", "--output-dir", preview], repo.Root);
+        var retained = await work.RunAsync(repo.Cli, ["prepare", "--version", "0.1.0", "--output-dir", preview], repo.Root);
+        await Assert.That(retained.StandardOut).Contains($"output_dir={preview}");
+        await Assert.That(string.Join('\n', Directory.GetFileSystemEntries(preview).Select(Path.GetFileName).Order(StringComparer.Ordinal)))
+            .IsEqualTo("contract-diff.v1.json\nrelease-context.v1.json\nrelease-notes.md\nrelease-rendering-context.v1.json");
         var context = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(preview, "release-context.v1.json")))!;
         await Assert.That((int)context["publicCommitCount"]!).IsEqualTo(0);
         await Assert.That((int)context["breakingCommitCount"]!).IsEqualTo(1);

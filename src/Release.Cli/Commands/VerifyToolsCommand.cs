@@ -26,20 +26,19 @@ internal sealed class VerifyToolsCommand(
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var selection = await _contextLoader.SelectToolsAsync(parseResult, parseResult.GetValue(toolsOption), cancellationToken);
+            var selection = await _contextLoader.SelectToolsAsync(
+                parseResult, parseResult.GetValue(toolsOption), parseResult.GetValue(platformOption), cancellationToken);
             if (!selection.IsSuccess)
             {
                 return _contextLoader.EmitFailure(selection);
             }
 
             string? cacheDir = parseResult.GetValue(cacheDirOption);
-            string? platform = parseResult.GetValue(platformOption);
 
             List<ToolchainBinaryInfo> results = [];
-            foreach (string tool in selection.Value!.Names)
+            foreach (var entry in selection.Value!.Entries)
             {
-                OperationResult<ToolchainBinaryInfo> verified = _store.VerifyTool(
-                    tool, cacheDir, platform, overrideLockPath: selection.Value.OverrideLockPath);
+                var verified = _store.VerifyTool(entry, cacheDir);
                 if (!verified.IsSuccess)
                 {
                     return _contextLoader.EmitFailure(verified);

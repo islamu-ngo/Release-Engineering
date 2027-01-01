@@ -1,6 +1,6 @@
 namespace Release.Application.Operations;
 
-public sealed class SealRelease(IArtifactStore store)
+public sealed class SealRelease(IReleaseSealer sealer)
 {
     public Task<OperationResult<SealedReleaseOutcome>> ExecuteAsync(
         ReleaseConfig config, ReleaseIdentity identity, string directory, string? preparedDirectory,
@@ -14,6 +14,6 @@ public sealed class SealRelease(IArtifactStore store)
                 "Input and output directory arguments must be nonempty.", FailureKind.Usage));
         }
 
-        return store.SealAsync(config, identity, directory, preparedDirectory, outputDirectory, cancellationToken);
+        return sealer.SealAsync(config, identity, directory, preparedDirectory, outputDirectory, cancellationToken);
     }
 }

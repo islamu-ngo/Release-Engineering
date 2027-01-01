@@ -63,7 +63,7 @@ dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configu
 dotnet format whitespace Release.slnx --verify-no-changes --no-restore
 
 # Validate repository commits against self-dogfooding policy
-dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3 --head HEAD
+dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- preflight-range --target 5250ba3f965849cbb1713418206dfcfd2a3672da --head HEAD
 ```
 
 Omit `--tools` on both commands to provision and verify the full four-tool release set. Empty `--tools`, `--platform` and `--cache-dir` values fail with exit 64. Explicit configuration and lock errors must be fixed, not bypassed by retrying with bundled pins.

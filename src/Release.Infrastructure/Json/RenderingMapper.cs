@@ -28,22 +28,23 @@ internal static class RenderingMapper
         RenderingExtraContext extra = new(
             RepositoryDisplayName: release.RepositoryDisplayName,
             RepositorySlug: release.RepositorySlug,
-            Version: release.Version,
-            Line: release.ReleaseLine,
-            ReleaseDate: release.ReleaseDate,
-            Channel: release.Channel,
-            PreviousPublishedTag: release.PreviousPublishedTag ?? "initial release",
+            Version: release.Version.Value,
+            Line: release.Version.ReleaseLine,
+            ReleaseDate: ReleaseContextConverter.FormatDate(release.ReleaseDate),
+            Channel: release.Version.Channel,
+            PreviousPublishedTag: release.PreviousPublishedTag?.TagName ?? "initial release",
             MaintainerSummary: projection.Summary,
             ImpactEntries: projection.Impacts,
             ContractDiff: diff is null ? null : new RenderingContractDiffSummary(
-                diff.BaselineStatus, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
+                ContractDiffVocabulary.OriginName(diff.Origin), diff.BaseCommitOid?.Value,
+                diff.HeadCommitOid.Value, diff.Coverage, diff.Changes),
             Images: projection.Images.Select(image => new RenderingImageEntry(
                 image.ImageName, image.Digest, image.CanonicalReferences)).ToArray(),
             Packages: projection.Packages.Select(package => new RenderingPackageEntry(
                 package.Id, package.Surface, package.Rid, package.Format, package.FileName,
                 package.Sha256, package.SizeBytes, package.SbomFileName)).ToArray(),
-            RangeDisplayIds: release.RangeDisplayIds);
-        return [new ReleaseRenderingContextEntry(release.TagName, commits, extra,
+            RangeDisplayIds: ReleaseContextConverter.DisplayIds(release).ToArray());
+        return [new ReleaseRenderingContextEntry(release.Version.TagName, commits, extra,
             new Dictionary<string, IReadOnlyList<RenderingCommit>>(StringComparer.Ordinal),
             RenderingReleaseRemote.Empty, RenderingReleaseRemote.Empty, RenderingReleaseRemote.Empty,
             RenderingReleaseRemote.Empty, RenderingReleaseRemote.Empty)];

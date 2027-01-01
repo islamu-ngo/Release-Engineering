@@ -4,6 +4,7 @@
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
     <RootNamespace>Release.Cli.Tests</RootNamespace>
+    <StartupObject>Release.Cli.Tests.TestSuite</StartupObject>
   </PropertyGroup>
 
   <ItemGroup>

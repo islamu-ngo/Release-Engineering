@@ -40,7 +40,11 @@ Run `ArchitectureBoundaryTests` from the Release test build. Its serial distribu
 
 Check `Release.Cli.Tests.dll` assembly references, not just filenames: require `AsmResolver.DotNet`, reject Cecil. Review `project.assets.json`, the test `.deps.json` and the selected files together. Coverage can supply `Mono.Cecil.dll` to the test output; ILLink carries a separate tool copy. Neither belongs in the CLI package. After changing these dependencies, run `PrimitivesTests` with `--coverage --coverage-output-format cobertura` and check for covered product lines.
 
-The gate compares first-party project and assembly identities, not arbitrary reflection targets, runtime plugin behavior or third-party dependency safety. The embedded PDB check includes methodless types, but does not attribute generated `.g.cs` code to authored files. Inspect the actual published and trimmed executables separately.
+For the four shipping projects, the census matches compile inputs to embedded PDB documents and checks each mapped declaration against the project's assembly role. A known namespace in the wrong product fails even if the assembly identity and references are correct. `Release.Cli.Program` belongs only to the host. Run `Census_RejectsKnownDeclarationInWrongProduct` for the four cross-product controls.
+
+The document check includes methodless types and excludes generated `.g.cs` documents. A partial type may appear in several authored files, but a second distinct top-level type in one file fails. For Build, TestChild, TrimProbe and the test suite, review changed files manually for this rule. The census checks compile inputs there, not a declaration map.
+
+The gate compares first-party project and assembly identities, not arbitrary reflection targets, runtime plugin behavior or third-party dependency safety. Inspect the actual published and trimmed executables separately.
 
 Keep the platform `CustomAttribute.DecodeValue` provider limited to `InternalsVisibleTo`, `AssemblyMetadata`, `JsonSerializable` and the reviewed `JsonSourceGenerationOptions` shapes. It interprets type names locally and knows the underlying types of the selected JSON enums. A new named option needs an explicit case and fixture. Other attribute constructor dependencies do not imply their payloads were decoded.
 
@@ -65,6 +69,8 @@ Every security-critical subsystem must maintain explicit negative tests proving 
    - Path traversal (`../escape.txt`) or symlink escaping staging directory → **rejected**.
    - Non-deterministic map/file ordering across platforms → **normalized & identical bytes**.
 3. **Binary Toolchain Verification (`Integration/`):**
+   - `ToolchainStoreTests` pins the exact synthetic ZIP or compressed tar bytes so extraction, not download verification, decides the outcome. Require `toolchain_archive_invalid` for a corrupt ZIP local header or a truncated tar member. Put traversal and forbidden links **after** a valid candidate and require `toolchain_archive_unsafe_entry` without the private entry name. Rejections must leave the fresh cache empty.
+   - Two matching basenames in distinct directories must fail as ambiguous. A case-only decoy must leave the expected installed bytes intact, and a directory alone must not qualify. The ZIP boundary cases deliberately pin a different executable: at 256 MiB expect `toolchain_sha256_mismatch`, one byte over expect `toolchain_executable_too_large`. Allow space for a 256 MiB staging file.
    - `ProcessLifetimeTests` starts the non-packable `tests/TestChild` peer. A named pipe reports the ready PID, including a descendant that inherits redirected streams. Check exit after cancellation and timeout, not just the runner diagnostic. Exercise independent stdout and stderr budgets. No shell is required.
    - SHA-256 mismatch on cached or downloaded `git-cliff` / `oasdiff` / `syft` binary → **rejected before process spawn**.
    - Missing lockfile entry for requested platform/architecture → **fails closed**.
@@ -87,7 +93,24 @@ Build the CLI, tests and `Release.Build` serially in Release and provision all f
 
 The test assumes the caller has verified the bundle and serialized publication per tag. Rechecking the draft, asset IDs and remote tag immediately before `PATCH` narrows but cannot eliminate concurrent edits by other writers. The fixture does not test GitHub permissions, HTTP redirects or server-side immutability.
 
+### Configuration comparison
+
+Run `ConfigurationContractDifferTests` for case-sensitive ASCII keys, optional `export`, spaces and tabs, CRLF, comments and literal defaults. Check that removing a key is breaking, adding one is informational and changing only the value produces one warning. A malformed baseline or an invalid or repeated head assignment must fail with `contract_diff_failed`. Count blank and comment lines when checking the one-based line number. Never echo the rejected input or path.
+
+Run `ComparisonCoverageTests` against real Git objects. Comparing a valid revision to itself must report one compared configuration file and no changes. Repeat with malformed guidance or a duplicate key: require exit 2, empty stdout, a safe diagnostic on stderr and no new comparison document. For a changed default after an extra `=`, check the warning and exclude both private values from stdout, stderr and JSON.
+
 ## Consumer conformance
+
+Run `InterruptedWriteTests` for cancellation after writing, unavailable parents, competing destinations
+and disappeared scratch. The losing writer must leave the winning bytes intact. Scratch cleanup is
+best effort and must never replace a primary failure or cancellation.
+
+`BuildProcessTests` loads the built host by path, without making it a test assembly dependency.
+Run the `TestChild` apphost directly: with no arguments it exits 64. The failure must identify
+`trim-probe`, not index an absent argument. Check both redirected pipes (1,048,576 characters
+each), timeout and cancellation after readiness, and cleanup without losing the primary failure.
+Use a short temporary root for Unix named pipes. Pair this with `LedgerUpdateTests` for the
+stale-ledger and retired-key refusals, then `runtime-closure` for the genuine three-root probe.
 
 `StandaloneInventory` checks the archive subject, member digest, Syft components and captured SDK manifest. `StandaloneBundle` uses AsmResolver's directory on the same member bytes, not a byte search. Require unique `DepsJson` and `RuntimeConfigJson` entries at `Release.Cli.deps.json` and `Release.Cli.runtimeconfig.json`, the expected runtime, the trimmed SDK target's managed and satellite inventory and the four embedded product identities. Inspect the trimmed entry points without applying untrimmed friend or reference rules. Fail on compressed selected content, unreadable entries or inconsistent sizes rather than falling back.
 
@@ -105,6 +128,8 @@ Keep the laboratory in `tests/Release.Cli.Tests/Conformance/` with reviewed data
 
 Review expected notes, comparisons, inventory, subject bindings and ledger entries independently. Observe variable object IDs from Git and digests from original inputs, not from the output under test. Reject equal-count substitutions, incomplete archives and tampered bytes. Keep recovery decisions in the existing transport tests. The full replay must work after provisioning from this checkout alone, with no private rehearsal files, outside repositories or remote NuGet feed.
 
+For the self-release, `RegistryRecoveryTests` replaces the Windows x64 archive and its predicate with a Windows arm64 pair, and separately moves the Windows predicate to the NuGet tool. Each catalog retains five packages, four predicates and matching checksums. A matrix-only control retains the intact catalog and checksums but replaces the Windows x64 preparation subject with Windows arm64, keeping five subjects. The read-only identity step receives `steps.prepare.outputs.subjects` through `SIGNING_SUBJECTS`; `registry-candidate` calls `RequireMatch` against the catalog before emitting a candidate. Each negative requires exit 1, its exact refusal and no output file; the intact control requires the reviewed subjects and original package digest in the candidate. Existing ready and retry checks remain independent. `PublicationRegistryTests` exercises the reviewed prerelease filenames on the recovery path. After verifying the catalog and signing plan, rehearsal prints the observed package, SBOM and subject totals in `rehearsal_ok`.
+
 Use the SDK in `global.json`, Git with OpenSSH signing, `ssh-keygen`, Bash, GNU tar, gzip, binutils (`ar`), jq and coreutils. Start at the repository root with the [constrained environment](DEVELOPER_GUIDE.md#constrained-net-environment). Use a fresh HOME, a private TMPDIR and fresh NuGet package and HTTP caches for a cold replay. Provision online first:
 
 ```text
@@ -113,9 +138,15 @@ dotnet build eng/automation/Release.Build/Release.Build.csproj -c Release -m:1 -
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release -m:1 -nr:false -p:RestoreLockedMode=true
 src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --tools git-cliff,oasdiff,nfpm,syft
 src/Release.Cli/bin/Release/net10.0/Release.Cli verify-tools --tools git-cliff,oasdiff,nfpm,syft
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- runtime-closure
+dotnet run --project eng/automation/Release.Build/Release.Build.csproj -c Release --no-build -- warm-runtime-packs
 ```
 
-Run the four `Provision standalone runtime packs` restores from [CI](../../.github/workflows/ci.yml) serially with `RUNNER_TEMP` set to an empty temporary directory. The closure gate exercises separate cold and warm caches. Then disconnect. On Linux with user namespaces the following commands provide network isolation:
+`runtime-closure` discards its isolated caches. On Linux x64 the [CI](../../.github/workflows/ci.yml) `provision-packs` step then calls `warm-runtime-packs`. Build reads the producer cache from the ordinary CLI build's `src/Release.Cli/obj/project.assets.json`. For each serial RID restore, Build checks the effective cache path, reviewed pack versions and SHA-512 archive hashes, and ordinary lock hashes. Warm-up assets and per-project RID locks go into disposable scratch storage. Keep the producer cache and SDK selection unchanged through the full suite.
+
+`RuntimeProvisioningTests` observes evaluated properties and NuGet assets in a temporary project tree, checks for checkout residue and Build workspace cleanup, and checks that an incorrect reviewed pack hash fails before reporting the RID as warmed. `RequiredGateTests` independently checks SDK selection, provisioning order and native RID/runner pairs. Neither cross-restore nor cache presence proves native execution.
+
+Then disconnect. On Linux with user namespaces the following commands provide network isolation:
 
 ```text
 unshare -Urn dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build -- --treenode-filter '/*/Release.Cli.Tests.Conformance/NotesTests/*'
@@ -129,14 +160,33 @@ Each history verifies the signed tag, direct and Action preparation, all subject
 
 Inspect `tests/Release.Cli.Tests/bin/Release/net10.0/conformance-census.txt` only alongside the matching successful test run. Each row records producer revision, fixture commit, level, stage and archive bytes, cumulative `.git` bytes, case time, non-local clone time and ledger replay time. The first compact publish may include shared setup cost. These are local measurements, not hosted traffic or capacity guarantees. Never transfer an earlier result to different bytes. For a separate local package handoff, set `ISLAMU_TOOL_APPROVAL` to the independently retained `ISLAMU.Release:<version>:<40-character-revision>:<length>:<lowercase-sha256>` before `consumer-smoke`. Without it the check covers a freshly packed local original at HEAD, not independent authorization of an external package.
 
+The test executable invalidates the previous census before starting the runner. Run one invocation
+at a time per output directory. Each invocation has a unique pending path; compact and filtered runs
+are diagnostic only. The report requires `0.1.0` and `0.1.1` exactly once each for
+`ContainerPlatform`, `HybridApplication` and `ToolDistribution`. The test executable checks those
+staged identities and the full mode after the unfiltered runner succeeds, then moves the staged
+file into place. Never use `.pending` as evidence. Retain the census with the matching successful
+`dotnet test` result before starting another run.
+
+For both ToolDistribution versions, the fixture builds Release.Build in the independently tagged clone
+and uses that host for `package` and `binary-smoke`. Warm the producer's NuGet cache during the online
+provisioning above, not just the temporary closure caches. If overriding `NUGET_PACKAGES`, keep the same
+absolute path during provisioning and disconnected replay. The clone uses that local cache for the
+locked host build and its nested pack and publish restores; ordinary locks stay tracked and RID locks
+remain separate. A missing package is a provisioning failure, not a reason to use the outer host.
+
 ## Required check inventory
+
+`RequiredGateTests` reads parsed workflow mappings. In `build-and-test`, `checkout`, `setup-sdk` and `build-products` must select the event checkout and repository SDK, then build the CLI and test project in Release before provisioning. `full-suite` must identify exactly one step that runs the unfiltered test project in full mode using those outputs. In `native`, the same pinned event checkout and repository SDK must precede the Build host compilation. The unique `native-smoke` command must use that host and the matrix RID. The census accepts the SDK transport with or without `--no-banner`, never test selection flags. The reusable audit checks the policy checkout, SDK, validator build, caller checkout, validation, actionlint and offline audit in that order. The actionlint check compares the complete command, not just its last line.
+
+Keep the dispatch drill's output bindings intact: `pack` supplies the proof, the `upload` in each producing job supplies that job's artifact identity, and `capture` supplies the retained record. Reusing `upload` across jobs is valid; duplicating it within one job is not. A display-name edit should pass, while a changed ID, producer role or output reference should fail. Use `--treenode-filter '/*/*/*RequiredGateTests/*'` for the focused check, not as a substitute for the unfiltered CI run.
 
 Both `CI` and `Workflow security` run for pull requests and pushes to `main` and on dispatch. These are **expected** check names; the repository owner must check branch protection separately. CI builds the reviewed checkout with read-only permissions. The reusable audit instead executes policy from the defining workflow SHA against a separate caller directory; it never runs the caller's build or hooks.
 
 | Job / check | Invocation or owner | Negative drill | Positive evidence |
 |---|---|---|---|
 | Build, Test, Format & Packaging Smoke | Serial locked CLI, test and `Release.Build` builds; `ensure-tools`, `verify-tools`, full `dotnet test` | Wrong test project, skipped job, bad lock, altered cached tool | `RequiredGateTests`, `ToolchainStoreTests`, full test count and architecture census |
-| Same | `sync-public-changelog --check`, `dotnet format whitespace`, `preflight-range --target 5250ba3 --head HEAD` | Stale ledger, formatting drift, invalid commit | Unchanged projections, zero diff, accepted range |
+| Same | `sync-public-changelog --check`, `dotnet format whitespace`, `preflight-range --target 5250ba3f965849cbb1713418206dfcfd2a3672da --head HEAD` | Stale ledger, formatting drift, invalid commit, wrong full preflight target with the same prefix | Unchanged projections, zero diff, accepted range; `RequiredGateTests` detects the substituted target |
 | Same | TUnit `Actions` namespace, including `bash -n` on runner entry points | Removed suite, rejected hook message, wrong tag, incomplete subjects or ambiguous transport | CLI preflight, exact signing outputs, disposable write transcript |
 | Same | `dotnet pack`, `consumer-smoke`, `runtime-closure`, Linux trimmed `binary-smoke` | Wrong feed, missing RID/assembly, changed resource | Exact package digest, eight cold/warm results, rooted probe and real embedded rendering |
 | Native smoke (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`) | `native-smoke` on each matching runner | Remove a matrix row or request a foreign RID | One successful execution **on each** native platform |

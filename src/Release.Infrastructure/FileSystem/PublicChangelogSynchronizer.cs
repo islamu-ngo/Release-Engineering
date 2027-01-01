@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 
 namespace Release.Infrastructure.FileSystem;
 
@@ -43,8 +42,8 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
         }
 
         var records = publicationManifest.Releases;
-        string manifest = JsonSerializer.Serialize(publicationManifest, ReleaseJsonContext.Default.PublicationManifestDocument)
-            .ReplaceLineEndings("\n") + "\n";
+        byte[] manifestBytes = CanonicalDocument.Serialize(publicationManifest, ReleaseJsonContext.Default.PublicationManifestDocument);
+        string manifest = Encoding.UTF8.GetString(manifestBytes);
         string page = snapshot.Render(RenderEntries(snapshot.Repository, records));
         if (!LedgerSnapshot.Fits(page) || !LedgerSnapshot.Fits(manifest))
         {
@@ -75,9 +74,11 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
                 return OperationResult.FailFrom<PublicChangelogSyncResult>(current);
             }
 
+            Sha256Digest digest;
             if (replaceManifest)
             {
-                var written = await ReplaceAsync(snapshot.Paths.Manifest, manifest, snapshot.Manifest is not null);
+                digest = Sha256Digest.Compute(manifestBytes);
+                var written = await ReplaceAsync(snapshot.Paths.Manifest, manifestBytes, snapshot.Manifest is not null);
                 if (!written.IsSuccess)
                 {
                     return Failed(written);
@@ -85,10 +86,14 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
 
                 manifestWritten = true;
             }
+            else
+            {
+                digest = snapshot.CapturedManifest!.Digest;
+            }
 
             if (replacePage)
             {
-                var written = await ReplaceAsync(snapshot.Paths.Page, page, snapshot.Page is not null);
+                var written = await ReplaceAsync(snapshot.Paths.Page, Encoding.UTF8.GetBytes(page), snapshot.Page is not null);
                 if (!written.IsSuccess)
                 {
                     return Failed(written);
@@ -96,7 +101,7 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
             }
 
             return OperationResult.Ok(new PublicChangelogSyncResult(
-                true, records.Count, snapshot.Paths.Manifest, snapshot.Paths.Page));
+                checkOnly, records.Count, snapshot.Paths.Manifest, digest, snapshot.Paths.Page));
         }
         catch (OperationCanceledException ex) when (manifestWritten)
         {
@@ -108,8 +113,8 @@ public sealed class PublicChangelogSynchronizer : ILedgerWriter
                 "Cannot update ledger storage.", FailureKind.NotConfigured));
         }
 
-        Task<OperationResult> ReplaceAsync(string destination, string content, bool exists) =>
-            PathSafety.StageFileAsync(destination, Encoding.UTF8.GetBytes(content), async temporary =>
+        Task<OperationResult> ReplaceAsync(string destination, ReadOnlyMemory<byte> content, bool exists) =>
+            PathSafety.StageFileAsync(destination, content, async temporary =>
             {
                 var unchanged = await snapshot.CheckCurrentAsync(manifestWritten ? manifest : snapshot.Manifest, cancellationToken);
                 if (!unchanged.IsSuccess)

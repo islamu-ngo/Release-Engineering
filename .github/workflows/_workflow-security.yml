@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout validators at the called workflow commit
+        id: checkout-policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -22,11 +23,13 @@ jobs:
           persist-credentials: false
 
       - name: Select policy SDK
+        id: policy-sdk
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: policy/global.json
 
       - name: Build trusted validators
+        id: build-policy
         shell: bash
         working-directory: policy
         env:
@@ -38,12 +41,14 @@ jobs:
           dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity minimal
 
       - name: Checkout caller separately
+        id: checkout-source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source
           persist-credentials: false
 
       - name: Validate pins and workflow permissions
+        id: validate-policy
         shell: bash
         working-directory: policy
         run: |
@@ -52,6 +57,7 @@ jobs:
           mkdir -p ../source/actions ../source/.github/actions
 
       - name: Verify and run actionlint
+        id: actionlint
         shell: bash
         working-directory: source
         run: |
@@ -65,6 +71,7 @@ jobs:
           "$tools/actionlint"
 
       - name: Audit caller workflows and composite actions offline
+        id: offline-audit
         uses: zizmorcore/zizmor-action@7bb00a7818c4d515db0e8288a84e3d9d643647d0 # v0.10.0-rc1
         env:
           ZIZMOR_OFFLINE: "true"

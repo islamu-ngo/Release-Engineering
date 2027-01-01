@@ -3,13 +3,21 @@ using System.Text;
 
 namespace Release.Infrastructure.FileSystem;
 
-public sealed class ChangeFragmentStore(TimeProvider clock) : IChangeFragmentStore
+public sealed class ChangeFragmentStore : IChangeFragmentStore
 {
+    private readonly TimeProvider _clock;
+    private readonly Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task<OperationResult>> _write;
+
+    public ChangeFragmentStore(TimeProvider clock) : this(clock, PathSafety.WriteFileAtomicallyAsync) { }
+
+    internal ChangeFragmentStore(TimeProvider clock, Func<string, ReadOnlyMemory<byte>, bool, CancellationToken, Task<OperationResult>> write) =>
+        (_clock, _write) = (clock, write);
+
     public async Task<OperationResult<(ChangeId Id, string Path)>> CreateAsync(
-        string versionTree, string releaseDirectory, Func<ChangeId, ChangeFragment> createFragment, CancellationToken cancellationToken)
+        string versionTree, string releaseDirectory, ChangeDraft draft, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        int year = clock.GetUtcNow().Year;
+        int year = _clock.GetUtcNow().Year;
         try
         {
             ChangeReservation reservation = ChangeReservation.TryAcquire(versionTree, year);
@@ -33,20 +41,19 @@ public sealed class ChangeFragmentStore(TimeProvider clock) : IChangeFragmentSto
                     return OperationResult.FailFrom<(ChangeId, string)>(ids);
                 }
 
-                var allocation = ChangeIdPolicy.AllocateNextId(year, ids.Value!);
+                var allocation = ChangeId.AllocateNext(year, ids.Value!);
                 if (!allocation.IsSuccess)
                 {
                     return OperationResult.FailFrom<(ChangeId, string)>(allocation);
                 }
 
-                ChangeFragment fragment = createFragment(allocation.Value);
-                string destination = Path.Combine(changes, $"{fragment.Id.Value}.yaml");
+                ChangeId id = allocation.Value;
+                string destination = Path.Combine(changes, $"{id.Value}.yaml");
                 cancellationToken.ThrowIfCancellationRequested();
-                OperationResult write = await PathSafety.WriteFileAtomicallyAsync(
-                    destination, Encoding.UTF8.GetBytes(ChangeIdPolicy.FormatFragmentYaml(fragment)),
-                    overwrite: false, cancellationToken: cancellationToken);
+                OperationResult write = await _write(destination, Encoding.UTF8.GetBytes(ChangeIdPolicy.FormatFragmentYaml(id, draft)),
+                    false, cancellationToken);
                 return write.IsSuccess
-                    ? OperationResult.Ok<(ChangeId, string)>((fragment.Id, destination))
+                    ? OperationResult.Ok<(ChangeId, string)>((id, destination))
                     : OperationResult.FailFrom<(ChangeId, string)>(write);
             }
         }

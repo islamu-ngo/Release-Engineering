@@ -47,6 +47,7 @@ public sealed class TransferDrillTests
             ("SEAL_DIGEST", new string('c', 64), "does not bind"),
             ("BUNDLE_ID", "902", "outputs changed"),
             ("BUNDLE_DIGEST", new string('d', 64), "outputs changed"),
+            ("ORIGINAL_RECORD", await File.ReadAllTextAsync(Path.Combine(work.Env["BUNDLE_DIRECTORY"]!, "witness.json")), "outputs changed"),
             ("ORIGINAL_RECORD", "", "Missing ORIGINAL_RECORD"),
         })
         {

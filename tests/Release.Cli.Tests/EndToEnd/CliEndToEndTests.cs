@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Release.Cli.Commands;
 using Release.Cli.Tests.Fixtures;
 using TUnit.Assertions;
@@ -61,7 +64,8 @@ public sealed partial class CliEndToEndTests
     public async Task RunAsync_FullOfflineReleasePipelineEndToEnd_SucceedsWithSignedTagPreparedNotesAndSealedChecksumsAsync()
     {
         using EphemeralSshTrustFixture steward = await EphemeralSshTrustFixture.CreateAsync("steward@openislamu.invalid");
-        string repoRoot = Path.Combine(steward.RootDirectory, "repo");
+        const string privateMarker = "private-signed-ledger";
+        string repoRoot = Path.Combine(steward.RootDirectory, $"{privateMarker} = repo");
         Directory.CreateDirectory(repoRoot);
 
         await InitializeSyntheticRepoAsync(steward, repoRoot, createFragment: true);
@@ -112,9 +116,8 @@ public sealed partial class CliEndToEndTests
                 "--version", "0.1.0",
                 "--package-manifest", pkgManifestOut,
                 "--output-dir", prepared,
-                "--dry-run",
             ],
-            "prepare_ok: version=0.1.0 baseline=initial-release dry_run=True");
+            "prepare_ok: version=0.1.0 baseline=initial-release dry_run=False");
         await Assert.That(Directory.GetFiles(prepared).Length).IsEqualTo(4);
         await Assert.That(Directory.GetFiles(stageDir).Length).IsEqualTo(2);
         string preparedNotes = await File.ReadAllTextAsync(Path.Combine(prepared, "release-notes.md"));
@@ -148,9 +151,43 @@ public sealed partial class CliEndToEndTests
             ],
             "verified_checksums: version=0.1.0");
 
-        // 10. sync-public-changelog & --check
-        await AssertCommandOkAsync(["--repo", repoRoot, "sync-public-changelog"], "sync_public_changelog_ok: releases=1");
-        await AssertCommandOkAsync(["--repo", repoRoot, "sync-public-changelog", "--check"], "sync_public_changelog_ok: releases=1");
+        // 10. Compare both receipts with the exact bytes captured between update and check.
+        string changelog = Path.Combine(repoRoot, "docs", "public", "changelog");
+        string manifest = Path.Combine(changelog, "publication-manifest.v1.json");
+        string page = Path.Combine(changelog, "README.md");
+        using BufferedCommandOutput updated = new();
+        int updateExit = await CreateApp(updated).RunAsync(["--repo", repoRoot, "sync-public-changelog", "--json"]);
+        await Assert.That(updateExit).IsEqualTo(ExitCodes.Success);
+        byte[] manifestBytes = await File.ReadAllBytesAsync(manifest);
+        string pageText = await File.ReadAllTextAsync(page);
+        string digest = Convert.ToHexStringLower(SHA256.HashData(manifestBytes));
+        await AssertReceiptAsync(updated, check: false);
+
+        using BufferedCommandOutput checkedOutput = new();
+        int checkExit = await CreateApp(checkedOutput).RunAsync(["--repo", repoRoot, "sync-public-changelog", "--json", "--check"]);
+        await Assert.That(checkExit).IsEqualTo(ExitCodes.Success);
+        await AssertReceiptAsync(checkedOutput, check: true);
+
+        byte[] checkedBytes = await File.ReadAllBytesAsync(manifest);
+        string checkedPage = await File.ReadAllTextAsync(page);
+        bool unchanged = manifestBytes.AsSpan().SequenceEqual(checkedBytes) && checkedPage == pageText;
+        bool publishedPrivatePath = pageText.Contains(privateMarker, StringComparison.Ordinal)
+            || Encoding.UTF8.GetString(manifestBytes).Contains(privateMarker, StringComparison.Ordinal);
+        await Assert.That(unchanged).IsTrue();
+        await Assert.That(publishedPrivatePath).IsFalse();
+
+        async Task AssertReceiptAsync(BufferedCommandOutput output, bool check)
+        {
+            await Assert.That(output.ErrorText.Length).IsEqualTo(0);
+            using var document = JsonDocument.Parse(output.OutText);
+            JsonElement receipt = document.RootElement;
+            bool exactPath = receipt.GetProperty("manifestPath").GetString() == manifest;
+            bool exactDigest = receipt.GetProperty("manifestSha256").GetString() == digest;
+            await Assert.That(exactPath).IsTrue();
+            await Assert.That(exactDigest).IsTrue();
+            await Assert.That(receipt.GetProperty("checked").GetBoolean()).IsEqualTo(check);
+            await Assert.That(receipt.GetProperty("releaseCount").GetInt32()).IsEqualTo(1);
+        }
     }
 
     internal static async Task InitializeSyntheticRepoAsync(EphemeralSshTrustFixture steward, string repoRoot, bool createFragment = false)

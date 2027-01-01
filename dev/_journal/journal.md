@@ -6,6 +6,28 @@ See [`README.md`](README.md) for policy and [`PROMOTION_RULES.md`](PROMOTION_RUL
 
 ---
 
+[2026-12-30 Europe/Brussels] Bind a ledger check to the bytes consumed next
+
+**Context**: Build compares the previous and proposed publication manifests before accepting an addition. A successful CLI check alone does not identify a file opened later.
+
+**Symptom / Observation**: The baseline-swap and candidate-swap controls in `LedgerUpdateTests` changed only the final whitespace byte. The path, parsed JSON, release count and length stayed the same.
+
+**Root Cause**: A path from a human summary identified a location, not the snapshot checked. Reopening it without an independent digest comparison lost the link to the original verification.
+
+**Resolution**: The check receipt carries its mode, manifest digest and count. Build requires check mode, captures each contained file once, compares its digest and parses those same bytes. Substitution stops before the signature request. Run `dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj -c Release --no-build -- --treenode-filter '/*/*/LedgerUpdateTests/*'` after a locked Release build.
+
+**Why This Matters for Future Work**: Even equal parsed documents can be different evidence. Keep private paths in the direct handoff, not in published records or child diagnostics.
+
+**References**:
+- `eng/automation/Release.Build/Operations/LedgerUpdate.cs:116`
+- `docs/internal/RELEASE_RUNBOOK.md`
+- Commits: `d347e99`, `f174481`
+
+**Promotion Consideration**:
+- [x] Stays in journal only. The operator contract is already in the runbook.
+
+---
+
 [2026-12-27 Europe/Brussels] Two valid destinations can name one file
 
 **Context**: The publication inventory and public page are projections of the same signed archives.

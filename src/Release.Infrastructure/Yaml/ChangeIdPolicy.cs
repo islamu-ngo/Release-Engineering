@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Release.Infrastructure.Yaml;
@@ -25,25 +24,6 @@ internal static class ChangeIdPolicy
         "detail",
         "reference",
     ];
-
-    public static OperationResult<ChangeId> AllocateNextId(int year, IEnumerable<string> existingIds)
-    {
-        int maxSequence = 0;
-        foreach (string candidate in existingIds)
-        {
-            OperationResult<ChangeId> parsed = ChangeId.Parse(candidate);
-            if (!parsed.IsSuccess)
-            {
-                return OperationResult.FailFrom<ChangeId>(parsed);
-            }
-
-            ReadOnlySpan<char> sequence = candidate.AsSpan(candidate.LastIndexOf('-') + 1);
-            maxSequence = Math.Max(maxSequence, int.Parse(sequence, NumberStyles.None, CultureInfo.InvariantCulture));
-        }
-
-        string next = string.Create(CultureInfo.InvariantCulture, $"CHG-{year:D4}-{maxSequence + 1:D4}");
-        return ChangeId.Parse(next);
-    }
 
     public static OperationResult<ChangeFragment> ParseFragment(string yamlContent, string sourceName)
     {
@@ -114,17 +94,17 @@ internal static class ChangeIdPolicy
             impacts.Value!));
     }
 
-    public static string FormatFragmentYaml(ChangeFragment fragment)
+    public static string FormatFragmentYaml(ChangeId id, ChangeDraft draft)
     {
         StringBuilder sb = new();
-        sb.Append("schemaVersion: ").Append(fragment.SchemaVersion.ToString(CultureInfo.InvariantCulture)).Append('\n');
-        sb.Append("id: ").Append(fragment.Id.Value).Append('\n');
-        sb.Append("type: ").Append(fragment.Type).Append('\n');
-        sb.Append("scope: ").Append(fragment.Scope).Append('\n');
-        sb.Append("group: ").Append(EscapeYamlScalar(fragment.Group)).Append('\n');
-        sb.Append("title: ").Append(EscapeYamlScalar(fragment.Title)).Append('\n');
-        sb.Append("summary: ").Append(EscapeYamlScalar(fragment.Summary)).Append('\n');
-        sb.Append("backport: ").Append(fragment.Backport ? "true" : "false").Append('\n');
+        sb.Append("schemaVersion: 1\n");
+        sb.Append("id: ").Append(id.Value).Append('\n');
+        sb.Append("type: ").Append(EscapeYamlScalar(draft.Type)).Append('\n');
+        sb.Append("scope: ").Append(EscapeYamlScalar(draft.Scope)).Append('\n');
+        sb.Append("group: ").Append(EscapeYamlScalar(draft.Group)).Append('\n');
+        sb.Append("title: ").Append(EscapeYamlScalar(draft.Title)).Append('\n');
+        sb.Append("summary: ").Append(EscapeYamlScalar(draft.Summary)).Append('\n');
+        sb.Append("backport: false\n");
         sb.Append("impacts: []\n");
         return sb.ToString();
     }
@@ -187,7 +167,8 @@ internal static class ChangeIdPolicy
     private static string EscapeYamlScalar(string value)
     {
         string escaped = value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
-            .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+            .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal);
         return $"\"{escaped}\"";
     }
 }

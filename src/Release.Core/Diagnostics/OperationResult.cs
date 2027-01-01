@@ -21,9 +21,10 @@ public class OperationResult
     public static OperationResult<T> Fail<T>(string diagnosticCode, string message, FailureKind kind = FailureKind.Rejected) =>
         new(default, new Diagnostic(diagnosticCode, message, kind));
 
-    public static OperationResult<T> FailFrom<T>(OperationResult failed)
+    public static OperationResult<T> FailFrom<T>(OperationResult failed, string? context = null)
     {
         ArgumentNullException.ThrowIfNull(failed);
-        return new(default, failed.Failure);
+        Diagnostic error = failed.Failure;
+        return new(default, context is null ? error : new Diagnostic(error.Code, $"{context}: {error.Message}", error.Kind));
     }
 }

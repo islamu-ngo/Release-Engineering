@@ -10,6 +10,20 @@ public sealed class ReleaseConfigLoaderTests
     [Test]
     [Arguments("oasdiff")]
     [Arguments("kind: oasdiff")]
+    [Arguments("kind: oasdiff\n      path: spec.json")]
+    [Arguments("kind: configuration\n      path: settings.env")]
+    [Arguments("kind: ef-migrations\n      path: db")]
+    [Arguments("kind: json-schemas\n      path: schema.json")]
+    [Arguments("kind: configuration\n      path: first.env\n      paths: [second.env]")]
+    [Arguments("kind: oasdiff\n      root: api\n      paths: [spec.json]")]
+    [Arguments("kind: ef-migrations\n      root: db\n      paths: [other]")]
+    [Arguments("kind: json-schemas\n      root: schema\n      paths: [other.json]")]
+    [Arguments("kind: definition-store\n      paths: [definitions]")]
+    [Arguments("kind: definition-store\n      root: definitions\n      paths: []")]
+    [Arguments("kind: json-schemas")]
+    [Arguments("kind: definition-store")]
+    [Arguments("kind: configuration\n      root: null")]
+    [Arguments("kind: configuration\n      paths: [a.env, a.env]")]
     [Arguments("kind: oasdiff\n      path: spec.json\n      baselineArchiveFile: old.json")]
     [Arguments("kind: json-schemas\n      root: schema\n      path: other.json")]
     [Arguments("kind: definition-store\n      path: definitions")]
@@ -17,6 +31,10 @@ public sealed class ReleaseConfigLoaderTests
     [Arguments("kind: ef-migrations")]
     [Arguments("kind: configuration\n      paths: []")]
     [Arguments("kind: configuration\n    - kind: configuration")]
+    [Arguments("kind: openapi\n      paths: [spec.json]")]
+    [Arguments("kind: migrations\n      root: db")]
+    [Arguments("kind: unknown\n      paths: [spec.json]")]
+    [Arguments("kind: json-schemas\n      root: schema\n    - kind: json-schemas\n      paths: [other.json]")]
     public async Task DifferPlan_RejectsInertOrAmbiguousSettings(string entry)
     {
         var runner = new ProcessRunner();
@@ -133,7 +151,12 @@ public sealed class ReleaseConfigLoaderTests
         await Assert.That(tool.Deliverables.Images.Count).IsEqualTo(1);
         await Assert.That(tool.Deliverables.Packages.Count).IsEqualTo(3);
         await Assert.That(tool.Deliverables.Packages[1].Format).IsEqualTo("pkg.tar.zst");
+        await Assert.That(tool.Deliverables.Packages[0].Sbom).IsEqualTo(SbomMode.CycloneDxJson);
+        await Assert.That(tool.Deliverables.Packages[2].Sbom).IsEqualTo(SbomMode.None);
         await Assert.That(tool.Contracts.Differs.Count).IsEqualTo(2);
+
+        var invalid = _loader.Parse(hybridToolYaml.Replace("sbom: none", "sbom: None", StringComparison.Ordinal));
+        await Assert.That(invalid.DiagnosticCode).IsEqualTo("config_value_invalid");
     }
 
     [Test]

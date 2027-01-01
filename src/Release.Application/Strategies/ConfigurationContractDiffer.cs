@@ -2,130 +2,120 @@ namespace Release.Application.Strategies;
 
 public sealed class ConfigurationContractDiffer(IGitObjectReader gitObjectReader) : IContractDiffer
 {
-    private static readonly SafeRelativePath DefaultEnvExamplePath = SafeRelativePath.Parse(".env.example").Value;
     private readonly IGitObjectReader _gitObjectReader = gitObjectReader;
 
-    public string Kind => "configuration";
+    public DifferKind Kind => DifferKind.Configuration;
 
     public async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffAsync(
         ContractDiffRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.BaseCommitOid is null)
-        {
-            return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>([]);
-        }
-
-        if (request.Targets is not FileSelection files)
+        if (request.Targets.Kind != Kind)
         {
             return OperationResult.Fail<IReadOnlyList<ContractDiffEntry>>(DiagnosticCodes.ConfigDifferInvalid, "Expected configuration files.");
         }
 
-        IReadOnlyList<SafeRelativePath> targets = files.Paths.Count > 0
-            ? files.Paths
-            : [DefaultEnvExamplePath];
-
         List<ContractDiffEntry> entries = [];
-        foreach (SafeRelativePath configPath in targets)
+        foreach (var entry in request.Targets.Entries)
         {
-            OperationResult<IReadOnlyList<ContractDiffEntry>> diff = await DiffSingleFileAsync(
-                request.RepositoryRoot,
-                request.BaseCommitOid.Value,
-                request.HeadCommitOid,
-                configPath,
-                cancellationToken);
-
-            if (!diff.IsSuccess)
+            var before = await ReadKeysAsync(request.RepositoryRoot, request.BaseCommitOid, entry.Before, cancellationToken);
+            if (!before.IsSuccess)
             {
-                return diff;
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(before);
             }
 
-            entries.AddRange(diff.Value!);
+            var after = await ReadKeysAsync(request.RepositoryRoot, request.HeadCommitOid, entry.After, cancellationToken);
+            if (!after.IsSuccess)
+            {
+                return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(after);
+            }
+
+            CompareKeyDictionaries(before.Value!, after.Value!, entry.Path, entries);
         }
 
         return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(entries);
     }
 
-    private async Task<OperationResult<IReadOnlyList<ContractDiffEntry>>> DiffSingleFileAsync(
-        string repoRoot,
-        GitOid baseOid,
-        GitOid headOid,
-        SafeRelativePath path,
-        CancellationToken cancellationToken)
-    {
-        OperationResult<Dictionary<string, string>> baseKeys = await ReadKeysIfExistsAsync(repoRoot, baseOid, path, cancellationToken);
-        OperationResult<Dictionary<string, string>> headKeys = await ReadKeysIfExistsAsync(repoRoot, headOid, path, cancellationToken);
-        if (!baseKeys.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(baseKeys);
-        }
-
-        if (!headKeys.IsSuccess)
-        {
-            return OperationResult.FailFrom<IReadOnlyList<ContractDiffEntry>>(headKeys);
-        }
-
-        List<ContractDiffEntry> findings = [];
-        CompareKeyDictionaries(baseKeys.Value!, headKeys.Value!, path.Value, findings);
-        return OperationResult.Ok<IReadOnlyList<ContractDiffEntry>>(findings);
-    }
-
-    private async Task<OperationResult<Dictionary<string, string>>> ReadKeysIfExistsAsync(
+    private async Task<OperationResult<Dictionary<string, string>>> ReadKeysAsync(
         string repoRoot,
         GitOid oid,
-        SafeRelativePath path,
+        GitTreeFile? file,
         CancellationToken cancellationToken)
     {
-        OperationResult<bool> exists = await _gitObjectReader.FileExistsAtCommitAsync(repoRoot, oid, path, cancellationToken);
-        if (!exists.IsSuccess)
-        {
-            return OperationResult.FailFrom<Dictionary<string, string>>(exists);
-        }
-
-        if (!exists.Value)
+        if (file is null)
         {
             return OperationResult.Ok<Dictionary<string, string>>(new Dictionary<string, string>(StringComparer.Ordinal));
         }
 
-        OperationResult<string> content = await _gitObjectReader.ReadBlobTextAsync(repoRoot, oid, path, cancellationToken);
+        OperationResult<string> content = await _gitObjectReader.ReadBlobTextAsync(repoRoot, oid, file.Path, cancellationToken);
         if (!content.IsSuccess)
         {
             return OperationResult.FailFrom<Dictionary<string, string>>(content);
         }
 
-        return OperationResult.Ok<Dictionary<string, string>>(ParseEnvAssignments(content.Value!));
+        return ParseEnvAssignments(content.Value!);
     }
 
-    private static Dictionary<string, string> ParseEnvAssignments(string content)
+    private static OperationResult<Dictionary<string, string>> ParseEnvAssignments(string content)
     {
         Dictionary<string, string> keys = new(StringComparer.Ordinal);
-        string[] lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-
-        foreach (string rawLine in lines)
+        ReadOnlySpan<char> text = content;
+        int lineNumber = 0;
+        foreach (Range range in text.Split('\n'))
         {
-            string trimmed = rawLine.Trim();
-            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+            lineNumber++;
+            ReadOnlySpan<char> line = text[range];
+            if (range.End.GetOffset(text.Length) < text.Length && line is [.., '\r'])
+            {
+                line = line[..^1];
+            }
+
+            line = line.Trim(" \t");
+            bool hasBareReturn = line.Contains('\r');
+            if (line.IsEmpty || (line[0] == '#' && !hasBareReturn))
             {
                 continue;
             }
 
-            if (trimmed.StartsWith("export ", StringComparison.Ordinal))
+            int separator = line.IndexOf('=');
+            ReadOnlySpan<char> key = separator < 0 ? default : line[..separator].TrimEnd(" \t");
+            if (key.StartsWith("export ", StringComparison.Ordinal) || key.StartsWith("export\t", StringComparison.Ordinal))
             {
-                trimmed = trimmed["export ".Length..].TrimStart();
+                key = key["export".Length..].TrimStart(" \t");
             }
 
-            int equalsIndex = trimmed.IndexOf('=', StringComparison.Ordinal);
-            if (equalsIndex <= 0)
+            if (hasBareReturn || !IsIdentifier(key))
             {
-                continue;
+                return OperationResult.Fail<Dictionary<string, string>>(
+                    DiagnosticCodes.ContractDiffFailed, $"Invalid configuration assignment at line {lineNumber}.");
             }
 
-            string key = trimmed[..equalsIndex].Trim();
-            string value = trimmed[(equalsIndex + 1)..].Trim();
-            keys[key] = value;
+            if (!keys.TryAdd(key.ToString(), line[(separator + 1)..].TrimStart(" \t").ToString()))
+            {
+                return OperationResult.Fail<Dictionary<string, string>>(
+                    DiagnosticCodes.ContractDiffFailed, $"Duplicate configuration assignment at line {lineNumber}.");
+            }
         }
 
-        return keys;
+        return OperationResult.Ok(keys);
+    }
+
+    private static bool IsIdentifier(ReadOnlySpan<char> key)
+    {
+        if (key.IsEmpty || char.IsAsciiDigit(key[0]))
+        {
+            return false;
+        }
+
+        foreach (char character in key)
+        {
+            if (character != '_' && !char.IsAsciiLetterOrDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void CompareKeyDictionaries(

@@ -10,20 +10,21 @@ internal sealed class LedgerSnapshot : LedgerLayout
     private const string End = "<!-- END GENERATED RELEASES -->";
     public const string Empty = "No verified releases published yet.";
 
-    private LedgerSnapshot(ReleaseConfig config, LedgerPaths paths, string? page, string? manifest, string template)
+    private LedgerSnapshot(ReleaseConfig config, LedgerPaths paths, string? page, CapturedMetadata? manifest, string template)
         : base(paths.Archive, config.Changelog.ArchiveRoot)
     {
         Repository = config.Repository;
         Paths = paths;
         Page = page;
-        Manifest = manifest;
+        CapturedManifest = manifest;
         Template = template;
     }
 
     public RepositoryConfig Repository { get; }
     public LedgerPaths Paths { get; }
     public string? Page { get; }
-    public string? Manifest { get; }
+    public CapturedMetadata? CapturedManifest { get; }
+    public string? Manifest => CapturedManifest?.Text;
     private string Template { get; }
     private int Start => Template.IndexOf(Begin, StringComparison.Ordinal) + Begin.Length;
     private int Finish => Template.IndexOf(End, StringComparison.Ordinal);
@@ -39,7 +40,7 @@ internal sealed class LedgerSnapshot : LedgerLayout
             return OperationResult.FailFrom<LedgerLayout>(page);
         }
 
-        string template = page.Value ?? $"# {config.Repository.DisplayName} — Public Changelog\n\n{Begin}\n{End}\n";
+        string template = page.Value?.Text ?? $"# {config.Repository.DisplayName} — Public Changelog\n\n{Begin}\n{End}\n";
         int start = template.IndexOf(Begin, StringComparison.Ordinal);
         int end = template.IndexOf(End, StringComparison.Ordinal);
         if (start < 0 || end < start || start != template.LastIndexOf(Begin, StringComparison.Ordinal)
@@ -51,7 +52,7 @@ internal sealed class LedgerSnapshot : LedgerLayout
 
         var manifest = await ReadAsync(paths.Manifest, cancellationToken);
         return manifest.IsSuccess
-            ? OperationResult.Ok<LedgerLayout>(new LedgerSnapshot(config, paths, page.Value, manifest.Value, template))
+            ? OperationResult.Ok<LedgerLayout>(new LedgerSnapshot(config, paths, page.Value?.Text, manifest.Value, template))
             : OperationResult.FailFrom<LedgerLayout>(manifest);
     }
 
@@ -99,7 +100,7 @@ internal sealed class LedgerSnapshot : LedgerLayout
                 return actual;
             }
 
-            if (!string.Equals(actual.Value, expected, StringComparison.Ordinal))
+            if (!string.Equals(actual.Value?.Text, expected, StringComparison.Ordinal))
             {
                 return Changed();
             }
@@ -111,23 +112,23 @@ internal sealed class LedgerSnapshot : LedgerLayout
     private static OperationResult Changed() => OperationResult.Fail(DiagnosticCodes.ChangelogChanged,
         "A ledger destination changed. Review both files before retrying.");
 
-    private static async Task<OperationResult<string?>> ReadAsync(string path, CancellationToken cancellationToken)
+    private static async Task<OperationResult<CapturedMetadata?>> ReadAsync(string path, CancellationToken cancellationToken)
     {
         if (LedgerPaths.Attributes(path) is null)
         {
-            return OperationResult.Ok<string?>(null);
+            return OperationResult.Ok<CapturedMetadata?>(null);
         }
 
         var captured = await CapturedMetadata.ReadAsync(path, Path.GetDirectoryName(path)!, MaximumBytes, cancellationToken);
         if (captured.IsSuccess)
         {
-            return OperationResult.Ok<string?>(captured.Value!.Text);
+            return OperationResult.Ok<CapturedMetadata?>(captured.Value);
         }
 
         return captured.DiagnosticCode == DiagnosticCodes.ArtifactMissing
-            ? OperationResult.Fail<string?>(DiagnosticCodes.ChangelogUnavailable,
+            ? OperationResult.Fail<CapturedMetadata?>(DiagnosticCodes.ChangelogUnavailable,
                 "Cannot read a ledger destination.", FailureKind.NotConfigured)
-            : OperationResult.Fail<string?>(DiagnosticCodes.ChangelogLayoutInvalid,
+            : OperationResult.Fail<CapturedMetadata?>(DiagnosticCodes.ChangelogLayoutInvalid,
                 "Ledger destinations must be unlinked UTF-8 files within the metadata limit.");
     }
 }

@@ -26,7 +26,7 @@ public sealed class PrepareRelease(
         if (source.Value!.Version != request.Version)
         {
             return OperationResult.Fail<PreparationOutcome>(DiagnosticCodes.ReleaseVersionMismatch,
-                $"release.yaml version '{source.Value.Version}' does not match --version '{request.Version}'.");
+                "release.yaml version does not match --version.");
         }
 
         var resolved = await ReleaseRange.ResolveAsync(history, request.RepositoryRoot, source.Value, cancellationToken);
@@ -36,30 +36,36 @@ public sealed class PrepareRelease(
         }
 
         ReleaseRange range = resolved.Value!;
-        ReleaseManifestInput manifest = range.Manifest;
+        ReleaseBaseline baseline = range.Baseline;
+        ReleaseManifestInput manifest = baseline.Manifest;
         var commits = new CommitPolicyEvaluator(request.Policy, request.Scopes).EvaluateRange(range.Commits);
         if (!commits.IsSuccess)
         {
             return OperationResult.FailFrom<PreparationOutcome>(commits);
         }
 
-        OperationResult links = ValidateLinks(manifest.Fragments, commits.Value!);
-        if (!links.IsSuccess)
+        var publication = PublicationProjector.Bind(request.Policy, manifest, commits.Value!);
+        if (!publication.IsSuccess)
         {
-            return OperationResult.FailFrom<PreparationOutcome>(links);
+            return OperationResult.FailFrom<PreparationOutcome>(publication);
         }
 
         var comparison = await comparisons.RunAsync(request.RepositoryRoot, request.Config.Contracts,
-            baseCommitOid: manifest.BaseCommitOid, headCommitOid: range.Head,
-            origin: manifest.PreviousPublishedTag is null ? ComparisonOrigin.InitialRelease : ComparisonOrigin.ResolvedTag,
-            overrideToolchainLockPath: request.ToolchainLock, cancellationToken: cancellationToken);
+            baseCommitOid: baseline.BaseCommitOid, headCommitOid: range.Head,
+            origin: baseline.Status switch
+            {
+                BaselineStatus.InitialRelease => ComparisonOrigin.InitialRelease,
+                BaselineStatus.TagAnchored => ComparisonOrigin.ResolvedTag,
+                _ => throw new InvalidOperationException("Unsupported release baseline."),
+            },
+            pins: request.Pins, cancellationToken: cancellationToken);
         if (!comparison.IsSuccess)
         {
             return OperationResult.FailFrom<PreparationOutcome>(comparison);
         }
 
         ContractDiffDocument diff = comparison.Value!;
-        var context = new ReleaseContextEvaluator(request.Config, request.Policy).Evaluate(manifest, commits.Value!, diff.Changes);
+        var context = new ReleaseContextEvaluator(request.Config, request.Policy).Evaluate(baseline, commits.Value!, diff.Changes);
         if (!context.IsSuccess)
         {
             return OperationResult.FailFrom<PreparationOutcome>(context);
@@ -77,9 +83,9 @@ public sealed class PrepareRelease(
             return OperationResult.FailFrom<PreparationOutcome>(packages);
         }
 
-        var projection = new GitCliffContextEnricher(request.Policy).BuildRenderingContext(
-            context.Value!, manifest, commits.Value!,
-            new PublicationDiff(diff.BaselineStatus, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
+        var projection = publication.Value!.Project(
+            context.Value!,
+            new PublicationDiff(diff.Origin, diff.BaseCommitOid, diff.HeadCommitOid, diff.Coverage, diff.Changes),
             images.Value!, packages.Value!);
         if (!projection.IsSuccess)
         {
@@ -94,40 +100,7 @@ public sealed class PrepareRelease(
 
         var written = await output.WriteAsync(request, directory.Value.Selected, diff, context.Value!, rendered.Value!, cancellationToken);
         return written.IsSuccess
-            ? OperationResult.Ok(new PreparationOutcome(context.Value!, diff, written.Value!))
+            ? OperationResult.Ok(new PreparationOutcome(context.Value!, diff, written.Value))
             : OperationResult.FailFrom<PreparationOutcome>(written);
-    }
-
-    private static OperationResult ValidateLinks(IReadOnlyList<ChangeFragment> fragments, IReadOnlyList<CommitEvaluation> commits)
-    {
-        Dictionary<ChangeId, ChangeFragment> available = fragments.ToDictionary(fragment => fragment.Id);
-        HashSet<ChangeId> linked = [];
-        foreach (CommitEvaluation commit in commits)
-        {
-            if (commit.ChangeId is not { } id)
-            {
-                continue;
-            }
-
-            if (!available.TryGetValue(id, out ChangeFragment? fragment))
-            {
-                return OperationResult.Fail("change_fragment_missing", $"No fragment for {id} in this release.");
-            }
-
-            if (!linked.Add(id))
-            {
-                return OperationResult.Fail("change_fragment_reused", $"Multiple commits reference {id}.");
-            }
-
-            if (commit.Visibility is CommitVisibility.Omitted or CommitVisibility.MergeSkipped
-                || commit.Type != fragment.Type || commit.Scope != fragment.Scope)
-            {
-                return OperationResult.Fail("change_fragment_mismatch", $"Fragment {id} must match a visible commit type and scope.");
-            }
-        }
-
-        return linked.Count == available.Count
-            ? OperationResult.Ok()
-            : OperationResult.Fail("change_fragment_unlinked", "Each fragment must be referenced by one visible commit in the selected range.");
     }
 }

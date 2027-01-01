@@ -8,6 +8,33 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 ## 1. Prerequisites
 
+### Provision preparation independently
+
+The runner steward publishes Release.Build from an independently reviewed checkout on a **build**
+machine with the pinned SDK. Use a fresh private output directory and keep the RID restore lock
+outside the checkout. For Linux x64:
+
+```bash
+dotnet publish eng/automation/Release.Build/Release.Build.csproj -c Release -r linux-x64 --self-contained true \
+  -p:PublishSingleFile=true -m:1 -nr:false --artifacts-path "$PRIVATE/artifacts" \
+  -p:NuGetLockFilePath="$PRIVATE/trusted.lock.json" --output "$PRIVATE/publish"
+```
+
+Compare the resolved dependencies and runtime packs with the reviewed Build lock and standalone
+closure. Record the producer revision, SDK, RID and executable digest outside the release checkout.
+Before an untrusted job can run, install the independently approved `Release.Build` executable as
+`$RUNNER_TOOL_CACHE/islamu/release-build`. Protect the file, the tool-cache binding and all parent
+directories from job writes. Start from a clean runner image on each run. Ordinary hosted images do
+not provide this host. Self-release targets the dedicated `islamu-release-preparation` runner group.
+Use only single-use, freshly provisioned Linux x64 runners. Do not reuse runners or writable caches
+across jobs. A group name does not prove isolation: the auditor-level `self-hosted-runner` warning
+requires steward verification of the runner lifecycle. Restrict group access to the authorized
+release workflow, never pull-request jobs. Confirm actual access with the steward before activation.
+The host validates the CLI inputs, then checks the event and checkout before a source build or identity probe. It checks the checkout again before sealing.
+Without an eligible group member, preparation cannot run. There is no stock-runner fallback.
+If the host is missing, incompatible or has changed, halt and restore the reviewed image. Never
+bootstrap it from the candidate or use the caller checkout as a fallback.
+
 - Clean checkout of `main` at the exact release commit (`git status` clean, all CI checks green).
 - Your dedicated offline release SSH private key (`~/.ssh/islamu_release_ed25519` or hardware-backed FIDO2 key) corresponding to the public key enrolled in [`eng/release/trust/allowed-signers`](../../eng/release/trust/allowed-signers) (`SHA256:/+dDHXg2xUiZlIZgYV2gC6/UzxcrdCxC6b5egPbfJEw`).
 - Linux x64 with Bash, `jq`, `tar`, `cosign` 3.1.6, `gh`, `sha256sum`, and `ssh-keygen`. Use the linter versions from the [developer guide](DEVELOPER_GUIDE.md).
@@ -20,7 +47,11 @@ Step-by-step operator procedure for releasing **`islamu-ngo/Release-Engineering`
 
 ## 2. Pre-Tag Verification
 
-After provisioning, preview `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --dry-run --output-dir preview` with `preview` absent. Without the output directory only a status line survives. Inspect [visibility, both contexts, Markdown and comparison coverage](../public/configuration-reference.md#preview-visibility). Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
+If local tool verification fails, preserve the suspect cache and inspect the failing entry and permissions. Do not overwrite a mismatch or follow a link. Set `HOME` to a fresh private directory for `ensure-tools`, `verify-tools`, `prepare`, and `diff-contracts`. Use the same `HOME` and pins for all four commands so they share the default `$HOME/.cache/islamu-release/tools` cache. Run verification offline after provisioning. `--cache-dir` affects only `ensure-tools` and `verify-tools`; it does not redirect preparation or comparison.
+
+After provisioning, run `src/Release.Cli/bin/Release/net10.0/Release.Cli prepare --version 0.1.0 --output-dir preview` with `preview` absent. Inspect [visibility, both contexts, Markdown and comparison coverage](../public/configuration-reference.md#preview-visibility). Verify the selected version's `changes/` entries correspond one-to-one with visible `Change-Id:` trailers. Correct conflicting IDs or missing guidance at the source. Never write author inputs into the countersigned archive.
+
+For validation without review files, replace `--output-dir preview` with `--dry-run`. Only the status line survives. Both options together, neither option or a blank directory return `64` before repository discovery. Rehearsal needs retained output for sealing, so it uses `--output-dir` alone in its private workspace. Retention does not authorize signing or publication.
 
 Reject build metadata before self-tagging. Independently verify the predecessor tag and its selection, or audit the initial base. `ReleaseRange` resolves one base; it does not establish a cumulative stable baseline across multiple candidates.
 
@@ -40,7 +71,7 @@ Provision the four runtime targets per [consumer conformance](TESTING.md#consume
 actionlint
 zizmor --offline --pedantic .github/workflows actions
 dotnet build src/Release.Cli/Release.Cli.csproj --configuration Release -m:1 -nr:false --verbosity quiet
-src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --print-paths
+src/Release.Cli/bin/Release/net10.0/Release.Cli ensure-tools --json
 dotnet build tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 dotnet build eng/automation/Release.Build/Release.Build.csproj --configuration Release -m:1 -nr:false --verbosity quiet
 RELEASE_CONFORMANCE=full dotnet test --project tests/Release.Cli.Tests/Release.Cli.Tests.csproj --configuration Release --no-build
@@ -144,7 +175,11 @@ After the GitHub Release is live:
 
    The CLI refuses to empty a populated ledger, but `--check` verifies only discovered archives. It cannot infer that an individual version is missing from a nonempty snapshot. An override only changes the verification location, not the public link root.
 
+   Use matching trusted Build and CLI binaries. `ledger-update` requests `sync-public-changelog --check --json` separately for the reviewed baseline and export. Each private v1 receipt must report `checked: true` and identify an unlinked manifest beneath its own root. Build hashes one bounded capture before parsing those bytes and matching the release count. A changed byte invalidates the check even if every JSON value is identical. Stop on mismatch, inspect the checkout and repeat verification from trusted inputs. Never forward receipt paths to logs or retained reports.
+
    Each replacement is atomic, not the pair. `public_changelog_changed` means a destination no longer matched its snapshot. On `public_changelog_partial` or interruption, do not stage either output. Run the read-only check below, inspect both destinations and preserve any competing edit. Restore both reviewed files together or regenerate from unchanged, independently verified archives, then require a fresh successful check. Stop and involve the archive steward if history cannot be recovered.
+
+   Resolve both ledger files under a checkout path without control characters. This is checked before any update. Even in `--json` mode a partial write reports recovery instructions on stderr and emits no success document.
 
    ```bash
    dotnet run --project src/Release.Cli/Release.Cli.csproj --configuration Release --no-build -- sync-public-changelog
@@ -152,7 +187,15 @@ After the GitHub Release is live:
    ```
    - Stage `docs/internal/releases/<VERSION>/**` (including the `.nupkg` and `SHA256SUMS.sig`), [`docs/public/changelog/README.md`](../public/changelog/README.md), and `docs/public/changelog/publication-manifest.v1.json` normally. Never stage a private key.
    - Export the index with `git checkout-index --all --prefix="<absolute-empty-directory>/"`. In that directory rerun `sync-public-changelog --check` with the already built CLI. Compare the exported file list and digests with the verified **local archive after countersigning**, including `SHA256SUMS.sig` and the downloaded Sigstore bundle. Stop on any difference. Submit the archive and ledger together in a PR targeting `main` (`chore(release): record v<VERSION> sealed archive and changelog`).
-   - Before approving the archive PR, compare that export to the previously reviewed checkout. A regenerated, internally consistent ledger alone cannot detect deletion. From an independently trusted Release Engineering checkout run `dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll ledger-update BASELINE_ROOT EXPORT VERSION COMMIT CLI HISTORY_SIGNERS CURRENT_SIGNERS`. Use absolute paths. Select the baseline outside the proposed changes, the intended version and peeled commit from the release decision, and the trusted CLI and signer files outside the export. `HISTORY_SIGNERS` covers previously enrolled and current keys; `CURRENT_SIGNERS` authorizes only the new archive. Append `--bootstrap` only for an explicitly reviewed empty baseline. A missing baseline, replaced prior evidence or extra release stops approval. This is a separate operator check, not automatic branch protection.
+   - Before approving the archive PR, compare that export to the previously reviewed checkout. A regenerated, internally consistent ledger alone cannot detect deletion. From the root of an independently trusted Release Engineering checkout run:
+
+     ```text
+     dotnet eng/automation/Release.Build/bin/Release/net10.0/Release.Build.dll ledger-update --baseline BASELINE_ROOT --candidate EXPORT --version VERSION --commit OID --cli CLI --history-signers HISTORY_SIGNERS --current-signers CURRENT_SIGNERS
+     ```
+
+     Use absolute paths. Keep the baseline separate from the export and the trusted CLI and signer files outside the export. Select the intended version and full peeled commit from the release decision. `HISTORY_SIGNERS` covers previously enrolled and current keys; `CURRENT_SIGNERS` authorizes only the new archive. Supply each named pair once in any order. Add `--bootstrap` exactly once for a reviewed empty first ledger, never to bypass missing or populated history.
+
+     Require exit `0`. On `64`, correct the invocation; positional arguments are no longer accepted. On `1`, stop and investigate verification failure, including unavailable inputs, replaced prior evidence or an unexpected addition. Never regenerate the baseline from the candidate. This is a separate operator check, not automatic branch protection.
 
 ---
 

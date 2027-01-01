@@ -48,6 +48,14 @@ Require the exact certificate identity below and issuer `https://token.actions.g
 
 ## 4. Workflow Hardening Checklist
 
+Preparation trusts the independently provisioned [runner host](RELEASE_RUNBOOK.md#provision-preparation-independently),
+not the archive it inspects. This is a separate trust root from the Action pin and the product pin.
+Keep the runner image and tool-cache binding outside the caller's write authority. The C# host
+checks captured archive bytes before extraction, the extracted executable before launch and the
+reported revision before preparation. Build consumes the entire ordered v1 tool receipt, rejects
+extra properties and duplicate keys, and verifies the selected tool's bytes again before each
+nFPM or Syft launch. The host is not shipped in the CLI package and holds no signing authority.
+
 The CLI must be trusted **before** it interprets a caller's policy. Preflight and preparation are read-only jobs. Self-release binds the steward's `RELEASE_ENGINEERING_SHA` to a pristine matching checkout, Action repository and workflow SHA, then builds with locked restore. Consumer Actions require a SHA-pinned producer and two independently approved hashes. Capture and verify the Linux archive before inspecting its single executable member; stream that member into private storage while verifying its own digest. Require the embedded revision to match. Never use an executable from the release stage, infer approval from a matching filename or restore a caller tool manifest as a trust root.
 
 The authorization boundary is external: protect repository settings, required checks, tags, environments and workflow reviews independently. A workflow cannot prove its own review or stop an administrator from replacing both policy and expected values. In particular, do not grant publication or identity rights to jobs evaluating MSBuild, hooks or consumer configuration.
@@ -66,11 +74,28 @@ Every workflow under `.github/workflows/` and every Composite Action under `acti
 
 The [self-release workflow](../../.github/workflows/release.yml) transfers package and sealed artifacts by immutable ID with digest mismatch treated as an error. The `files` matrix leg creates a verified Cosign v3 bundle named separately by sealed artifact ID; the remaining legs attest CycloneDX SBOMs for their specific packages. A new draft receives streamed uploads. A resumed draft must already have exactly the expected assets and bytes. Immediately before publishing, the action rechecks draft identity, inventory and the remote annotated tag. Restrict other writers: GitHub's draft update cannot lock the other resources in the same transaction. Enable immutable releases before the first tag.
 
+On retry, `registry-confirm` reconstructs the signed receipt for attempt 1 of the same run. Both the original `registry-ready` output and the successful `publish-nuget` acknowledgement must match that receipt exactly. A lost response means hold, not push again. In the separate transfer drill, `witness.json` binds the producer proof to the seal; the original drill record also binds the bundle ID and digest. Neither is a registry acknowledgement, even when the artifact IDs match.
+
 The public changelog verifies the OpenSSH principal locally. Neither its Markdown nor its JSON projection includes that principal. Optional contributor enrichment uses public GitHub handles from visible commits only and is the sole best-effort publication step.
 
 ---
 
 ## 5. Regular-Expression & Parsing Hardening
+
+Read text from a single opened stream. Check the byte ceiling before allocation, require the
+advertised bytes and probe for growth. Reject invalid UTF-8, count author inputs before trimming,
+and distinguish missing optional files from unavailable storage. Checksum evidence covers the
+original bytes, including any BOM. See [input budgets](../public/configuration-reference.md#input-size-and-encoding).
+
+Preparation forwards validation failures to stderr. Report the diagnostic code and the expected
+format or YAML location, not the rejected scalar, unknown key, fragment filename or parser exception
+text. Apply the same rule after parsing: a missing tag or inconsistent baseline must not expose
+the requested revision, raw Git stderr or rejected versions. Quote generated type and scope strings just like public prose so a registered identifier
+cannot become a YAML null between authoring and preparation.
+
+The v2 lock reader accepts only `schemaVersion` and `tools` at the root, `tool`, `version` and
+`platforms` per tool, then `platform`, `executable`, `executableSha256`, `archive`, `archiveSha256`
+and `source`. Reject duplicate decoded keys and null collection elements before selecting any tool.
 
 - Anchor all strict identifier, SemVer, tag, digest, and namespace regexes with `\A...\z` (never `^...$` where `.NET` `$` matches before a trailing `\n`).
 - Set explicit regex match timeouts on every compiled/generated regex to prevent catastrophic backtracking (`ReDoS`).

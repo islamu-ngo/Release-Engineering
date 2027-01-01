@@ -2,8 +2,12 @@ using System.CommandLine;
 
 namespace Release.Cli.Binding;
 
-internal sealed record ToolSelection(IReadOnlyList<string> Names, string? OverrideLockPath)
+internal sealed class ToolSelection
 {
+    private ToolSelection(List<ResolvedToolLockEntry> entries) => Entries = entries.AsReadOnly();
+
+    public IReadOnlyList<ResolvedToolLockEntry> Entries { get; }
+
     public static Option<string?> CacheDirectoryOption() =>
         OverrideOption("--cache-dir", "Override toolchain cache directory.");
 
@@ -23,16 +27,36 @@ internal sealed record ToolSelection(IReadOnlyList<string> Names, string? Overri
         return option;
     }
 
-    public static OperationResult<ToolSelection> Create(string? requested, string? overrideLockPath)
+    public static OperationResult<ToolSelection> Create(string? requested, OperationResult<ToolPins> pins)
     {
+        if (!pins.IsSuccess)
+        {
+            return OperationResult.FailFrom<ToolSelection>(pins);
+        }
+
         string[] names = requested is null
             ? ["git-cliff", "oasdiff", "nfpm", "syft"]
             : requested.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Distinct(StringComparer.Ordinal).ToArray();
 
-        return names.Length == 0
-            ? OperationResult.Fail<ToolSelection>(
-                "tool_selection_empty", "Provide at least one tool name or omit --tools.", FailureKind.Usage)
-            : OperationResult.Ok<ToolSelection>(new ToolSelection(names, overrideLockPath));
+        if (names.Length == 0)
+        {
+            return OperationResult.Fail<ToolSelection>(
+                "tool_selection_empty", "Provide at least one tool name or omit --tools.", FailureKind.Usage);
+        }
+
+        List<ResolvedToolLockEntry> entries = new(names.Length);
+        foreach (string name in names)
+        {
+            var entry = pins.Value!.Resolve(name);
+            if (!entry.IsSuccess)
+            {
+                return OperationResult.FailFrom<ToolSelection>(entry);
+            }
+
+            entries.Add(entry.Value!);
+        }
+
+        return OperationResult.Ok(new ToolSelection(entries));
     }
 }

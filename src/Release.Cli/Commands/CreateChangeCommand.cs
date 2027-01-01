@@ -5,12 +5,10 @@ namespace Release.Cli.Commands;
 
 internal sealed class CreateChangeCommand(
     CommandContextLoader contextLoader,
-    IChangeFragmentStore changeStore,
-    IReleaseInputs inputs,
+    CreateChange createChange,
     ICommandOutput output)
 {
     private readonly CommandContextLoader _contextLoader = contextLoader;
-    private readonly IChangeFragmentStore _changeStore = changeStore;
     private readonly ICommandOutput _output = output;
 
     public Command Build()
@@ -53,11 +51,11 @@ internal sealed class CreateChangeCommand(
             string title = parseResult.GetValue(titleOption)!;
             string summary = parseResult.GetValue(summaryOption)!;
 
-            CommitPolicyEvaluator evaluator = new(policies.Value.Policy, policies.Value.Scopes);
-            OperationResult<CommitEvaluation> probe = evaluator.EvaluateMessage($"{type}({scope}): {title}");
-            if (!probe.IsSuccess)
+            var draft = ChangeDraft.Create(policies.Value.Policy, policies.Value.Scopes, type, scope,
+                title, summary, parseResult.GetValue(groupOption));
+            if (!draft.IsSuccess)
             {
-                return _contextLoader.EmitFailure(probe);
+                return _contextLoader.EmitFailure(draft);
             }
 
             var version = SemVerVersion.Parse(parseResult.GetValue(versionOption));
@@ -66,30 +64,8 @@ internal sealed class CreateChangeCommand(
                 return _contextLoader.EmitFailure(version);
             }
 
-            var input = inputs.Resolve(ctx.Value!.RepositoryRoot, ctx.Value.Config, version.Value, parseResult.GetValue(directoryOption));
-            if (!input.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(input);
-            }
-
-            string group = parseResult.GetValue(groupOption) ?? probe.Value!.Group ?? "Changes";
-            if (probe.Value!.Visibility != CommitVisibility.Public || probe.Value.Type != type || probe.Value.Scope != scope
-                || string.IsNullOrWhiteSpace(group) || string.IsNullOrWhiteSpace(summary) || title.Any(char.IsControl))
-            {
-                return _contextLoader.EmitFailure(OperationResult.Fail(
-                    "change_fragment_invalid", "Provide a visible type and scope, a single-line title and nonempty guidance."));
-            }
-
-            var safety = ContentSafetyScanner.CheckPublicText($"{group}\n{title}\n{summary}", policies.Value.Policy.EmbargoKeywords, "change fragment");
-            if (!safety.IsSuccess)
-            {
-                return _contextLoader.EmitFailure(safety);
-            }
-
-            var created = await _changeStore.CreateAsync(
-                versionTree: input.Value!.VersionTree, releaseDirectory: input.Value.Selected,
-                createFragment: id => new ChangeFragment(1, id, type, scope, group, title, summary, Backport: false, Impacts: []),
-                cancellationToken: cancellationToken);
+            var created = await createChange.RunAsync(ctx.Value!.RepositoryRoot, ctx.Value.Config, version.Value,
+                parseResult.GetValue(directoryOption), draft.Value!, cancellationToken);
             if (!created.IsSuccess)
             {
                 return _contextLoader.EmitFailure(created);

@@ -72,30 +72,27 @@ public sealed class RepositoryFiles : IRepositoryFiles
         return OperationResult.Ok<(ReleasePolicy, ScopeRegistry)>((policy.Value!, scopes.Value!));
     }
 
-    public OperationResult<string?> ResolveLock(string repositoryRoot, SafeRelativePath? configured)
+    public OperationResult<ToolPins> ResolveLock(string repositoryRoot, SafeRelativePath? configured, string? platform = null)
     {
         if (configured is not { } rel)
         {
-            return OperationResult.Ok<string?>(null);
+            return ToolchainLockLoader.LoadEmbedded(platform);
         }
 
         OperationResult<string> resolved = PathSafety.ResolveContainedPath(repositoryRoot, rel);
         if (!resolved.IsSuccess)
         {
-            return OperationResult.FailFrom<string?>(resolved);
+            return OperationResult.FailFrom<ToolPins>(resolved);
         }
 
         // A disabled differ must not conceal a broken explicit lock.
         try
         {
-            var loaded = ToolchainLockLoader.LoadFromFile(resolved.Value!);
-            return loaded.IsSuccess
-                ? OperationResult.Ok<string?>(resolved.Value)
-                : OperationResult.FailFrom<string?>(loaded);
+            return ToolchainLockLoader.LoadFromFile(resolved.Value!, platform);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return OperationResult.Fail<string?>(
+            return OperationResult.Fail<ToolPins>(
                 "toolchain_lock_unreadable", "Cannot read the configured toolchain lock.", FailureKind.NotConfigured);
         }
     }
@@ -119,7 +116,7 @@ public sealed class RepositoryFiles : IRepositoryFiles
             DiagnosticCodes.ArtifactSizeCeilingExceeded => OperationResult.Fail<string>(DiagnosticCodes.CommitMessageTooLarge,
                 $"Commit message exceeds {maximumBytes} bytes."),
             DiagnosticCodes.ArtifactMissing => OperationResult.Fail<string>(DiagnosticCodes.CommitMessageEmpty,
-                $"Cannot read commit message file '{fullPath}'."),
+                "Cannot read the commit message file.", FailureKind.NotConfigured),
             _ => OperationResult.FailFrom<string>(capture),
         };
     }

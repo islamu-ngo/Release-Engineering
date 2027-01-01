@@ -1,3 +1,4 @@
+using Release.Cli.Tests.Fixtures;
 using IOPath = System.IO.Path;
 
 namespace Release.Cli.Tests.Actions;
@@ -9,13 +10,7 @@ internal sealed class ActionWorkspace : IDisposable
 
     public ActionWorkspace()
     {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(IOPath.Combine(directory.FullName, "Release.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        Root = directory?.FullName ?? throw new DirectoryNotFoundException("Cannot locate Release.slnx.");
+        Root = RepositoryLayout.FindRoot();
         Env["RUNNER_TEMP"] = Path;
         Env["GITHUB_OUTPUT"] = Output;
     }
@@ -33,6 +28,22 @@ internal sealed class ActionWorkspace : IDisposable
         ["SSH_AUTH_SOCK"] = null,
     };
 
+    public void UsePreparationHost()
+    {
+        // The project reference builds a framework-dependent apphost. This exercises the
+        // fixed launch path without an SDK on PATH, not the runner's self-contained publish.
+        string cache = _scratch.CreateSubdirectory("runner tools").FullName;
+        string destination = Directory.CreateDirectory(IOPath.Combine(cache, "islamu")).FullName;
+        string source = IOPath.GetDirectoryName(BuildHost) ?? throw new DirectoryNotFoundException();
+        File.Copy(IOPath.Combine(source, "Release.Build"), IOPath.Combine(destination, "release-build"));
+        foreach (string file in new[] { "Release.Build.dll", "Release.Build.deps.json", "Release.Build.runtimeconfig.json", "YamlDotNet.dll" })
+        {
+            File.Copy(IOPath.Combine(source, file), IOPath.Combine(destination, file));
+        }
+
+        Env["RUNNER_TOOL_CACHE"] = cache;
+    }
+
     public void UseTransport(string command)
     {
         string peer = IOPath.Combine(Root, "tests/TestChild/bin/Release/net10.0/TestChild");
@@ -47,20 +58,19 @@ internal sealed class ActionWorkspace : IDisposable
         Env["RELEASE_TEST_TOOL"] = command;
     }
 
-    public async Task<ProcessExecutionResult> RunAsync(string executable, string[] arguments, string? directory = null, int expectedExit = 0)
+    public Task<ProcessExecutionResult> RunAsync(string executable, string[] arguments, string? directory = null, int expectedExit = 0) =>
+        RunAsync(executable, arguments, ExitExpectation.Exact(expectedExit), directory);
+
+    public async Task<ProcessExecutionResult> RunAsync(string executable, string[] arguments, ExitExpectation expectation, string? directory = null)
     {
         var result = await _runner.RunAsync(new(executable, arguments, directory ?? Root, Env, Timeout: TimeSpan.FromMinutes(5)));
         if (!result.IsSuccess)
         {
-            throw new InvalidOperationException(result.Message);
+            throw new InvalidOperationException($"Action fixture child failed: {result.Failure.Code}.");
         }
 
-        var process = result.Value!;
-        if (expectedExit == -1 ? process.ExitCode == 0 : process.ExitCode != expectedExit)
-        {
-            throw new InvalidOperationException($"{executable} exited {process.ExitCode}, expected {expectedExit}: {process.StandardError} {process.StandardOut}");
-        }
-
+        var process = result.Value ?? throw new InvalidOperationException("Action fixture child returned no process result.");
+        expectation.Require(process.ExitCode);
         return process;
     }
 

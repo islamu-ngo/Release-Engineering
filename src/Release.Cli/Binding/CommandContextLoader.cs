@@ -62,7 +62,7 @@ internal sealed class CommandContextLoader(
         files.ResolvePath(context.RepositoryRoot, context.Config.Trust.AllowedSignersPath, explicitPath);
 
     public async Task<OperationResult<ToolSelection>> SelectToolsAsync(
-        ParseResult parseResult, string? requested, CancellationToken cancellationToken)
+        ParseResult parseResult, string? requested, string? platform, CancellationToken cancellationToken)
     {
         // Only a genuinely absent default allows bootstrap. A failed load is never a default.
         if (parseResult.GetValue(_globalOptions.ConfigPath) is null)
@@ -76,7 +76,7 @@ internal sealed class CommandContextLoader(
 
             if (!present.Value)
             {
-                return ToolSelection.Create(requested, overrideLockPath: null);
+                return ToolSelection.Create(requested, files.ResolveLock(root, null, platform));
             }
         }
 
@@ -86,14 +86,11 @@ internal sealed class CommandContextLoader(
             return OperationResult.FailFrom<ToolSelection>(context);
         }
 
-        var source = ResolveToolchainLockOverridePath(context.Value!);
-        return source.IsSuccess
-            ? ToolSelection.Create(requested, source.Value)
-            : OperationResult.FailFrom<ToolSelection>(source);
+        return ToolSelection.Create(requested, ResolvePins(context.Value!, platform));
     }
 
-    public OperationResult<string?> ResolveToolchainLockOverridePath(LoadedCommandContext context) =>
-        files.ResolveLock(context.RepositoryRoot, context.Config.Policy.ToolchainLockPath);
+    public OperationResult<ToolPins> ResolvePins(LoadedCommandContext context, string? platform = null) =>
+        files.ResolveLock(context.RepositoryRoot, context.Config.Policy.ToolchainLockPath, platform);
 
     private string ResolveStartDirectory(ParseResult parseResult)
     {

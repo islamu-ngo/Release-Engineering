@@ -7,6 +7,55 @@ switch (Environment.GetEnvironmentVariable("RELEASE_TEST_TOOL"))
         return await GitHubTransport.RunAsync(args);
     case "gh":
         return TagTransport.Run(args);
+    case "ledger":
+        int index = Array.IndexOf(args, "--repo");
+        if (index < 0 || index + 1 >= args.Length)
+        {
+            return 64;
+        }
+
+        string root = args[index + 1];
+        if (args.Contains("verify-checksums"))
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "signature-requested"), "");
+            return 0;
+        }
+
+        if (!args.Contains("sync-public-changelog") || !args.Contains("--check"))
+        {
+            return 64;
+        }
+
+        string format = args.Contains("--json") ? "json" : "human";
+        await Console.Out.WriteAsync(await File.ReadAllTextAsync(Path.Combine(root, format)));
+        await Console.Out.FlushAsync();
+        string replacement = Path.Combine(root, "replacement");
+        if (File.Exists(replacement))
+        {
+            File.Move(replacement, Path.Combine(root, "manifest.json"), overwrite: true);
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(root, "delivered"), format);
+        return 0;
+}
+
+if (args is ["both"])
+{
+    await Task.WhenAll(Console.Out.WriteAsync(new string('x', 256 * 1024)),
+        Console.Error.WriteAsync(new string('y', 256 * 1024)));
+    return 0;
+}
+
+if (args is ["overflow", var stream])
+{
+    await (stream == "stdout" ? Console.Out : Console.Error).WriteAsync(new string('z', 1024 * 1024 + 1));
+    return 0;
+}
+
+if (args is ["diagnostic", var diagnostic])
+{
+    await Console.Error.WriteLineAsync(diagnostic);
+    return 2;
 }
 
 if (args is ["stdout"] or ["stderr"])
